@@ -33,158 +33,34 @@ partial pivoting:
   failing a pivot check are eliminated with the border rows in a second
   pass.
 
-Here are three snippets, one per family, with every knob spelled out.
-
-```cpp
-#include <limits>
-
-#include <tdls/tdls.hpp>
-
-// Solver configuration, a constexpr value, every knob spelled out.
-// Designated initializers override individual knobs;
-// tdls::TiledLUppConfig<double>{} alone keeps the ready-made defaults.
-constexpr tdls::TiledLUppConfig<double> config{
-    // int: size of the tiles used for the LU factorization
-    .tile_size = 4,
-    // tdls::Schedule: elimination schedule, RightLooking or LeftLooking
-    .schedule = tdls::Schedule::RightLooking,
-    // tdls::RowInterchange: Logical (rows never move, the pivot array maps
-    // positions to rows) or Physical (the whole matrix one tile, rows
-    // exchanged as in LAPACK, so that a small caller-local matrix stays in
-    // registers on GPU)
-    .row_interchange = tdls::RowInterchange::Logical,
-    // double (the scalar type T): a pivot at least this large is accepted
-    // without searching outside the tile
-    .oot_pivot_threshold = 1e-10,
-    // bool: the out-of-tile search stops at the first acceptable pivot
-    .oot_first_acceptable = true,
-    // double (the scalar type T): in the diagonal tile only, the row in
-    // place keeps the pivot when it reaches this fraction of the best
-    // in-tile candidate and oot_pivot_threshold; 1 takes the best in-tile
-    // candidate
-    .relative_pivot_threshold = 0.1,
-    // double (the scalar type T): the factorization is declared singular
-    // when the best pivot falls below this floor
-    .singular_floor = std::numeric_limits<double>::min(),
-    // bool: forced unrolling of the in-tile loops, the ones where it pays
-    .unroll_loops = true,
-    // tdls::MatrixLayout: matrix layout, RowMajor or ColMajor; ColMajor
-    // factors A^T and solves through the transposed factors
-    .layout = tdls::MatrixLayout::RowMajor};
-
-// LU solver for systems of dimension 9: the 9 x 9 matrix is cut
-// into register tiles of 4 rows and columns, the last ones partial. One call: factorize M in place, then
-// overwrite y with the solution; false means a singular matrix. The
-// residency booleans declare every operand caller-local, so the
-// stride arguments (the 1s) are ignored at compile time; with
-// external operands they carry the element stride of each array.
-using Solver = tdls::TiledLUppSolverStatic<double, 9, config>;
-const bool ok = Solver::solve_inplace<true, true, true>(M, 1, piv, 1, y, 1);
-```
-
-```cpp
-#include <limits>
-
-#include <tdls/tdls.hpp>
-
-// Solver configuration, a constexpr value, every knob spelled out.
-// Designated initializers override individual knobs;
-// tdls::CooperativeLUppConfig<double>{} alone keeps the defaults.
-constexpr tdls::CooperativeLUppConfig<double> config{
-    // int: vectors of the matrix held by each thread of the group, its
-    // columns under the row-major layout, its rows under the column-major one
-    .rows_per_thread = 3,
-    // tdls::RowInterchange: Logical (rows never move) or Physical (rows
-    // move between the threads, as in LAPACK); same pivots, same operations
-    .row_interchange = tdls::RowInterchange::Logical,
-    // double (the scalar type T): the row in place keeps the pivot when it
-    // reaches this fraction of the largest magnitude of its column; 1 gives
-    // the pivots of LAPACK
-    .relative_pivot_threshold = 0.1,
-    // double (the scalar type T): the factorization is declared singular
-    // when the best pivot falls below this floor
-    .singular_floor = std::numeric_limits<double>::min(),
-    // bool: forced unrolling of the loops over the rows of the thread,
-    // the ones where it pays
-    .unroll_loops = true,
-    // tdls::MatrixLayout: matrix layout, RowMajor or ColMajor; it picks the
-    // vectors of each thread, and the solve of the transpose for RowMajor
-    .layout = tdls::MatrixLayout::RowMajor};
-
-// LU solver for systems of dimension 9, shared by a group of 3 threads
-// holding 3 columns each. Every thread of the group makes the same call
-// with its rank tx in the group and the workspace of the group
-// (Solver::workspace_size elements in memory shared by the group). The
-// solver deduces the barrier of the group from the compilation target:
-// the lanes of a warp on GPU, threads on CPU. An optional last argument
-// passes another barrier, any callable. The residency booleans declare
-// every operand external: the whole matrix, pivot and right-hand side,
-// reached by the group with an element stride (the 1s). A single thread
-// holding every column passes 0 for tx.
-using Solver = tdls::CooperativeLUppSolverStatic<double, 9, config>;
-const bool ok = Solver::solve_inplace<false, false, false>(tx, M, 1, piv, 1, y, 1, work);
-```
+Here is a first solve with each family:
 
 ```cpp
 #include <tdls/tdls.hpp>
 
-// Shape of the arrowhead matrix, a constexpr value: 12 border unknowns
-// first, then 30 diagonal blocks of 6 unknowns (n = 192). Under the
-// diagonal coupling, unknown i of a block touches border row 6 + i only.
-constexpr tdls::ArrowheadShape shape{.border = 12, .block = 6, .blocks = 30, .coupling_row = 6};
+// Each call solves M x = y in place, the solution overwrites y; false means a singular matrix.
+// The booleans tell whether y, piv (or work) and M are local to the thread; the 1s are strides.
+// The configurations are the default ones: the tuning parameters are left to the documentation.
 
-// Solver configuration, a constexpr value, every knob spelled out.
-// tdls::ArrowheadLUppConfig<double>{} alone keeps the defaults.
-constexpr tdls::ArrowheadLUppConfig<double> config{
-    // tdls::ArrowheadCoupling: pattern of the border-to-block couplings,
-    // Dense or Diagonal
-    .coupling = tdls::ArrowheadCoupling::Diagonal,
-    // tdls::ArrowheadStorage: Full, Packed (the pattern entries alone),
-    // Csr or Bsr; tdls::ArrowheadStorageMap gives the index of every entry
-    .storage = tdls::ArrowheadStorage::Packed,
-    // tdls::MatrixLayout: order of the storage, RowMajor or ColMajor
-    .layout = tdls::MatrixLayout::RowMajor,
-    // double (the scalar type T): a block passes the pivot check when no
-    // multiplier of its elimination exceeds the inverse; a refused block
-    // is eliminated with the border rows in a second pass
-    .condensation_pivot_threshold = 0.01,
-    // tdls::ArrowheadCondensation of an accepted block under the row-major
-    // layout with the dense coupling: MinFlops (the forward stage, U stored
-    // for the recovery) or MinTraffic (the whole solve, U never stored)
-    .condensation = tdls::ArrowheadCondensation::MinFlops,
-    // int: tile size of TiledLUpp on the blocks eliminated by tiles
-    .block_tile_size = 4,
-    // tdls::RowInterchange of TiledLUpp on the blocks: Auto eliminates
-    // them in registers (Physical) when they fit, up to 10 unknowns in
-    // double on GPU and 12 on CPU, by tiles (Logical) otherwise
-    .block_row_interchange = tdls::RowInterchange::Auto,
-    // double, double: the pivot thresholds of TiledLUpp on the blocks
-    .block_relative_pivot_threshold = 0.01,
-    .block_oot_pivot_threshold      = 1e-12,
-    // int: the TiledLUpp solver of the border system
-    .border_tile_size = 3,
-    // int: columns [A_kb | y_k] of a block solved per pass, 0 for all,
-    // -1 chosen for the target (2 on GPU with the blocks in registers)
-    .rhs_pass_width = -1,
-    // bool: permute those columns by a gather instead of cycles in place
-    .gather_rhs = false,
-    // bool: accumulate the Schur complement in the border entries of A and y
-    .schur_in_place = false,
-    // bool: forced unrolling, passed on to the TiledLUpp solvers
-    .unroll_loops = true,
-    // bool: keep the streamed entry points out of line on GPU
-    .streamed_out_of_line = false};
+// TiledLUpp: one thread solves a system of dimension 9
+using Tiled = tdls::TiledLUppSolverStatic<double, 9>;
+bool ok = Tiled::solve_inplace<true, true, true>(M, 1, piv, 1, y, 1);
 
-// Static condensation: each block is factored by TiledLUpp, checked and
-// folded into the Schur complement of the border, solved last by
-// TiledLUpp; then the blocks are recovered. One call solves A x = y in
-// place, M holding A in its Packed storage (Solver::storage_size
-// entries); the workspace (Solver::workspace_size entries) serves the
-// refused blocks only; false means a singular matrix. The residency
-// booleans declare every operand external, reached with an element stride.
-using Solver = tdls::ArrowheadLUppSolverStatic<double, shape, config>;
-const bool ok = Solver::solve_inplace<false, false, false>(M, 1, work, 1, y, 1);
+// CooperativeLUpp: a group of 9 threads solves it, each one calls with its rank tx
+using Cooperative = tdls::CooperativeLUppSolverStatic<double, 9>;
+ok = Cooperative::solve_inplace<false, false, false>(tx, M, 1, piv, 1, y, 1, work);
+
+// ArrowheadLUpp: one thread solves a border of 12 unknowns and 30 blocks of 6
+constexpr tdls::ArrowheadShape shape{.border = 12, .block = 6, .blocks = 30};
+using Arrowhead =
+    tdls::ArrowheadLUppSolverStatic<double, shape, tdls::ArrowheadLUppConfig<double>{}>;
+ok = Arrowhead::solve_inplace<false, false, false>(M, 1, work, 1, y, 1);
 ```
+
+The tuning parameters of each family are detailed in the documentation:
+[TiledLUpp](https://trsxvz.github.io/TDLS/main/tiled_lupp/index.html#configuration),
+[CooperativeLUpp](https://trsxvz.github.io/TDLS/main/cooperative_lupp/index.html#configuration),
+[ArrowheadLUpp](https://trsxvz.github.io/TDLS/main/arrowhead_lupp/index.html#configuration).
 
 The `tfel::math` objects (matrices, vectors, strided views) can also
 be passed directly to the TiledLUpp solvers: the adaptors of
