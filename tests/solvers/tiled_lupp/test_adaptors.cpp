@@ -93,7 +93,7 @@ struct MockIntVector {
 };
 
 /// \brief Strided matrix view mock: data() returns a (pointer, stride)
-/// pair, the shape adopted by tfel::math::StridedCoalescedView.
+/// pair, the shape adopted by tfel::math::StridedView.
 struct MockPairMatrixView {
     using indexing_policy = MockMatrixPolicy;
     double* pointer;

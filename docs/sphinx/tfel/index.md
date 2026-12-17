@@ -18,7 +18,7 @@ following the `TFEL` protocol is accepted. Three shapes are recognized:
   among others): they resolve the compile-time TiledLUpp solver;
 - element-strided views, exposing their runtime stride either through
   a `data()` member returning a (pointer, stride) pair (this matches
-  `tfel::math::StridedCoalescedView`) or through a `stride()` /
+  `tfel::math::StridedView`) or through a `stride()` /
   `getStride()` member next to a plain `data()`;
 - runtime-sized objects, whose indexing policy carries its extents as
   data members and reports a zero extent when default-constructed
@@ -41,8 +41,8 @@ shapes are rejected at compile time with an explicit message:
   `tfel::math::map_derivative()`, which maps a derivative block inside
   a larger jacobian;
 - gather views holding one pointer per component (this matches
-  `tfel::math::CoalescedView`, built by the `map()` overload taking an
-  array of pointers), which expose no `data()` at all.
+  `tfel::math::ScatteredView`, built by `map_scattered()` from an array
+  of pointers), which expose no `data()` at all.
 
 `TFEL` stores matrices row-major and the adaptors follow that
 convention: a configuration selecting the column-major layout is
@@ -65,7 +65,7 @@ The adaptors on real `tfel::math` objects, one snippet per object kind
 and per entry point. Each one is a complete program, shown between the
 two markers of its source under `docs/snippets/tfel/`, and checked at
 the end. They are built with `TDLS_BUILD_TFEL_SNIPPETS`, against TFEL
-5.2 (the development version) or newer, found by
+5.2 or newer, found by
 `find_package(TFELMath)`, and run under the `snippets` label.
 
 The objects are declared in the shown code, since their types are the

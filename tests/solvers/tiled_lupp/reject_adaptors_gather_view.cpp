@@ -11,7 +11,7 @@
 /// This translation unit must NOT compile. ctest builds it on purpose
 /// and passes only when the compiler emits the dense-object diagnostic
 /// of the adaptors (the gather mock has the shape of
-/// tfel::math::CoalescedView).
+/// tfel::math::ScatteredView).
 
 #include <tdls/tdls.hpp>
 

@@ -20,7 +20,7 @@
 ///   - contiguous fixed-size objects and views, tfel::math tmatrix /
 ///     tvector / View: expose data() and an indexing_policy type whose
 ///     extents are constexpr;
-///   - element-strided views, tfel::math StridedCoalescedView, i.e. the
+///   - element-strided views, tfel::math StridedView, i.e. the
 ///     map_strided SoA views: expose their runtime stride through a
 ///     data() member returning a (pointer, stride) pair, or through a
 ///     stride() / getStride() member next to a plain data();
@@ -231,7 +231,7 @@ struct storage_traits<DenseType, std::enable_if_t<detail::is_dense_v<DenseType>>
     // Single-stride addressing requires uniform rows. Row-strided matrix
     // views (sub-matrix views) violate this and cannot be passed to the
     // solvers; solve the full matrix or use an element-strided
-    // (coalesced) view instead.
+    // view instead.
     static_assert(has_uniform_rows(),
                   "tdls adaptors: row-strided matrix views (sub-matrix views) cannot "
                   "be expressed by the single-stride addressing of the TiledLUpp solvers");

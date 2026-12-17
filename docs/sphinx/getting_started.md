@@ -116,8 +116,8 @@ compiler flags, stated in `TDLS_STDPAR_DEVICE_FLAGS` (`--acpp-stdpar`
 with AdaptiveCpp, `-stdpar=gpu` with nvc++, `--hipstdpar` with the
 ROCm clang, `-fsycl -fsycl-pstl-offload=gpu` with icpx).
 The TFEL snippets of the documentation are opt-in through
-`TDLS_BUILD_TFEL_SNIPPETS`. They require TFEL 5.2 (the development
-version) or newer, found by `find_package(TFELMath)`.
+`TDLS_BUILD_TFEL_SNIPPETS`. They require TFEL 5.2 or newer, found by
+`find_package(TFELMath)`.
 
 ## A first solve
 

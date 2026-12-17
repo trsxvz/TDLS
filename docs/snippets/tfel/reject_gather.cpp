@@ -8,7 +8,7 @@
 
 #include <array>
 
-#include <TFEL/Math/Array/CoalescedView.hxx>
+#include <TFEL/Math/Array/ScatteredView.hxx>
 #include <TFEL/Math/tmatrix.hxx>
 
 #include <tdls/tdls.hpp>
@@ -22,7 +22,7 @@ int main() {
 
     // snippet begin
     // one pointer per element: the view has no data() and no stride
-    auto G = tfel::math::map<tfel::math::tmatrix<4, 4, double>>(pointers);
+    auto G = tfel::math::map_scattered<tfel::math::tmatrix<4, 4, double>>(pointers);
 
     return tdls::factorize(G, piv) ? 0 : 1;
     // snippet end

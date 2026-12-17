@@ -123,7 +123,7 @@ the GPU switches and `TDLS_BUILD_TFEL_SNIPPETS` always default to OFF):
 | `TDLS_SYCL_FLAGS` | SYCL flags of that compiler (`-fsycl` by default; add `-fsycl-targets=...` for AOT) |
 | `TDLS_BUILD_STDPAR_DEVICE_EXAMPLES` | build the parallel STL examples for a GPU (an offloading compiler becomes required) |
 | `TDLS_STDPAR_DEVICE_FLAGS` | offload flags of that compiler (`--acpp-stdpar`, `-stdpar=gpu`, `--hipstdpar`, `-fsycl -fsycl-pstl-offload=gpu` ...) |
-| `TDLS_BUILD_TFEL_SNIPPETS` | build the TFEL snippets of the documentation (TFEL 5.2, the development version, or newer becomes required, found by `find_package(TFELMath)`) |
+| `TDLS_BUILD_TFEL_SNIPPETS` | build the TFEL snippets of the documentation (TFEL 5.2 or newer becomes required, found by `find_package(TFELMath)`) |
 
 ## Documentation
 

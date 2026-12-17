@@ -6,7 +6,7 @@
 /// (see the LICENSE file). CEA may also distribute it under specific
 /// licensing conditions.
 
-#include <TFEL/Math/Array/StridedCoalescedView.hxx>
+#include <TFEL/Math/Array/StridedView.hxx>
 #include <TFEL/Math/fsarray.hxx>
 #include <TFEL/Math/tmatrix.hxx>
 #include <TFEL/Math/tvector.hxx>
