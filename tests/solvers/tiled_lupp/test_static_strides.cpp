@@ -19,8 +19,8 @@
 /// verdicts and out-of-tile counts. Every overload is covered, the
 /// counting and diagnostics-free ones, the forward substitution folded in
 /// factorize, a single stride given at compile time (the others at run
-/// time), both schedules, a tile tail, the physical row interchanges and
-/// the column-major layout.
+/// time), both schedules, a tile tail, the physical row interchanges (in
+/// tiles and over a single tile) and the column-major layout.
 
 #include <cstdint>
 #include <limits>
@@ -316,6 +316,11 @@ TDLS_TEST_CASE("tiledlupp/bridge/static_strides/double/N=5,physical") {
     strides_case<double, 5,
                  tdls::TiledLUppConfig<double>{.row_interchange = tdls::RowInterchange::Physical}>(
         150400);
+}
+TDLS_TEST_CASE("tiledlupp/bridge/static_strides/double/N=5,tile_size=5,physical") {
+    strides_case<double, 5,
+                 tdls::TiledLUppConfig<double>{
+                     .tile_size = 5, .row_interchange = tdls::RowInterchange::Physical}>(150450);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/static_strides/float/N=7,tile_size=3,RL,unroll off") {
     strides_case<float, 7, tdls::TiledLUppConfig<float>{.tile_size = 3, .unroll_loops = false}>(

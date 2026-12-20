@@ -335,15 +335,24 @@ arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
 
 /// \brief TiledLUpp configuration of the diagonal blocks eliminated in
 /// registers: that of arrowhead_block_config with physical row
-/// interchanges (the whole block one tile, every index known at compile
-/// time).
+/// interchanges. The whole block is one tile, whatever block_tile_size:
+/// TiledLUpp eliminates a single tile in place, every index known at
+/// compile time.
 /// \tparam T scalar type
-/// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return arrowhead_block_config(config), its rows interchanged physically
+/// \param[in] config    configuration of the ArrowheadLUpp solver
+/// \param[in] tile_size tile size of the result. The compile-time solver
+///            gives the unknowns of a block, so that the entry points of
+///            TiledLUpp take the block as a single tile. The runtime
+///            solver knows them at run time only: it calls the routines
+///            of the single tile directly, which read no tile size.
+/// \return arrowhead_block_config(config), its rows interchanged
+///         physically, with this tile size
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
-arrowhead_physical_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
+arrowhead_physical_block_config(const ArrowheadLUppConfig<T>& config,
+                                const int tile_size) noexcept {
     TiledLUppConfig<T> c = arrowhead_block_config(config);
+    c.tile_size          = tile_size;
     c.row_interchange    = RowInterchange::Physical;
     return c;
 }

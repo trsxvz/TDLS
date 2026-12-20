@@ -138,9 +138,10 @@ struct ArrowheadLUppSolverDynamic {
     using BlockSolver  = TiledLUppSolverDynamic<T, detail::arrowhead_block_config(Config)>;
     using BorderSolver = TiledLUppSolverDynamic<T, detail::arrowhead_border_config(Config)>;
     /// Solver of the diagonal blocks in registers: TiledLUpp with
-    /// physical row interchanges.
-    using PhysicalBlockSolver =
-        TiledLUppSolverDynamic<T, detail::arrowhead_physical_block_config(Config)>;
+    /// physical row interchanges. Its routines of the single tile are
+    /// called directly, the size of a block being known at run time only.
+    using PhysicalBlockSolver = TiledLUppSolverDynamic<T, detail::arrowhead_physical_block_config(
+                                                              Config, Config.block_tile_size)>;
 
     /// \brief Sizes of a shape, the names of the compile-time solver, for a
     /// number of right-hand sides (front_cols, pass_width).

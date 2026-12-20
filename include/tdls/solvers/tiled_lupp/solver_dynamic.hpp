@@ -15,7 +15,10 @@
 /// with logical partial pivoting, in-tile threshold pivoting, out-of-tile
 /// recovery,
 /// reciprocal-diagonal factored format, right- and left-looking
-/// schedules. The difference is that the system dimension n is a
+/// schedules, and the same tiled elimination under the physical row
+/// interchanges (Config.row_interchange), where a matrix of at most
+/// tile_size unknowns is eliminated in place as a single tile, a choice
+/// made at run time. The difference is that the system dimension n is a
 /// runtime function parameter instead of a template parameter. Only the
 /// tile size (Config.tile_size) stays compile-time: register tiles keep
 /// a fixed tile_size x tile_size footprint, while all loop bounds over
@@ -112,6 +115,12 @@ namespace tdls {
 /// \def TDLS_LUPP_DYN_PIV
 /// \brief Strided pivot entry i.
 #define TDLS_LUPP_DYN_PIV(i) piv[TDLS_STRIDED(i, piv_stride)]
+/// \def TDLS_LUPP_DYN_ROW
+/// \brief Stored row that holds row i of the pivoted order. The pivot array
+/// gives it under the logical row interchanges. Under the physical ones the
+/// rows are stored in that order: it is i itself, and the pivot array, which
+/// then holds the interchanges, is not read.
+#define TDLS_LUPP_DYN_ROW(i) (physical ? (i) : TDLS_LUPP_DYN_PIV(i))
 /// \def TDLS_LUPP_DYN_X
 /// \brief Strided entry i of the solution vector.
 #define TDLS_LUPP_DYN_X(i) x[TDLS_STRIDED(i, rhs_stride)]
@@ -192,8 +201,8 @@ struct TiledLUppSolverDynamic {
     /// S = A^T under the column-major layout (see the file documentation of
     /// solver_static.hpp).
     static constexpr bool transposed = Config.layout == MatrixLayout::ColMajor;
-    /// \brief Whether the rows are interchanged physically, the whole matrix
-    /// a single tile (see TiledLUppConfig::row_interchange).
+    /// \brief Whether the rows are interchanged physically, in the stored
+    /// matrix (see TiledLUppConfig::row_interchange).
     static constexpr bool physical = Config.row_interchange == RowInterchange::Physical;
 
     static_assert(Config.row_interchange != RowInterchange::Auto,
@@ -219,6 +228,16 @@ struct TiledLUppSolverDynamic {
     /// \return ceil(n / tile_size)
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr int num_tiles(const int n) noexcept {
         return (n + tile_size - 1) / tile_size;
+    }
+
+    /// \brief Whether a matrix of n unknowns is a single tile. Under the
+    /// physical row interchanges it is then eliminated in place (the
+    /// physical_ routines), as TiledLUppSolverStatic does. The dispatch is
+    /// warp-uniform on GPU: n is the same for every lane.
+    /// \param[in] n system dimension
+    /// \return n <= tile_size
+    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool single_tile(const int n) noexcept {
+        return n <= tile_size;
     }
 
     /// \brief Extent of the tile starting at row/column t0: tile_size, or
@@ -380,7 +399,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  n          system dimension
     /// \param[in]  A          matrix (caller-pre-offset)
     /// \param[in]  A_stride   element stride of A
-    /// \param[in]  piv        permutation (logical -> physical row)
+    /// \param[in]  piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]  piv_stride element stride of piv
     /// \param[in]  row0       first global (logical) row of the tile
     /// \param[in]  col0       first global column of the tile
@@ -392,7 +411,7 @@ struct TiledLUppSolverDynamic {
                   const int* TDLS_RESTRICT piv, const int piv_stride, const int row0,
                   const int col0, T* TDLS_RESTRICT t, const int re, const int ce) noexcept {
         for (int i = 0; i < re; ++i) {
-            const int phys = TDLS_LUPP_DYN_PIV(row0 + i);
+            const int phys = TDLS_LUPP_DYN_ROW(row0 + i);
             for (int j = 0; j < ce; ++j)
                 t[i * tile_size + j] = TDLS_LUPP_DYN_A(phys, col0 + j);
         }
@@ -403,7 +422,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     row0       first global (logical) row of the tile
     /// \param[in]     col0       first global column of the tile
@@ -415,7 +434,7 @@ struct TiledLUppSolverDynamic {
                    const int* TDLS_RESTRICT piv, const int piv_stride, const int row0,
                    const int col0, const T* TDLS_RESTRICT t, const int re, const int ce) noexcept {
         for (int i = 0; i < re; ++i) {
-            const int phys = TDLS_LUPP_DYN_PIV(row0 + i);
+            const int phys = TDLS_LUPP_DYN_ROW(row0 + i);
             for (int j = 0; j < ce; ++j)
                 TDLS_LUPP_DYN_A(phys, col0 + j) = t[i * tile_size + j];
         }
@@ -427,7 +446,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  n          system dimension
     /// \param[in]  A          matrix (caller-pre-offset)
     /// \param[in]  A_stride   element stride of A
-    /// \param[in]  piv        permutation (logical -> physical row)
+    /// \param[in]  piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]  piv_stride element stride of piv
     /// \param[in]  row0       first global (logical) row of the tile
     /// \param[in]  col0       first global column of the tile
@@ -438,7 +457,7 @@ struct TiledLUppSolverDynamic {
                         const int* TDLS_RESTRICT piv, const int piv_stride, const int row0,
                         const int col0, T* TDLS_RESTRICT t, const int re) noexcept {
         for (int i = 1; i < re; ++i) {
-            const int phys = TDLS_LUPP_DYN_PIV(row0 + i);
+            const int phys = TDLS_LUPP_DYN_ROW(row0 + i);
             for (int j = 0; j < i; ++j)
                 t[i * tile_size + j] = TDLS_LUPP_DYN_A(phys, col0 + j);
         }
@@ -450,7 +469,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  n          system dimension
     /// \param[in]  A          matrix (caller-pre-offset)
     /// \param[in]  A_stride   element stride of A
-    /// \param[in]  piv        permutation (logical -> physical row)
+    /// \param[in]  piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]  piv_stride element stride of piv
     /// \param[in]  row0       first global (logical) row of the tile
     /// \param[in]  col0       first global column of the tile
@@ -461,9 +480,26 @@ struct TiledLUppSolverDynamic {
                         const int* TDLS_RESTRICT piv, const int piv_stride, const int row0,
                         const int col0, T* TDLS_RESTRICT t, const int re) noexcept {
         for (int i = 0; i < re; ++i) {
-            const int phys = TDLS_LUPP_DYN_PIV(row0 + i);
+            const int phys = TDLS_LUPP_DYN_ROW(row0 + i);
             for (int j = i; j < re; ++j)
                 t[i * tile_size + j] = TDLS_LUPP_DYN_A(phys, col0 + j);
+        }
+    }
+
+    /// \brief Exchanges rows j and r of the stored matrix over its n columns
+    /// (physical row interchanges of the tiled elimination).
+    /// \param[in]     n        system dimension
+    /// \param[in,out] A        matrix (caller-pre-offset)
+    /// \param[in]     A_stride element stride of A
+    /// \param[in]     j        first row
+    /// \param[in]     r        second row
+    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    physical_interchange_rows(const int n, T* TDLS_RESTRICT A, const int A_stride, const int j,
+                              const int r) noexcept {
+        for (int c = 0; c < n; ++c) {
+            const T t             = TDLS_LUPP_DYN_A(j, c);
+            TDLS_LUPP_DYN_A(j, c) = TDLS_LUPP_DYN_A(r, c);
+            TDLS_LUPP_DYN_A(r, c) = t;
         }
     }
 
@@ -482,7 +518,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in,out] piv        permutation (logical -> physical row)
+    /// \param[in,out] piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     k0         first global row/column of the tile
     /// \param[in,out] tile       register-resident diagonal tile
@@ -544,14 +580,14 @@ struct TiledLUppSolverDynamic {
             int gbest_row = k0 + best_r;
 
             for (int row = k0 + ke; row < n; ++row) {
-                const int phys = TDLS_LUPP_DYN_PIV(row);
+                const int phys = TDLS_LUPP_DYN_ROW(row);
 
                 T corrected = TDLS_LUPP_DYN_A(phys, gc);
                 if constexpr (schedule == Schedule::LeftLooking) {
                     for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
                         for (int p = 0; p < tile_size; ++p)
                             corrected -= TDLS_LUPP_DYN_A(phys, bj0 + p) *
-                                         TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_PIV(bj0 + p), gc);
+                                         TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_ROW(bj0 + p), gc);
                 }
 
                 if (c > 0) {
@@ -562,7 +598,7 @@ struct TiledLUppSolverDynamic {
                             for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
                                 for (int p = 0; p < tile_size; ++p)
                                     a_t -= TDLS_LUPP_DYN_A(phys, bj0 + p) *
-                                           TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_PIV(bj0 + p), k0 + t);
+                                           TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_ROW(bj0 + p), k0 + t);
                         }
                         for (int p = 0; p < t; ++p)
                             a_t -= L_row[p] * tile[p * tile_size + t];
@@ -589,11 +625,19 @@ struct TiledLUppSolverDynamic {
         }
 
         {
-            // Swap the permutation entries unconditionally (self-swap is a
-            // bitwise no-op, and the branch would diverge on GPU).
-            const int tmp              = TDLS_LUPP_DYN_PIV(gc);
-            TDLS_LUPP_DYN_PIV(gc)      = TDLS_LUPP_DYN_PIV(piv_row);
-            TDLS_LUPP_DYN_PIV(piv_row) = tmp;
+            if constexpr (physical) {
+                // The interchange is recorded and the two rows are exchanged
+                // in the stored matrix, over all its columns, those of this
+                // tile included (see TiledLUppSolverStatic).
+                TDLS_LUPP_DYN_PIV(gc) = piv_row;
+                if (piv_row != gc) physical_interchange_rows(n, A, A_stride, gc, piv_row);
+            } else {
+                // Swap the permutation entries unconditionally (self-swap is
+                // a bitwise no-op, and the branch would diverge on GPU).
+                const int tmp              = TDLS_LUPP_DYN_PIV(gc);
+                TDLS_LUPP_DYN_PIV(gc)      = TDLS_LUPP_DYN_PIV(piv_row);
+                TDLS_LUPP_DYN_PIV(piv_row) = tmp;
+            }
 
             if constexpr (fuse_rhs && !transposed) {
                 // The fused RHS follows the rows through pivoting (row-major
@@ -610,7 +654,7 @@ struct TiledLUppSolverDynamic {
                 // Cross-tile swap: pull the new row into the tile and
                 // replay everything it missed: prior tiles (LL), then
                 // the current tile's factored columns, on the FULL row.
-                const int phys = TDLS_LUPP_DYN_PIV(gc);
+                const int phys = TDLS_LUPP_DYN_ROW(gc);
                 for (int j = 0; j < ke; ++j) {
                     tile[c * tile_size + j] = TDLS_LUPP_DYN_A(phys, k0 + j);
                     if constexpr (schedule == Schedule::LeftLooking) {
@@ -618,7 +662,7 @@ struct TiledLUppSolverDynamic {
                             for (int p = 0; p < tile_size; ++p)
                                 tile[c * tile_size + j] -=
                                     TDLS_LUPP_DYN_A(phys, bj0 + p) *
-                                    TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_PIV(bj0 + p), k0 + j);
+                                    TDLS_LUPP_DYN_A(TDLS_LUPP_DYN_ROW(bj0 + p), k0 + j);
                     }
                 }
 
@@ -652,7 +696,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in,out] piv        permutation (logical -> physical row)
+    /// \param[in,out] piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     k0         first global row/column of the tile
     /// \param[in,out] tile       register-resident diagonal tile, loaded
@@ -765,7 +809,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     pk         physical rows of the diagonal tile
     /// \param[in]     tile       factored diagonal tile
@@ -787,7 +831,7 @@ struct TiledLUppSolverDynamic {
 
         int pi[tile_size];
         for (int i = 0; i < ie; ++i)
-            pi[i] = TDLS_LUPP_DYN_PIV(i0 + i);
+            pi[i] = TDLS_LUPP_DYN_ROW(i0 + i);
 
         // TRSM down: Aik := Aik * U^-1
         T Aik[tile_size * tile_size];
@@ -820,7 +864,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in,out] piv        permutation (logical -> physical row)
+    /// \param[in,out] piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     k          step index (k0 = k*tile_size)
     /// \param[in,out] oot_count  out-of-tile search counter (oot_diagnostics)
@@ -846,7 +890,7 @@ struct TiledLUppSolverDynamic {
         // Physical rows of the tile after the swaps of this step
         int pk[tile_size];
         for (int i = 0; i < ke; ++i)
-            pk[i] = TDLS_LUPP_DYN_PIV(k0 + i);
+            pk[i] = TDLS_LUPP_DYN_ROW(k0 + i);
 
         store_tile(n, A, A_stride, pk, k0, tile, ke, ke);
 
@@ -891,7 +935,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in]     A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     row0       first global row of the corrected tile
     /// \param[in]     col0       first global column of the corrected tile
@@ -919,7 +963,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     tile       factored diagonal tile
     /// \param[in]     k0         first global row/column of the step
@@ -956,7 +1000,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     tile       factored diagonal tile
     /// \param[in]     k0         first global row/column of the step
@@ -982,7 +1026,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in]     piv        permutation (logical -> physical row)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     tile       factored diagonal tile
     /// \param[in]     k0         first global row/column of the step
@@ -1011,7 +1055,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     n          system dimension
     /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[in,out] piv        permutation (logical -> physical row)
+    /// \param[in,out] piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
     /// \param[in]     k          step index (k0 = k*tile_size)
     /// \param[in,out] oot_count  out-of-tile search counter (oot_diagnostics)
@@ -1068,10 +1112,12 @@ struct TiledLUppSolverDynamic {
     }
 
     /* =====================================================================
-       Physical row interchanges (Config.row_interchange == Physical): the
-       whole matrix is one tile, the rows exchanged as in LAPACK; the
-       operations of TiledLUppSolverStatic in the same order, so that both
-       solvers agree bit for bit.
+       Physical row interchanges, the matrix a single tile (single_tile):
+       eliminated in place, the rows exchanged as in LAPACK; the operations
+       of TiledLUppSolverStatic in the same order, so that both solvers
+       agree bit for bit. The diagonal blocks of ArrowheadLUpp call these
+       routines directly. The tiled elimination shares the interchanges of
+       the right-hand sides (physical_permute).
        ===================================================================== */
 
     /// \brief Physical factorization: P S = L U in place, L below the
@@ -1331,19 +1377,24 @@ struct TiledLUppSolverDynamic {
               const int rhs_stride = 1) noexcept {
         n = detail::runtime_dimension(n);
         if constexpr (physical) {
-            int weak      = 0;
-            const bool ok = physical_factorize(n, A, A_stride, piv, piv_stride, weak);
-            if constexpr (oot_diagnostics) oot_count = weak;
-            if (!ok) return false;
-            if constexpr (fuse_rhs)
-                physical_forward(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);
-            return true;
+            if (single_tile(n)) {
+                int weak      = 0;
+                const bool ok = physical_factorize(n, A, A_stride, piv, piv_stride, weak);
+                if constexpr (oot_diagnostics) oot_count = weak;
+                if (!ok) return false;
+                if constexpr (fuse_rhs)
+                    physical_forward(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);
+                return true;
+            }
         }
 
         if constexpr (oot_diagnostics) oot_count = 0;
 
-        for (int i = 0; i < n; ++i)
-            TDLS_LUPP_DYN_PIV(i) = i;
+        // Logical row interchanges: every row starts at its own position.
+        // Under the physical ones each column writes its interchange.
+        if constexpr (!physical)
+            for (int i = 0; i < n; ++i)
+                TDLS_LUPP_DYN_PIV(i) = i;
 
         const int nt = num_tiles(n);
         for (int k = 0; k < nt; ++k) {
@@ -1569,7 +1620,8 @@ struct TiledLUppSolverDynamic {
     /// \brief In-place application of the permutation to one strided
     /// column x, by cycle decomposition: the permute half of
     /// substitute_inplace, shared with substitute_inplace_multirhs (which
-    /// applies it to each of its columns).
+    /// applies it to each of its columns). Under the physical row
+    /// interchanges, the interchanges in their order instead.
     ///
     /// Each cycle is rotated once from its smallest index. Up to n = 64 a
     /// 64-bit bitmask tracks the visited rows; beyond, a cycle-leader scan
@@ -1584,6 +1636,10 @@ struct TiledLUppSolverDynamic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     permute_inplace(const int n, const int* TDLS_RESTRICT piv, const int piv_stride,
                     T* TDLS_RESTRICT x, const int rhs_stride) noexcept {
+        if constexpr (physical) {
+            physical_permute(n, 1, piv, piv_stride, x, rhs_stride, 0, false);
+            return;
+        }
         if (n <= 64) {
             // Bitmask cycle decomposition: one visited bit per row, the
             // whole state in a single 64-bit register.
@@ -1831,7 +1887,9 @@ struct TiledLUppSolverDynamic {
     /// \brief x := P^T x in place for one strided column (x[piv[i]]
     /// receives x[i]): the inverse rotation of permute_inplace, each cycle
     /// carried once from its smallest index, a 64-bit bitmask up to n = 64,
-    /// a cycle-leader scan beyond. Values are moved, never computed.
+    /// a cycle-leader scan beyond. Values are moved, never computed. Under
+    /// the physical row interchanges, the interchanges in reverse order
+    /// instead.
     /// \param[in]     n          system dimension
     /// \param[in]     piv        permutation from factorize
     /// \param[in]     piv_stride element stride of piv
@@ -1840,6 +1898,10 @@ struct TiledLUppSolverDynamic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     unpermute_inplace(const int n, const int* TDLS_RESTRICT piv, const int piv_stride,
                       T* TDLS_RESTRICT x, const int rhs_stride) noexcept {
+        if constexpr (physical) {
+            physical_permute(n, 1, piv, piv_stride, x, rhs_stride, 0, true);
+            return;
+        }
         if (n <= 64) {
             unsigned long long visited = 0ull;
             for (int s = 0; s < n; ++s) {
@@ -1897,10 +1959,12 @@ struct TiledLUppSolverDynamic {
                const int rhs_stride) noexcept {
         n = detail::runtime_dimension(n);
         if constexpr (physical) {
-            for (int i = 0; i < n; ++i)
-                TDLS_LUPP_DYN_X(i) = TDLS_LUPP_DYN_B(i);
-            physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
-            return;
+            if (single_tile(n)) {
+                for (int i = 0; i < n; ++i)
+                    TDLS_LUPP_DYN_X(i) = TDLS_LUPP_DYN_B(i);
+                physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+                return;
+            }
         }
         if constexpr (transposed) {
             // Column-major layout: b consumed unpermuted, x = P^T w at the end.
@@ -1909,8 +1973,16 @@ struct TiledLUppSolverDynamic {
             transposed_fwd_bwd(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
             unpermute_inplace(n, piv, piv_stride, x, rhs_stride);
         } else {
-            for (int i = 0; i < n; ++i)
-                TDLS_LUPP_DYN_X(i) = TDLS_LUPP_DYN_B(TDLS_LUPP_DYN_PIV(i));
+            if constexpr (physical) {
+                // Physical row interchanges: applied in their order to a
+                // copy of b.
+                for (int i = 0; i < n; ++i)
+                    TDLS_LUPP_DYN_X(i) = TDLS_LUPP_DYN_B(i);
+                physical_permute(n, 1, piv, piv_stride, x, rhs_stride, 0, false);
+            } else {
+                for (int i = 0; i < n; ++i)
+                    TDLS_LUPP_DYN_X(i) = TDLS_LUPP_DYN_B(TDLS_LUPP_DYN_PIV(i));
+            }
             fwd_bwd(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
         }
     }
@@ -1935,10 +2007,12 @@ struct TiledLUppSolverDynamic {
                          T* TDLS_RESTRICT x, const int rhs_stride) noexcept {
         n = detail::runtime_dimension(n);
         if constexpr (physical) {
-            for (int i = 0; i < n; ++i)
-                TDLS_LUPP_DYN_X(i) = i == col ? T(1) : T(0);
-            physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
-            return;
+            if (single_tile(n)) {
+                for (int i = 0; i < n; ++i)
+                    TDLS_LUPP_DYN_X(i) = i == col ? T(1) : T(0);
+                physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+                return;
+            }
         }
         substitute_canonical_multirhs_pass(n, 1, A, A_stride, piv, piv_stride, col, x, rhs_stride,
                                            0);
@@ -1975,10 +2049,19 @@ struct TiledLUppSolverDynamic {
                 unpermute_inplace(n, piv, piv_stride, x + TDLS_STRIDED_WIDE(w, xcol_stride),
                                   rhs_stride);
         } else {
-            for (int i = 0; i < n; ++i) {
-                const int p = TDLS_LUPP_DYN_PIV(i);
-                for (int w = 0; w < nrhs; ++w)
-                    TDLS_LUPP_DYN_XW(w, i) = (p == col0 + w) ? T(1) : T(0);
+            if constexpr (physical) {
+                // Physical row interchanges: applied in their order to the
+                // canonical columns.
+                for (int i = 0; i < n; ++i)
+                    for (int w = 0; w < nrhs; ++w)
+                        TDLS_LUPP_DYN_XW(w, i) = (i == col0 + w) ? T(1) : T(0);
+                physical_permute(n, nrhs, piv, piv_stride, x, rhs_stride, xcol_stride, false);
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    const int p = TDLS_LUPP_DYN_PIV(i);
+                    for (int w = 0; w < nrhs; ++w)
+                        TDLS_LUPP_DYN_XW(w, i) = (p == col0 + w) ? T(1) : T(0);
+                }
             }
             fwd_bwd(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
         }
@@ -2017,12 +2100,14 @@ struct TiledLUppSolverDynamic {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if constexpr (physical) {
-            for (int c = 0; c < nrhs; ++c)
-                for (int i = 0; i < n; ++i)
-                    TDLS_LUPP_DYN_XW(c, i) = i == col0 + c ? T(1) : T(0);
-            physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
-                                             xcol_stride);
-            return;
+            if (single_tile(n)) {
+                for (int c = 0; c < nrhs; ++c)
+                    for (int i = 0; i < n; ++i)
+                        TDLS_LUPP_DYN_XW(c, i) = i == col0 + c ? T(1) : T(0);
+                physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x,
+                                                 rhs_stride, xcol_stride);
+                return;
+            }
         }
         static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
@@ -2072,10 +2157,18 @@ struct TiledLUppSolverDynamic {
                 unpermute_inplace(n, piv, piv_stride, x + TDLS_STRIDED_WIDE(w, xcol_stride),
                                   rhs_stride);
         } else {
-            for (int i = 0; i < n; ++i) {
-                const int p = TDLS_LUPP_DYN_PIV(i);
-                for (int w = 0; w < nrhs; ++w)
-                    TDLS_LUPP_DYN_XW(w, i) = TDLS_LUPP_DYN_BW(w, p);
+            if constexpr (physical) {
+                // Physical row interchanges, as in substitute.
+                for (int i = 0; i < n; ++i)
+                    for (int w = 0; w < nrhs; ++w)
+                        TDLS_LUPP_DYN_XW(w, i) = TDLS_LUPP_DYN_BW(w, i);
+                physical_permute(n, nrhs, piv, piv_stride, x, rhs_stride, xcol_stride, false);
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    const int p = TDLS_LUPP_DYN_PIV(i);
+                    for (int w = 0; w < nrhs; ++w)
+                        TDLS_LUPP_DYN_XW(w, i) = TDLS_LUPP_DYN_BW(w, p);
+                }
             }
             fwd_bwd(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
         }
@@ -2118,12 +2211,14 @@ struct TiledLUppSolverDynamic {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if constexpr (physical) {
-            for (int c = 0; c < nrhs; ++c)
-                for (int i = 0; i < n; ++i)
-                    TDLS_LUPP_DYN_XW(c, i) = TDLS_LUPP_DYN_BW(c, i);
-            physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
-                                             xcol_stride);
-            return;
+            if (single_tile(n)) {
+                for (int c = 0; c < nrhs; ++c)
+                    for (int i = 0; i < n; ++i)
+                        TDLS_LUPP_DYN_XW(c, i) = TDLS_LUPP_DYN_BW(c, i);
+                physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x,
+                                                 rhs_stride, xcol_stride);
+                return;
+            }
         }
         static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
@@ -2161,8 +2256,10 @@ struct TiledLUppSolverDynamic {
                        const int rhs_stride) noexcept {
         n = detail::runtime_dimension(n);
         if constexpr (physical) {
-            physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
-            return;
+            if (single_tile(n)) {
+                physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+                return;
+            }
         }
         if constexpr (transposed) {
             // Column-major layout: the sweeps on the unpermuted x, then the
@@ -2305,9 +2402,11 @@ struct TiledLUppSolverDynamic {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if constexpr (physical) {
-            physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
-                                             xcol_stride);
-            return;
+            if (single_tile(n)) {
+                physical_multirhs<pass_width, 3>(n, nrhs, A, A_stride, piv, piv_stride, x,
+                                                 rhs_stride, xcol_stride);
+                return;
+            }
         }
         static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
@@ -2350,9 +2449,11 @@ struct TiledLUppSolverDynamic {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if constexpr (physical) {
-            physical_multirhs<pass_width, 1>(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
-                                             xcol_stride);
-            return;
+            if (single_tile(n)) {
+                physical_multirhs<pass_width, 1>(n, nrhs, A, A_stride, piv, piv_stride, x,
+                                                 rhs_stride, xcol_stride);
+                return;
+            }
         }
         static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
@@ -2391,9 +2492,11 @@ struct TiledLUppSolverDynamic {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if constexpr (physical) {
-            physical_multirhs<pass_width, 2>(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
-                                             xcol_stride);
-            return;
+            if (single_tile(n)) {
+                physical_multirhs<pass_width, 2>(n, nrhs, A, A_stride, piv, piv_stride, x,
+                                                 rhs_stride, xcol_stride);
+                return;
+            }
         }
         static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
@@ -2560,12 +2663,14 @@ struct TiledLUppSolverDynamic {
                   int& oot_count) noexcept {
         n = detail::runtime_dimension(n);
         if constexpr (physical) {
-            int weak      = 0;
-            const bool ok = physical_factorize(n, A, A_stride, piv, piv_stride, weak);
-            if constexpr (oot_diagnostics) oot_count = weak;
-            if (!ok) return false;
-            physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);
-            return true;
+            if (single_tile(n)) {
+                int weak      = 0;
+                const bool ok = physical_factorize(n, A, A_stride, piv, piv_stride, weak);
+                if constexpr (oot_diagnostics) oot_count = weak;
+                if (!ok) return false;
+                physical_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);
+                return true;
+            }
         }
         if (!factorize<oot_diagnostics, true>(n, A, A_stride, piv, piv_stride, oot_count, y,
                                               rhs_stride))
@@ -2676,6 +2781,7 @@ struct TiledLUppSolverDynamic {
 
 #undef TDLS_LUPP_DYN_A
 #undef TDLS_LUPP_DYN_PIV
+#undef TDLS_LUPP_DYN_ROW
 #undef TDLS_LUPP_DYN_X
 #undef TDLS_LUPP_DYN_B
 #undef TDLS_LUPP_DYN_XW

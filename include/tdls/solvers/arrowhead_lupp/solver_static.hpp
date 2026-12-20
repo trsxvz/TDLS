@@ -453,9 +453,9 @@ struct ArrowheadLUppSolverStatic {
     using BlockSolver  = TiledLUppSolverStatic<T, S, detail::arrowhead_block_config(Config)>;
     using BorderSolver = TiledLUppSolverStatic<T, B, detail::arrowhead_border_config(Config)>;
     /// Solver of the diagonal blocks in registers: TiledLUpp with
-    /// physical row interchanges.
+    /// physical row interchanges, the block a single tile.
     using PhysicalBlockSolver =
-        TiledLUppSolverStatic<T, S, detail::arrowhead_physical_block_config(Config)>;
+        TiledLUppSolverStatic<T, S, detail::arrowhead_physical_block_config(Config, S)>;
 
     // The recomputed solve runs the second pass of the solver of its store
     // of refused blocks, another instantiation.

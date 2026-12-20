@@ -65,32 +65,42 @@ struct TiledLUppConfig {
     /// Elimination schedule of the tiled factorization, see Schedule.
     Schedule schedule = Schedule::RightLooking;
 
-    /// Row interchanges of the partial pivoting. Logical, the default:
-    /// rows never move in the stored matrix, the pivot array maps each
-    /// position to its row, and the tiles go back to the rows it gives, an
-    /// index known at run time only. On GPU, a caller-local matrix is then
-    /// indexed at run time and lives in the local memory of the thread.
+    /// Row interchanges of the partial pivoting. Both values run the same
+    /// tiled elimination, with the tile size, the schedule and the pivots
+    /// of the configuration. They differ by where the rows are stored.
     ///
-    /// Physical: the whole matrix is a single tile, and the rows are
-    /// interchanged as in LAPACK, through a test of every row index against
-    /// the pivot row, so that once the loops are unrolled every index is
-    /// known at compile time: a caller-local matrix, its pivots and its
-    /// right-hand sides stay in registers. tile_size and schedule are
-    /// ignored. The pivots are those of Logical over a single tile (a
-    /// tile_size of at least N), and so are the operations of the
-    /// factorization: the factors agree bitwise, rows reordered; the
+    /// Logical, the default: rows never move in the stored matrix, the pivot
+    /// array maps each position to its row, and the tiles go back to the
+    /// rows it gives, an index known at run time only.
+    ///
+    /// Physical: the two rows of an interchange are exchanged in the stored
+    /// matrix, as in LAPACK. Row i of the pivoted order is stored at row i,
+    /// the tiles are read and written at fixed rows, and the pivot array
+    /// holds the interchanges: piv[j] is the row exchanged with row j at
+    /// step j. The factors agree bitwise with those of Logical, rows
+    /// reordered, and so do the solutions. An interchange moves two whole
+    /// rows of the matrix, where Logical moves two integers. A
+    /// factorization keeps the scheme of its configuration, so its
+    /// substitutions share it by construction.
+    ///
+    /// On GPU, a caller-local matrix is indexed at run time under both
+    /// values, through the pivot array or by the rows of an interchange: it
+    /// lives in the local memory of the thread.
+    ///
+    /// A single tile under Physical (a tile_size of at least N) keeps it in
+    /// registers. The matrix is eliminated in place, without a copy of the
+    /// tile, and the rows are interchanged through a test of every row
+    /// index against the pivot row, so that once the loops are unrolled
+    /// every index is known at compile time: a caller-local matrix, its
+    /// pivots and its right-hand sides stay in registers. The pivots and
+    /// the factors are still those of Logical over that tile; the
     /// substitutions sum in another order, the solutions agree within
-    /// rounding errors. The pivot
-    /// array then holds the interchanges: piv[j] is the row exchanged with
-    /// row j at step j. A factorization keeps the scheme of its
-    /// configuration, so its substitutions share it by construction.
-    ///
-    /// For small systems only: the elimination is unrolled over the whole
-    /// matrix, N^3 operations in the code, and it pays only while the
-    /// matrix fits in the registers of a thread, about N^2 sizeof(T) / 4 <=
-    /// 200 on NVIDIA GPUs, less what the caller keeps alive. Beyond it, the
-    /// compiler spills the matrix, and Logical keeps only the working tiles
-    /// in registers.
+    /// rounding errors. For small systems only: the elimination is unrolled
+    /// over the whole matrix, N^3 operations in the code, and it pays only
+    /// while the matrix fits in the registers of a thread, about N^2
+    /// sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the caller keeps
+    /// alive. Beyond it, the compiler spills the matrix, and smaller tiles
+    /// keep only the working tiles in registers.
     ///
     /// Auto is rejected at compile time: it is the default of the blocks of
     /// ArrowheadLUpp only (ArrowheadLUppConfig::block_row_interchange),

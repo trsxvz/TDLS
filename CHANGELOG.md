@@ -39,14 +39,19 @@ the API may change between minor versions.
 - TiledLUpp: `row_interchange`, `Logical` (the default) or `Physical`,
   the knob of CooperativeLUpp. It is the third member of
   TiledLUppConfig, after `tile_size` and `schedule`.
-  Physical makes the whole matrix one tile and interchanges the rows as
-  LAPACK does, through a test of every row index, so that every index
-  is known at compile time once the loops are unrolled: on GPU a
+  `Physical` runs the tiled elimination of `Logical`, with the same tile
+  size, the same schedule and the same pivots, and exchanges the rows in
+  the stored matrix as LAPACK does: the tiles are read and written at
+  fixed rows, and the pivot array holds the interchanges. The factors
+  (rows reordered) and the solutions are those of `Logical` bit for bit.
+  A single tile, a `tile_size` of at least the dimension, is eliminated
+  in place through a test of every row index, so that every index is
+  known at compile time once the loops are unrolled: on GPU a
   caller-local matrix, its pivots and its right-hand sides stay in
-  registers. The pivots and the factorization are those of `Logical`
-  over a single tile; the pivot array then holds the interchanges. For
-  small systems: the matrix must fit in the registers of a thread. Both
-  solvers, bitwise identical to each other.
+  registers. Its factors are those of `Logical` over that tile, its
+  solutions agree within rounding errors. For small systems: the matrix
+  must fit in the registers of a thread. Both solvers, bitwise identical
+  to each other.
 - ArrowheadLUpp: `block_row_interchange`, the `row_interchange` of
   TiledLUpp on the diagonal blocks, `Auto` by default. `Physical`
   factors each block in registers, the block and its right-hand sides

@@ -20,7 +20,9 @@ diagonal tile. Each tile goes back to the physical rows that the pivot
 array gives, an index known at run time only. A caller-local matrix and
 its pivots are thus indexed at run time: on GPU they live in the local
 memory of the thread, which the caches serve, and only the working
-tiles stay in registers.
+tiles stay in registers. The physical interchanges run the same
+elimination and exchange the rows in the stored matrix: the tiles then
+stay at fixed rows.
 
 Any dimension works with any tile size. When the dimension is not a
 multiple of `tile_size`, the last tile of each row and column is
@@ -112,7 +114,7 @@ individual knobs; `TiledLUppConfig<double>{}` keeps the defaults.
 |---|---|---|
 | `tile_size` | 4 | extent of the register tiles, the main performance axis; may exceed the dimension; on an RTX 5080, one thread per system inside implicit MFront behaviours (N = 12 to 19, double), tiles of 4 or 5 were the fastest, 3 up to 28 % slower at N = 19 (3 up to version 0.3.0) |
 | `schedule` | `RightLooking` | elimination schedule, `RightLooking` or `LeftLooking` |
-| `row_interchange` | `Logical` | `Logical`: the rows never move, the tiles go back to the rows the pivot array gives; `Physical`: the whole matrix is one tile and the rows are interchanged as in LAPACK, every index known at compile time once the loops are unrolled, so that on GPU a caller-local matrix, its pivots and its right-hand sides stay in registers (`tile_size` and `schedule` ignored, the pivots and the factorization of `Logical` over one tile, the pivot array holding the interchanges); for small systems, whose matrix fits in the registers of a thread (about N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs): the block solver of ArrowheadLUpp up to blocks of 10 in double on GPU. Both solvers, bitwise identical. `Auto` is rejected: it is the default of the blocks of ArrowheadLUpp only |
+| `row_interchange` | `Logical` | where the rows are stored, the tiled elimination being the same (tile size, schedule, pivots). `Logical`: the rows never move, the tiles go back to the rows the pivot array gives. `Physical`: the two rows of an interchange are exchanged in the stored matrix, as in LAPACK; the tiles are read and written at fixed rows, the pivot array holds the interchanges, and the factors (rows reordered) and the solutions are those of `Logical` bit for bit. A single tile under `Physical` (a `tile_size` of at least the dimension) is eliminated in place, every index known at compile time once the loops are unrolled, so that on GPU a caller-local matrix, its pivots and its right-hand sides stay in registers; the factors are those of `Logical` over that tile, the solutions agree within rounding errors; for small systems, whose matrix fits in the registers of a thread (about N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs): the block solver of ArrowheadLUpp up to blocks of 10 in double on GPU. Both solvers, bitwise identical. `Auto` is rejected: it is the default of the blocks of ArrowheadLUpp only |
 | `oot_pivot_threshold` | 1e-10 for `double` and `long double`<br>1e-4 for `float` | an in-tile pivot at least this large is accepted without searching below the tile |
 | `oot_first_acceptable` | `true` | the search below the tile stops at the first candidate reaching `oot_pivot_threshold` |
 | `relative_pivot_threshold` | 0.1 | in the diagonal tile only, the row in place keeps the pivot when it reaches this fraction of the best in-tile candidate and `oot_pivot_threshold`; 1 takes the best in-tile candidate; in (0, 1] |
