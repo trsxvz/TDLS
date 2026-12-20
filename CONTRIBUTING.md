@@ -17,6 +17,10 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target check
 ```
 
+A change that users can notice gets an entry in the `Unreleased`
+section of [CHANGELOG.md](CHANGELOG.md), under `Added`, `Changed`,
+`Deprecated`, `Removed` or `Fixed`.
+
 If you used an AI assistant to prepare a contribution, the scientific
 reasoning and the responsibility for the correctness of what you
 submit remain yours.

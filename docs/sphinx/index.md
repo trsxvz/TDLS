@@ -50,6 +50,8 @@ dimension (of the shape, for ArrowheadLUpp):
   the example programs of each solver family. The examples are complete
   programs solving a physical problem on every execution scale.
 - {doc}`api_reference`: the Doxygen reference of the headers.
+- {doc}`changelog`: the notable changes of each version, the
+  unreleased ones first.
 - {doc}`ai_usage`: the use of AI assistants in the project.
 
 ```{toctree}
@@ -64,5 +66,6 @@ arrowhead_lupp/index
 tfel/index
 tests
 api_reference
+changelog
 ai_usage
 ```

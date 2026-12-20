@@ -130,6 +130,9 @@ the GPU switches and `TDLS_BUILD_TFEL_SNIPPETS` always default to OFF):
 The documentation, including the Doxygen API reference, lives at
 <https://trsxvz.github.io/TDLS/>.
 
+The notable changes of each version are recorded in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Use of AI
 
 TDLS is developed with the help of AI coding assistants, currently
