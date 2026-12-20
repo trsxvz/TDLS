@@ -10,10 +10,11 @@
 /// One thread factors and solves one system under
 /// RowInterchange::Physical or RowInterchange::Logical, through the
 /// compile-time solver or the runtime one, its operands in thread-local
-/// memory or in device memory with a stride of 2. The large entries of the
-/// matrix sit on its anti-diagonal and the others under the out-of-tile
-/// threshold: the first half of the columns exchange two rows, and their
-/// searches leave the tile when the matrix holds several.
+/// memory or in device memory with a stride of 2. The large entry of each
+/// column sits half a matrix under the diagonal, back to the first rows
+/// past the last one, and the others under the out-of-tile threshold: half
+/// of the columns at least exchange two rows, and every tile with rows
+/// under it takes a pivot from there.
 ///
 /// Each case runs its eight variants on the device and on the host, and
 /// compares within 1e-12, the device contracting products and sums its own
@@ -59,14 +60,14 @@ TDLS_HOST_DEVICE constexpr tdls::TiledLUppConfig<double> case_config() {
     return c;
 }
 
-/// \brief Entry e of the stored matrix: n + 2 on the anti-diagonal, between
-/// 0.02 and 0.18 elsewhere.
+/// \brief Entry e of the stored matrix: n + 2 in row (j + n / 2) mod n of
+/// column j, between 0.02 and 0.18 elsewhere.
 /// \param[in] e index in the stored matrix, n * n entries
 /// \param[in] n dimension
 /// \return the entry
 TDLS_HOST_DEVICE double entry(const int e, const int n) {
     const int i = e / n, j = e % n;
-    return (i + j == n - 1 ? n + 2.0 : 0.0) + 0.02 + 0.01 * ((i * 7 + j * 3) % 17);
+    return (i == (j + n / 2) % n ? n + 2.0 : 0.0) + 0.02 + 0.01 * ((i * 7 + j * 3) % 17);
 }
 
 /// \brief Entry i of right-hand side w.
@@ -329,6 +330,24 @@ int physical_against_logical(const double* p, const double* l, int& rows) {
     return wrong;
 }
 
+/// \brief Number of tiles with rows under them whose columns took no pivot
+/// from there.
+/// \tparam n dimension
+/// \param[in] p    results of the physical scheme
+/// \param[in] tile tile size
+/// \return the number of such tiles
+template<int n>
+int tiles_without_pivot_under(const double* p, const int tile) {
+    int tiles = 0;
+    for (int k0 = 0; k0 + tile < n; k0 += tile) {
+        bool under = false;
+        for (int j = k0; j < k0 + tile; ++j)
+            under = under || static_cast<int>(p[n * n + j]) >= k0 + tile;
+        if (!under) ++tiles;
+    }
+    return tiles;
+}
+
 /// \brief Runs the eight variants of one case and compares them.
 /// \tparam S    schedule
 /// \tparam L    layout of the matrix
@@ -362,9 +381,11 @@ int run_case() {
     for (int v = 4; v < 8; ++v) {
         int rows = 0;
         wrong += physical_against_logical<n>(r[v].device, r[v - 4].device, rows);
-        // A case whose matrix stopped pivoting must not pass.
+        // A case whose matrix stopped pivoting, or whose tiles stopped
+        // taking rows from under them, must not pass.
         if (rows < n / 2) ++wrong;
         if (tile < n && !(r[v].device[results<n> - 2] >= 1.0)) ++wrong;
+        wrong += tiles_without_pivot_under<n>(r[v].device, tile);
     }
     if (wrong > 0)
         std::printf("FAIL n=%d tile_size=%d %s %s: %d wrong entries\n", n, tile,

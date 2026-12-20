@@ -234,13 +234,17 @@ using RawSolver = tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<d
 
 /// \brief An explicit configuration value passed to the adaptors must
 /// resolve the same solver as the raw API configured with the same value,
-/// on both the fixed-size and the runtime paths.
+/// on both the fixed-size and the runtime paths. Under the physical row
+/// interchanges, rows must be exchanged on both: without an exchange, the
+/// factors and the pivots would be those of the logical ones.
 /// \tparam config configuration
 /// \param[in] seed generator seed
 template<tdls::TiledLUppConfig<double> config>
 void explicit_config_case(const std::uint64_t seed) {
-    using RawTuned = tdls::TiledLUppSolverStatic<double, N, config>;
+    using RawTuned          = tdls::TiledLUppSolverStatic<double, N, config>;
+    constexpr bool physical = config.row_interchange == tdls::RowInterchange::Physical;
     tdls_tests::UniformGenerator gen(seed, 0.5);
+    int exchanged = 0;
     for (int repeat = 0; repeat < 50; ++repeat) {
         MockMatrix A;
         MockVector b, x;
@@ -257,7 +261,10 @@ void explicit_config_case(const std::uint64_t seed) {
         TDLS_CHECK_BITWISE(A.v, A_raw, static_cast<std::size_t>(N) * N);
         TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
         TDLS_CHECK_BITWISE(x.v, x_raw, static_cast<std::size_t>(N));
+        for (int j = 0; j < N; ++j)
+            exchanged += piv_raw[j] != j;
     }
+    TDLS_CHECK(!physical || exchanged > 0);
 
     // The runtime path resolves the dynamic solver on the same value.
     using RawDynamicTuned = tdls::TiledLUppSolverDynamic<double, config>;
@@ -278,6 +285,10 @@ void explicit_config_case(const std::uint64_t seed) {
     TDLS_CHECK_BITWISE(A.v.data(), A_raw.data(), static_cast<std::size_t>(n) * n);
     TDLS_CHECK_BITWISE(piv.data(), piv_raw.data(), static_cast<std::size_t>(n));
     TDLS_CHECK_BITWISE(x.v.data(), x_raw.data(), static_cast<std::size_t>(n));
+    exchanged = 0;
+    for (int j = 0; j < n; ++j)
+        exchanged += piv_raw[j] != j;
+    TDLS_CHECK(!physical || exchanged > 0);
 }
 
 } // namespace

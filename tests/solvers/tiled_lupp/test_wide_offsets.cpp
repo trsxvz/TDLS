@@ -42,7 +42,8 @@ const std::size_t column_stride = 3 * static_cast<std::size_t>(vector_stride) + 
 
 /// \brief One reproducible, well-conditioned system and its right-hand
 /// sides, column after column. Its large entries sit on the diagonal, or
-/// on the anti-diagonal: every column then finds its pivot in another row.
+/// on the anti-diagonal: the first half of the columns then take their
+/// pivot from another row.
 struct System {
     double A[N * N];
     double B[nrhs * N];
