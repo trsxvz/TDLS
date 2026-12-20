@@ -510,11 +510,12 @@ void singular_case(const int zero, std::mt19937_64& g, Tally& tally) {
     tally.singular += !okl && !okp && !okd;
 
     // A permutation under the logical scheme, interchanges inside the
-    // matrix under the physical one.
+    // matrix under the physical one, for both solvers: the substitutions
+    // below index the right-hand sides by these arrays.
     std::vector<int> seen(N, 0);
     bool valid = true;
     for (int j = 0; j < N && valid; ++j) {
-        valid = pl[j] >= 0 && pl[j] < N && pp[j] >= j && pp[j] < N;
+        valid = pl[j] >= 0 && pl[j] < N && pp[j] >= j && pp[j] < N && pd[j] >= j && pd[j] < N;
         if (!valid) break;
         ++seen[pl[j]];
         tally.interchanges += pp[j] != j;

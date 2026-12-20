@@ -158,12 +158,18 @@
 /// function of its own, which keeps the loop bounds deduced from the test,
 /// then fold the copies of two instantiations into the one of the first:
 /// the other then runs with the bounds of the first (GCC bug 115277). Seen
-/// with GCC 10.5, 11.4, 11.5 and 12.4 on TiledLUppSolverDynamic, whose
-/// entry points test the dimension against the tile size. The attribute
-/// costs nothing at run time. Empty for the other compilers.
+/// on TiledLUppSolverDynamic, whose entry points test the dimension
+/// against the tile size, with every release tried from GCC 10.5 to 13.3
+/// and with GCC 14.1. The attribute costs nothing at run time.
+///
+/// GCC 13.4, 14.2 and 15 compare the loop bounds before they fold: the
+/// macro is empty for them, as for the other compilers, and their code is
+/// the one they give without it.
 
 #ifndef TDLS_NO_ICF
-#if defined(TDLS_DETAIL_COMPILER_GCC) && !defined(TDLS_DETAIL_COMPILER_NVCXX)
+#if defined(TDLS_DETAIL_COMPILER_GCC) && !defined(TDLS_DETAIL_COMPILER_NVCXX) &&                   \
+    (__GNUC__ < 13 || (__GNUC__ == 13 && __GNUC_MINOR__ < 4) ||                                    \
+     (__GNUC__ == 14 && __GNUC_MINOR__ < 2))
 #define TDLS_NO_ICF __attribute__((no_icf))
 #else
 #define TDLS_NO_ICF

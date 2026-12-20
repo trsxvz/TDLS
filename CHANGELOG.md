@@ -48,15 +48,17 @@ the API may change between minor versions.
   in place through a test of every row index, so that every index is
   known at compile time once the loops are unrolled: on GPU a
   caller-local matrix, its pivots and its right-hand sides stay in
-  registers. Its factors are those of `Logical` over that tile, its
-  solutions agree within rounding errors. For small systems: the matrix
-  must fit in the registers of a thread. Both solvers, bitwise identical
-  to each other.
+  registers. On a solvable matrix its factors are those of `Logical`
+  over that tile, its solutions agree within rounding errors. For small
+  systems: the matrix must fit in the registers of a thread. Both
+  solvers, bitwise identical to each other.
 - `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
   one of another instantiation. The entry points of
-  TiledLUppSolverDynamic carry it: GCC 10 to 12 folded the single-tile
-  code of two tile sizes and ran one with the loop bounds of the other
-  (GCC bug 115277). No cost at run time, empty for the other compilers.
+  TiledLUppSolverDynamic that test the dimension against the tile size
+  carry it: GCC 10 to 13.3, and 14.1, folded the single-tile code of two
+  tile sizes and ran one with the loop bounds of the other (GCC bug
+  115277). No cost at run time; empty for GCC 13.4, 14.2 and newer, and
+  for the other compilers.
 - ArrowheadLUpp: `block_row_interchange`, the `row_interchange` of
   TiledLUpp on the diagonal blocks, `Auto` by default. `Physical`
   factors each block in registers, the block and its right-hand sides
@@ -240,6 +242,8 @@ the API may change between minor versions.
   `TDLS_FORCE_INLINE_GPU`.
 - A device suite of TiledLUppSolverDynamic with dimensions known at
   compile time, built with the GPU example toolchain (see Fixed).
+- A device suite of the physical row interchanges of TiledLUpp against
+  the logical ones, built with the GPU example toolchain.
 
 ### Changed
 

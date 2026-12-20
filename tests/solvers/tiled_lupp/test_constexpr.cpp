@@ -19,6 +19,10 @@
 /// verdict. It covers both the
 /// compile-time and the runtime TiledLUpp solvers, plus the
 /// static/dynamic bitwise bridge, itself evaluated at compile time.
+/// The physical row interchanges have their certificates, in tiles and on
+/// a single tile, against the logical ones. Their pivot arrays start
+/// uninitialized: an entry the solver did not write fails the compilation
+/// where it is read, after a singular verdict included.
 /// The certificates are also re-run at run time, so the suite reports
 /// like any other. The default configuration certifies the
 /// unroll_loops branches; one no-unroll cell certifies the others.
@@ -479,6 +483,136 @@ constexpr bool singular_rejected_certificate() {
     return !Solver::template solve<true, true, true>(A, 1, piv, 1, b, x, 1);
 }
 
+/// \brief The configuration, with the physical row interchanges.
+/// \tparam T scalar type
+/// \param[in] config a configuration
+/// \return the same configuration under RowInterchange::Physical
+template<typename T>
+constexpr tdls::TiledLUppConfig<T> physical_of(tdls::TiledLUppConfig<T> config) {
+    config.row_interchange = tdls::RowInterchange::Physical;
+    return config;
+}
+
+/// \brief Certificate: the physical row interchanges against the logical
+/// ones, on both solvers. The pivot arrays start uninitialized, so that
+/// every entry read was written by the solver. The interchanges, composed,
+/// give the logical permutation, and the factors are the logical ones,
+/// their rows in the pivoted order. Tiles smaller than the matrix: the
+/// solutions of a system and of a block agree bitwise with the logical
+/// ones. A single tile: they have a small backward error. The runtime
+/// solver agrees bitwise with the compile-time one in both cases.
+/// \tparam T         scalar type
+/// \tparam N         system dimension
+/// \tparam tile_size tile size
+/// \tparam Schedule  elimination schedule
+/// \tparam Layout    matrix layout
+/// \param[in] seed      generator seed
+/// \param[in] tolerance backward-error bound
+/// \return true when every output matches and rows were exchanged
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::MatrixLayout Layout>
+constexpr bool physical_certificate(const unsigned seed, const double tolerance) {
+    // No entry reaches the threshold: every search leaves its tile.
+    constexpr tdls::TiledLUppConfig<T> lc{.tile_size           = tile_size,
+                                          .schedule            = Schedule,
+                                          .oot_pivot_threshold = T(1e30),
+                                          .layout              = Layout};
+    using Log            = tdls::TiledLUppSolverStatic<T, N, lc>;
+    using Phy            = tdls::TiledLUppSolverStatic<T, N, physical_of(lc)>;
+    using Dyn            = tdls::TiledLUppSolverDynamic<T, physical_of(lc)>;
+    constexpr bool tiles = tile_size < N;
+    T A0[N * N]          = {};
+    T Fl[N * N]          = {};
+    T Fp[N * N]          = {};
+    T Fd[N * N]          = {};
+    T B[2 * N]           = {};
+    T xl[N]              = {};
+    T xp[N]              = {};
+    T xd[N]              = {};
+    T Xl[2 * N]          = {};
+    T Xp[2 * N]          = {};
+    T Xd[2 * N]          = {};
+    int pl[N];
+    int pp[N];
+    int pd[N];
+    unsigned s = seed;
+    for (int e = 0; e < N * N; ++e) {
+        const T a = static_cast<T>(lcg(s));
+        // the matrix the solvers see, row-major, for the backward error
+        A0[Layout == tdls::MatrixLayout::ColMajor ? (e % N) * N + e / N : e] = a;
+        Fl[e] = Fp[e] = Fd[e] = a;
+    }
+    for (int e = 0; e < 2 * N; ++e)
+        B[e] = Xl[e] = Xp[e] = Xd[e] = static_cast<T>(lcg(s));
+    if (!Log::template solve<true, true, true>(Fl, 1, pl, 1, B, xl, 1)) return false;
+    if (!Phy::template solve<true, true, true>(Fp, 1, pp, 1, B, xp, 1)) return false;
+    if (!Dyn::solve(N, Fd, 1, pd, 1, B, xd, 1)) return false;
+    Log::template substitute_inplace_multirhs<2, true, true, true>(Fl, 1, pl, 1, Xl, 1, N);
+    Phy::template substitute_inplace_multirhs<2, true, true, true>(Fp, 1, pp, 1, Xp, 1, N);
+    Dyn::substitute_inplace_multirhs(N, 2, Fd, 1, pd, 1, Xd, 1, N);
+
+    // The interchanges stay inside the matrix; composed, they give the
+    // logical permutation.
+    int q[N]       = {};
+    bool exchanged = N == 1;
+    for (int i = 0; i < N; ++i)
+        q[i] = i;
+    for (int j = 0; j < N; ++j) {
+        const int r = pp[j];
+        if (r < j || r >= N || pd[j] != r) return false;
+        const int t = q[j];
+        q[j]        = q[r];
+        q[r]        = t;
+        exchanged   = exchanged || r != j;
+    }
+    for (int i = 0; i < N; ++i) {
+        if (q[i] != pl[i]) return false;
+        // row i of the stored physical factors, row pl[i] of the logical
+        for (int j = 0; j < N; ++j)
+            if (Fp[i * N + j] != Fl[pl[i] * N + j] || Fd[i * N + j] != Fp[i * N + j]) return false;
+    }
+    for (int i = 0; i < N; ++i)
+        if (xd[i] != xp[i] || (tiles && xp[i] != xl[i])) return false;
+    for (int e = 0; e < 2 * N; ++e)
+        if (Xd[e] != Xp[e] || (tiles && Xp[e] != Xl[e])) return false;
+    return exchanged && backward_error<T, N>(A0, xp, B) <= tolerance &&
+           backward_error<T, N>(A0, Xp + N, B + N) <= tolerance;
+}
+
+/// \brief Certificate: a singular matrix under the physical row
+/// interchanges, on both solvers. Column zero of the stored matrix is
+/// zero and the pivot arrays start uninitialized: after the false
+/// verdict, every entry is read, so that one the solver left unwritten
+/// fails the compilation. Each holds a row of the matrix at or below its
+/// own.
+/// \tparam T         scalar type
+/// \tparam N         system dimension
+/// \tparam tile_size tile size
+/// \tparam Schedule  elimination schedule
+/// \tparam zero      zero column of the stored matrix
+/// \param[in] seed generator seed
+/// \return true when both solvers report the singularity and leave a
+///         valid pivot array, the same for both
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, int zero>
+constexpr bool physical_singular_certificate(const unsigned seed) {
+    constexpr tdls::TiledLUppConfig<T> pc{.tile_size       = tile_size,
+                                          .schedule        = Schedule,
+                                          .row_interchange = tdls::RowInterchange::Physical};
+    using Phy   = tdls::TiledLUppSolverStatic<T, N, pc>;
+    using Dyn   = tdls::TiledLUppSolverDynamic<T, pc>;
+    T Fp[N * N] = {};
+    T Fd[N * N] = {};
+    int pp[N];
+    int pd[N];
+    unsigned s = seed;
+    for (int e = 0; e < N * N; ++e)
+        Fp[e] = Fd[e] = e % N == zero ? T(0) : static_cast<T>(lcg(s));
+    if (Phy::template factorize<true, true>(Fp, 1, pp, 1)) return false;
+    if (Dyn::factorize(N, Fd, 1, pd, 1)) return false;
+    for (int j = 0; j < N; ++j)
+        if (pp[j] < j || pp[j] >= N || pd[j] != pp[j]) return false;
+    return true;
+}
+
 constexpr auto RightLooking = tdls::Schedule::RightLooking;
 constexpr auto LeftLooking  = tdls::Schedule::LeftLooking;
 
@@ -522,6 +656,23 @@ static_assert(colmajor_certificate<double, 6, 3, tdls::Schedule::LeftLooking>(14
 // The multi right-hand-side blocks, on both solvers.
 static_assert(multirhs_certificate<double, 5, 3, 2>(130));
 static_assert(multirhs_certificate<double, 4, 2, 4>(131));
+// Physical row interchanges: tiles (a divisible grid, a trailing tile, the
+// column-major layout, float), then a single tile (tile_size = N and
+// tile_size > N).
+constexpr auto RowMajor = tdls::MatrixLayout::RowMajor;
+constexpr auto ColMajor = tdls::MatrixLayout::ColMajor;
+static_assert(physical_certificate<double, 6, 3, RightLooking, RowMajor>(150, 1e-9));
+static_assert(physical_certificate<double, 5, 3, LeftLooking, RowMajor>(151, 1e-9));
+static_assert(physical_certificate<double, 5, 2, RightLooking, ColMajor>(152, 1e-9));
+static_assert(physical_certificate<float, 5, 2, LeftLooking, ColMajor>(153, 1e-2));
+static_assert(physical_certificate<double, 4, 4, RightLooking, RowMajor>(154, 1e-9));
+static_assert(physical_certificate<double, 3, 8, RightLooking, ColMajor>(155, 1e-9));
+// Singular under the physical row interchanges: the verdict at the first
+// column of a tile, inside a tile, and on a single tile.
+static_assert(physical_singular_certificate<double, 6, 2, RightLooking, 4>(160));
+static_assert(physical_singular_certificate<double, 6, 2, LeftLooking, 3>(161));
+static_assert(physical_singular_certificate<double, 5, 3, RightLooking, 1>(162));
+static_assert(physical_singular_certificate<double, 4, 4, RightLooking, 2>(163));
 
 } // namespace
 
@@ -552,6 +703,16 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((colmajor_certificate<double, 6, 3, tdls::Schedule::LeftLooking>(142, 1e-9)));
     TDLS_CHECK((multirhs_certificate<double, 5, 3, 2>(130)));
     TDLS_CHECK((multirhs_certificate<double, 4, 2, 4>(131)));
+    TDLS_CHECK((physical_certificate<double, 6, 3, RightLooking, RowMajor>(150, 1e-9)));
+    TDLS_CHECK((physical_certificate<double, 5, 3, LeftLooking, RowMajor>(151, 1e-9)));
+    TDLS_CHECK((physical_certificate<double, 5, 2, RightLooking, ColMajor>(152, 1e-9)));
+    TDLS_CHECK((physical_certificate<float, 5, 2, LeftLooking, ColMajor>(153, 1e-2)));
+    TDLS_CHECK((physical_certificate<double, 4, 4, RightLooking, RowMajor>(154, 1e-9)));
+    TDLS_CHECK((physical_certificate<double, 3, 8, RightLooking, ColMajor>(155, 1e-9)));
+    TDLS_CHECK((physical_singular_certificate<double, 6, 2, RightLooking, 4>(160)));
+    TDLS_CHECK((physical_singular_certificate<double, 6, 2, LeftLooking, 3>(161)));
+    TDLS_CHECK((physical_singular_certificate<double, 5, 3, RightLooking, 1>(162)));
+    TDLS_CHECK((physical_singular_certificate<double, 4, 4, RightLooking, 2>(163)));
 }
 
 TDLS_TEST_MAIN

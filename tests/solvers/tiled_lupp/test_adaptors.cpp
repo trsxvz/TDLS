@@ -14,9 +14,9 @@
 /// compile time, rejects a gather-like type, and requires every adaptor
 /// call to reproduce the raw pointer API bitwise. An explicit
 /// configuration value passed through the adaptors is bridged against
-/// the raw API configured with the same value, on both solvers. The
-/// counting overloads are bridged against the raw out-of-tile
-/// counters, on both solvers too.
+/// the raw API configured with the same value, on both solvers and under
+/// both row interchanges. The counting overloads are bridged against the
+/// raw out-of-tile counters, on both solvers too.
 
 #include <cstddef>
 #include <cstdint>
@@ -231,6 +231,54 @@ static_assert(tdls::storage_traits<MockRuntimeVector>::has_runtime_extents);
 
 // the default configuration, that of the adaptors without a configuration argument
 using RawSolver = tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{}>;
+
+/// \brief An explicit configuration value passed to the adaptors must
+/// resolve the same solver as the raw API configured with the same value,
+/// on both the fixed-size and the runtime paths.
+/// \tparam config configuration
+/// \param[in] seed generator seed
+template<tdls::TiledLUppConfig<double> config>
+void explicit_config_case(const std::uint64_t seed) {
+    using RawTuned = tdls::TiledLUppSolverStatic<double, N, config>;
+    tdls_tests::UniformGenerator gen(seed, 0.5);
+    for (int repeat = 0; repeat < 50; ++repeat) {
+        MockMatrix A;
+        MockVector b, x;
+        double A_raw[N * N], b_raw[N], x_raw[N];
+        int piv[N], piv_raw[N];
+        for (int e = 0; e < N * N; ++e)
+            A.v[e] = A_raw[e] = gen.next();
+        for (int i = 0; i < N; ++i)
+            b.v[i] = b_raw[i] = gen.next();
+        const bool ok = tdls::solve<config>(A, piv, b, x);
+        const bool ok_raw =
+            RawTuned::template solve<true, true, true>(A_raw, 1, piv_raw, 1, b_raw, x_raw, 1);
+        TDLS_CHECK(ok == ok_raw);
+        TDLS_CHECK_BITWISE(A.v, A_raw, static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x.v, x_raw, static_cast<std::size_t>(N));
+    }
+
+    // The runtime path resolves the dynamic solver on the same value.
+    using RawDynamicTuned = tdls::TiledLUppSolverDynamic<double, config>;
+    const int n           = 12;
+    MockRuntimeMatrix A(n);
+    MockRuntimeVector b(n), x(n);
+    std::vector<double> A_raw(static_cast<std::size_t>(n) * n), b_raw(n), x_raw(n);
+    std::vector<int> piv(n), piv_raw(n);
+    for (int e = 0; e < n * n; ++e)
+        A.v[e] = A_raw[e] = gen.next();
+    for (int i = 0; i < n; ++i)
+        b.v[i] = b_raw[i] = gen.next();
+    int* piv_p        = piv.data();
+    const bool ok     = tdls::solve<config>(A, piv_p, b, x);
+    const bool ok_raw = RawDynamicTuned::solve(n, A_raw.data(), 1, piv_raw.data(), 1, b_raw.data(),
+                                               x_raw.data(), 1);
+    TDLS_CHECK(ok == ok_raw);
+    TDLS_CHECK_BITWISE(A.v.data(), A_raw.data(), static_cast<std::size_t>(n) * n);
+    TDLS_CHECK_BITWISE(piv.data(), piv_raw.data(), static_cast<std::size_t>(n));
+    TDLS_CHECK_BITWISE(x.v.data(), x_raw.data(), static_cast<std::size_t>(n));
+}
 
 } // namespace
 
@@ -612,50 +660,16 @@ TDLS_TEST_CASE("tiledlupp/adaptors/oot-counter-reproduces-raw") {
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw") {
-    // An explicit configuration value passed to the adaptors must
-    // resolve the same solver as the raw API configured with the same
-    // value, on both the fixed-size and the runtime paths.
-    constexpr auto config =
-        tdls::TiledLUppConfig<double>{.tile_size = 4, .schedule = tdls::Schedule::LeftLooking};
-    using RawTuned = tdls::TiledLUppSolverStatic<double, N, config>;
-    tdls_tests::UniformGenerator gen(210800, 0.5);
-    for (int repeat = 0; repeat < 50; ++repeat) {
-        MockMatrix A;
-        MockVector b, x;
-        double A_raw[N * N], b_raw[N], x_raw[N];
-        int piv[N], piv_raw[N];
-        for (int e = 0; e < N * N; ++e)
-            A.v[e] = A_raw[e] = gen.next();
-        for (int i = 0; i < N; ++i)
-            b.v[i] = b_raw[i] = gen.next();
-        const bool ok = tdls::solve<config>(A, piv, b, x);
-        const bool ok_raw =
-            RawTuned::solve<true, true, true>(A_raw, 1, piv_raw, 1, b_raw, x_raw, 1);
-        TDLS_CHECK(ok == ok_raw);
-        TDLS_CHECK_BITWISE(A.v, A_raw, static_cast<std::size_t>(N) * N);
-        TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
-        TDLS_CHECK_BITWISE(x.v, x_raw, static_cast<std::size_t>(N));
-    }
+    explicit_config_case<tdls::TiledLUppConfig<double>{
+        .tile_size = 4, .schedule = tdls::Schedule::LeftLooking}>(210800);
+}
 
-    // The runtime path resolves the dynamic solver on the same value.
-    using RawDynamicTuned = tdls::TiledLUppSolverDynamic<double, config>;
-    const int n           = 12;
-    MockRuntimeMatrix A(n);
-    MockRuntimeVector b(n), x(n);
-    std::vector<double> A_raw(static_cast<std::size_t>(n) * n), b_raw(n), x_raw(n);
-    std::vector<int> piv(n), piv_raw(n);
-    for (int e = 0; e < n * n; ++e)
-        A.v[e] = A_raw[e] = gen.next();
-    for (int i = 0; i < n; ++i)
-        b.v[i] = b_raw[i] = gen.next();
-    int* piv_p        = piv.data();
-    const bool ok     = tdls::solve<config>(A, piv_p, b, x);
-    const bool ok_raw = RawDynamicTuned::solve(n, A_raw.data(), 1, piv_raw.data(), 1, b_raw.data(),
-                                               x_raw.data(), 1);
-    TDLS_CHECK(ok == ok_raw);
-    TDLS_CHECK_BITWISE(A.v.data(), A_raw.data(), static_cast<std::size_t>(n) * n);
-    TDLS_CHECK_BITWISE(piv.data(), piv_raw.data(), static_cast<std::size_t>(n));
-    TDLS_CHECK_BITWISE(x.v.data(), x_raw.data(), static_cast<std::size_t>(n));
+TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/physical") {
+    // The physical row interchanges, in tiles then on a single tile.
+    explicit_config_case<tdls::TiledLUppConfig<double>{
+        .tile_size = 4, .row_interchange = tdls::RowInterchange::Physical}>(210900);
+    explicit_config_case<tdls::TiledLUppConfig<double>{
+        .tile_size = 12, .row_interchange = tdls::RowInterchange::Physical}>(211000);
 }
 
 TDLS_TEST_MAIN

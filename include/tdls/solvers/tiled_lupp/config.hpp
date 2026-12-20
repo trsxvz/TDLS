@@ -92,15 +92,15 @@ struct TiledLUppConfig {
     /// tile, and the rows are interchanged through a test of every row
     /// index against the pivot row, so that once the loops are unrolled
     /// every index is known at compile time: a caller-local matrix, its
-    /// pivots and its right-hand sides stay in registers. The pivots and
-    /// the factors are still those of Logical over that tile; the
-    /// substitutions sum in another order, the solutions agree within
-    /// rounding errors. For small systems only: the elimination is unrolled
-    /// over the whole matrix, N^3 operations in the code, and it pays only
-    /// while the matrix fits in the registers of a thread, about N^2
-    /// sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the caller keeps
-    /// alive. Beyond it, the compiler spills the matrix, and smaller tiles
-    /// keep only the working tiles in registers.
+    /// pivots and its right-hand sides stay in registers. On a solvable
+    /// matrix, the pivots and the factors are still those of Logical over
+    /// that tile; the substitutions sum in another order, the solutions
+    /// agree within rounding errors. For small systems only: the
+    /// elimination is unrolled over the whole matrix, N^3 operations in the
+    /// code, and it pays only while the matrix fits in the registers of a
+    /// thread, about N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the
+    /// caller keeps alive. Beyond it, the compiler spills the matrix, and
+    /// smaller tiles keep only the working tiles in registers.
     ///
     /// Auto is rejected at compile time: it is the default of the blocks of
     /// ArrowheadLUpp only (ArrowheadLUppConfig::block_row_interchange),

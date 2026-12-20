@@ -9,6 +9,8 @@
 /// Covers the tile-grid helper functions on assorted runtime shapes,
 /// the smallest full-tile grid, and a dimension well beyond the static
 /// test grid, anchored on the backward error against the reference LU.
+/// The same shapes under the physical row interchanges, plus a dimension
+/// one above the tile size: a single tile, then tiles.
 
 #include <algorithm>
 #include <cstdint>
@@ -24,15 +26,18 @@ namespace {
 
 /// \brief Anchors the dynamic TiledLUpp solver on the backward error for one
 /// runtime shape.
-/// \tparam tile_size tile size
+/// \tparam tile_size   tile size
+/// \tparam Interchange row interchanges
 /// \param[in] n         system dimension
 /// \param[in] count     number of systems
 /// \param[in] tolerance backward-error bound
 /// \param[in] seed      generator seed
-template<int tile_size>
+template<int tile_size, tdls::RowInterchange Interchange = tdls::RowInterchange::Logical>
 void anchor(const int n, const int count, const double tolerance, const std::uint64_t seed) {
     using Solver =
-        tdls::TiledLUppSolverDynamic<double, tdls::TiledLUppConfig<double>{.tile_size = tile_size}>;
+        tdls::TiledLUppSolverDynamic<double,
+                                     tdls::TiledLUppConfig<double>{.tile_size       = tile_size,
+                                                                   .row_interchange = Interchange}>;
     const auto batch = tdls_tests::make_batch<double>(n, count, seed, 0.5);
     std::vector<double> A(static_cast<std::size_t>(n) * n), x(n);
     std::vector<int> piv(n);
@@ -74,6 +79,22 @@ TDLS_TEST_CASE("tiledlupp/dynamic-edges/single-partial-tile/n=3,tile_size=8") {
 
 TDLS_TEST_CASE("tiledlupp/dynamic-edges/large-dimension/n=200,tile_size=6") {
     anchor<6>(200, 8, 1e-8, 230300);
+}
+
+TDLS_TEST_CASE("tiledlupp/dynamic-edges/physical/smallest-full-tile-grid/n=2,tile_size=2") {
+    anchor<2, tdls::RowInterchange::Physical>(2, 300, 1e-9, 230400);
+}
+
+TDLS_TEST_CASE("tiledlupp/dynamic-edges/physical/single-partial-tile/n=3,tile_size=8") {
+    anchor<8, tdls::RowInterchange::Physical>(3, 300, 1e-9, 230500);
+}
+
+TDLS_TEST_CASE("tiledlupp/dynamic-edges/physical/one-above-the-tile/n=7,tile_size=6") {
+    anchor<6, tdls::RowInterchange::Physical>(7, 300, 1e-9, 230600);
+}
+
+TDLS_TEST_CASE("tiledlupp/dynamic-edges/physical/large-dimension/n=200,tile_size=6") {
+    anchor<6, tdls::RowInterchange::Physical>(200, 8, 1e-8, 230700);
 }
 
 TDLS_TEST_MAIN
