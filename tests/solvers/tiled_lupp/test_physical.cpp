@@ -421,6 +421,32 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     TDLS_CHECK_BITWISE(Cp.data(), Cl.data(), n2);
     TDLS_CHECK_BITWISE(Cd.data(), Cl.data(), n2);
 
+    // The other residency of each entry point above: the blocks of
+    // right-hand sides and the canonical columns on remote operands, the
+    // two stages and the fused solve on caller-local ones.
+    std::vector<T> Xr = B3, Mr(n3), Cr(n2), er(N), Yi = B3, Fi = A, yi = b;
+    int qi[N];
+    Phy::template substitute_inplace_multirhs<3, false, false, false, 2>(Fp.data(), 1, pp, 1,
+                                                                         Xr.data(), 1, N);
+    Phy::template substitute_multirhs<3, false, false, false, 2>(Fp.data(), 1, pp, 1, B3.data(),
+                                                                 Mr.data(), 1, N);
+    Phy::template substitute_canonical_multirhs<2, false, false, false>(Fp.data(), 1, pp, 1, 0,
+                                                                        Cr.data(), 1, N);
+    Phy::template substitute_canonical<false, false, false>(Fp.data(), 1, pp, 1, 1, er.data(), 1);
+    Phy::template forward_inplace_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1, Yi.data(), 1,
+                                                                N);
+    Phy::template backward_inplace_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1, Yi.data(), 1,
+                                                                 N);
+    TDLS_CHECK((Phy::template solve_inplace<true, true, true>(Fi.data(), 1, qi, 1, yi.data(), 1)));
+    TDLS_CHECK_BITWISE(Xr.data(), Xl.data(), n3);
+    TDLS_CHECK_BITWISE(Mr.data(), Ml.data(), n3);
+    TDLS_CHECK_BITWISE(Cr.data(), Cl.data(), n2);
+    TDLS_CHECK_BITWISE(er.data(), el.data(), n1);
+    TDLS_CHECK_BITWISE(Yi.data(), Xl.data(), n3);
+    TDLS_CHECK_BITWISE(yi.data(), xl.data(), n1);
+    TDLS_CHECK_BITWISE(Fi.data(), Fp.data(), nn);
+    TDLS_CHECK_BITWISE(qi, pp, n1);
+
     // The solves: the factorization and the substitutions above.
     std::vector<T> F1 = A, F2 = A, F3 = A, F4 = A, F5 = A, F6 = A;
     std::vector<T> s1(N), s2(N), S3(n3), S4(n3), S5 = B3, S6 = B3;
@@ -587,10 +613,14 @@ void physical_grid(const std::uint64_t seed) {
 
 } // namespace
 
-using tdls::MatrixLayout::ColMajor;
-using tdls::MatrixLayout::RowMajor;
-using tdls::Schedule::LeftLooking;
-using tdls::Schedule::RightLooking;
+/// \brief Row-major layout.
+constexpr auto RowMajor = tdls::MatrixLayout::RowMajor;
+/// \brief Column-major layout.
+constexpr auto ColMajor = tdls::MatrixLayout::ColMajor;
+/// \brief Right-looking schedule.
+constexpr auto RightLooking = tdls::Schedule::RightLooking;
+/// \brief Left-looking schedule.
+constexpr auto LeftLooking = tdls::Schedule::LeftLooking;
 
 TDLS_TEST_CASE("tiledlupp/physical/weak_pivot") {
     weak_pivot_case<double, 4>();
