@@ -19,10 +19,12 @@
 /// acceptable out-of-tile pivot or the best one, float and double. An
 /// out-of-tile threshold of 0.25 sends random matrices below their tiles,
 /// and each case checks that rows were exchanged and that searches left
-/// the tile.
+/// the tile. Singular matrices: the same verdict and the same count, and
+/// pivot arrays that stay valid, so that a substitution run after an
+/// ignored verdict stays inside its right-hand side.
 ///
 /// A single tile (a tile_size of at least N): the matrix is eliminated in
-/// place. The verdicts and the factors agree bitwise with the logical
+/// place. On solvable matrices the factors agree bitwise with the logical
 /// scheme over that tile, the rows of the physical factors in the pivoted
 /// order; the substitutions sum in another order than the logical ones, so
 /// that the solutions agree within rounding errors.
@@ -239,6 +241,7 @@ struct Tally {
     long solved       = 0; ///< systems factored and solved
     long interchanges = 0; ///< rows exchanged by the physical factorizations
     long out_of_tile  = 0; ///< columns whose search went below their tile
+    long singular     = 0; ///< singular verdicts
 };
 
 /// \brief Logical configuration of a tiled case. The out-of-tile threshold
@@ -468,6 +471,77 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     ++tally.solved;
 }
 
+/// \brief Checks one singular matrix cut in tiles: three false verdicts
+/// with the same count, and pivot arrays that stay valid. A substitution
+/// run after an ignored verdict then stays inside its right-hand side.
+/// \tparam T  scalar type
+/// \tparam N  dimension, larger than the tile size
+/// \tparam lc logical configuration
+/// \param[in]     zero  entry set to zero in every row of the buffer: a
+///                      zero column of the matrix in row-major order, a
+///                      zero row in column-major order
+/// \param[in,out] g     generator
+/// \param[in,out] tally events seen
+template<typename T, int N, tdls::TiledLUppConfig<T> lc>
+void singular_case(const int zero, std::mt19937_64& g, Tally& tally) {
+    static_assert(lc.tile_size < N, "a tiled case needs more than one tile");
+    constexpr tdls::TiledLUppConfig<T> pc = physical_of(lc);
+    using Log                             = tdls::TiledLUppSolverStatic<T, N, lc>;
+    using Phy                             = tdls::TiledLUppSolverStatic<T, N, pc>;
+    using Dyn                             = tdls::TiledLUppSolverDynamic<T, pc>;
+    std::vector<T> A                      = family_matrix<T>(N, 1, g);
+    for (int i = 0; i < N; ++i)
+        A[static_cast<std::size_t>(i) * N + zero] = T(0);
+
+    // Every pivot entry starts out of range: one left unwritten is caught.
+    std::vector<T> Fl = A, Fp = A, Fd = A;
+    int pl[N], pp[N], pd[N];
+    for (int i = 0; i < N; ++i)
+        pl[i] = pp[i] = pd[i] = -1;
+    int cl = -1, cp = -1, cd = -1;
+    const bool okl = Log::template factorize<true, true>(Fl.data(), 1, pl, 1, cl);
+    const bool okp = Phy::template factorize<true, true>(Fp.data(), 1, pp, 1, cp);
+    const bool okd = Dyn::factorize(N, Fd.data(), 1, pd, 1, cd);
+    TDLS_CHECK(!okl);
+    TDLS_CHECK(!okp);
+    TDLS_CHECK(!okd);
+    TDLS_CHECK(cp == cl);
+    TDLS_CHECK(cd == cl);
+    tally.singular += !okl && !okp && !okd;
+
+    // A permutation under the logical scheme, interchanges inside the
+    // matrix under the physical one.
+    std::vector<int> seen(N, 0);
+    bool valid = true;
+    for (int j = 0; j < N && valid; ++j) {
+        valid = pl[j] >= 0 && pl[j] < N && pp[j] >= j && pp[j] < N;
+        if (!valid) break;
+        ++seen[pl[j]];
+        tally.interchanges += pp[j] != j;
+    }
+    for (int j = 0; j < N && valid; ++j)
+        valid = seen[j] == 1;
+    TDLS_CHECK(valid);
+    TDLS_CHECK_BITWISE(pp, pd, static_cast<std::size_t>(N));
+    if (!valid) return;
+
+    // The verdict ignored: the interchanges of a remote right-hand side
+    // index it at run time, and leave the guards around it untouched.
+    constexpr int guard = 4;
+    const T mark        = T(77);
+    std::vector<T> xp(N + 2 * guard, mark), xd(N + 2 * guard, mark);
+    for (int i = 0; i < N; ++i)
+        xp[guard + i] = xd[guard + i] = T(i + 1);
+    Phy::template substitute_inplace<false, false, false>(Fp.data(), 1, pp, 1, xp.data() + guard,
+                                                          1);
+    Dyn::substitute_inplace(N, Fd.data(), 1, pd, 1, xd.data() + guard, 1);
+    bool intact = true;
+    for (int i = 0; i < guard; ++i)
+        intact = intact && xp[i] == mark && xp[guard + N + i] == mark && xd[i] == mark &&
+                 xd[guard + N + i] == mark;
+    TDLS_CHECK(intact);
+}
+
 /// \brief Checks one matrix of n unknowns on the runtime solver alone:
 /// physical against logical. Bitwise when the matrix is cut in tiles, the
 /// factors alone when it is a single tile (n <= tile_size), whose
@@ -577,6 +651,24 @@ void tiled_grid(const std::uint64_t seed) {
     TDLS_CHECK(tally.out_of_tile >= 1);
 }
 
+/// \brief Singular matrices cut in tiles: the zero entries at the first, a
+/// middle and the last position, 4 matrices each. 12 singular verdicts and
+/// at least 8 rows exchanged before them.
+/// \tparam T  scalar type
+/// \tparam N  dimension
+/// \tparam lc logical configuration
+/// \param[in] seed generator seed
+template<typename T, int N, tdls::TiledLUppConfig<T> lc>
+void singular_grid(const std::uint64_t seed) {
+    std::mt19937_64 g(seed);
+    Tally tally;
+    for (const int zero : {0, N / 2, N - 1})
+        for (int rep = 0; rep < 4; ++rep)
+            singular_case<T, N, lc>(zero, g, tally);
+    TDLS_CHECK(tally.singular == 12);
+    TDLS_CHECK(tally.interchanges >= 8);
+}
+
 /// \brief Every family, 4 matrices each, on the runtime solver alone, for
 /// the dimensions ns. At least one system solved per dimension and family,
 /// rows exchanged and out-of-tile searches.
@@ -670,6 +762,16 @@ TDLS_TEST_CASE("tiledlupp/physical/tiled/double/edges") {
 TDLS_TEST_CASE("tiledlupp/physical/tiled/float/N=10,tile_size=3") {
     tiled_grid<float, 10, tiled<float>(3, RightLooking, RowMajor)>(651);
     tiled_grid<float, 10, tiled<float>(3, LeftLooking, ColMajor)>(652);
+}
+
+// Singular matrices: the verdict, the count and the pivot arrays left
+// behind, the two schedules under the two layouts.
+TDLS_TEST_CASE("tiledlupp/physical/tiled/singular") {
+    singular_grid<double, 6, tiled<double>(2, RightLooking, RowMajor)>(681);
+    singular_grid<double, 6, tiled<double>(2, LeftLooking, RowMajor)>(682);
+    singular_grid<double, 7, tiled<double>(3, RightLooking, ColMajor)>(683);
+    singular_grid<double, 7, tiled<double>(3, LeftLooking, ColMajor)>(684);
+    singular_grid<float, 9, tiled<float>(4, LeftLooking, RowMajor)>(685);
 }
 
 // The runtime solver alone, from a single tile (n <= 4) to the cycle-leader

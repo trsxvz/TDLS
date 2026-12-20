@@ -119,7 +119,7 @@ individual knobs; `TiledLUppConfig<double>{}` keeps the defaults.
 | `oot_first_acceptable` | `true` | the search below the tile stops at the first candidate reaching `oot_pivot_threshold` |
 | `relative_pivot_threshold` | 0.1 | in the diagonal tile only, the row in place keeps the pivot when it reaches this fraction of the best in-tile candidate and `oot_pivot_threshold`; 1 takes the best in-tile candidate; in (0, 1] |
 | `singular_floor` | `numeric_limits<T>::min()` | a pivot below it is singular, after an out-of-tile search or in the last diagonal tile, where no row is left to search; positive, at most `oot_pivot_threshold` |
-| `unroll_loops` | `true` | forced unrolling of the loops where offering the choice can noticeably change the performance: the in-tile loops and the loops over the N entries of the pivot and vector operands, whose unrolling keeps the tiles in registers on GPU (a caller-local matrix stays in local memory anyway, its rows indexed by the pivots at run time); the tile sweeps never carry a pragma; ignored by the runtime solver |
+| `unroll_loops` | `true` | forced unrolling of the loops where offering the choice can noticeably change the performance: the in-tile loops and the loops over the N entries of the pivot and vector operands, whose unrolling keeps the tiles in registers on GPU (a caller-local matrix stays in local memory anyway, its rows indexed at run time, a single tile under `Physical` excepted); the tile sweeps never carry a pragma; ignored by the runtime solver |
 | `layout` | `RowMajor` | matrix storage, `RowMajor` or `ColMajor`; column-major factors A^T and solves through the transposed factors (see above) |
 
 The floating-point knobs are written as plain `T` values. They are stored

@@ -52,6 +52,11 @@ the API may change between minor versions.
   solutions agree within rounding errors. For small systems: the matrix
   must fit in the registers of a thread. Both solvers, bitwise identical
   to each other.
+- `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
+  one of another instantiation. The entry points of
+  TiledLUppSolverDynamic carry it: GCC 10 to 12 folded the single-tile
+  code of two tile sizes and ran one with the loop bounds of the other
+  (GCC bug 115277). No cost at run time, empty for the other compilers.
 - ArrowheadLUpp: `block_row_interchange`, the `row_interchange` of
   TiledLUpp on the diagonal blocks, `Auto` by default. `Physical`
   factors each block in registers, the block and its right-hand sides

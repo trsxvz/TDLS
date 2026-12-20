@@ -149,6 +149,29 @@
 
 
 
+/// \def TDLS_NO_ICF
+/// \brief Keeps GCC from folding a function with an identical one of
+/// another instantiation (its identical code folding, at -O2 and above).
+///
+/// For a function where a test against a compile-time constant guards
+/// code that does not depend on it. GCC may move the guarded code to a
+/// function of its own, which keeps the loop bounds deduced from the test,
+/// then fold the copies of two instantiations into the one of the first:
+/// the other then runs with the bounds of the first (GCC bug 115277). Seen
+/// with GCC 10.5, 11.4, 11.5 and 12.4 on TiledLUppSolverDynamic, whose
+/// entry points test the dimension against the tile size. The attribute
+/// costs nothing at run time. Empty for the other compilers.
+
+#ifndef TDLS_NO_ICF
+#if defined(TDLS_DETAIL_COMPILER_GCC) && !defined(TDLS_DETAIL_COMPILER_NVCXX)
+#define TDLS_NO_ICF __attribute__((no_icf))
+#else
+#define TDLS_NO_ICF
+#endif
+#endif
+
+
+
 /// \def TDLS_RESTRICT
 /// \brief Non-aliasing pointer qualifier (`__restrict__`; `__restrict` on MSVC;
 /// nothing in the code that nvc++ generates).

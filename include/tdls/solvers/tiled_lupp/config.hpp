@@ -172,8 +172,10 @@ struct TiledLUppConfig {
     /// vector operands. true: they carry a forced-unroll pragma, the guard
     /// that keeps the tiles in registers on GPU backends, where a rolled
     /// loop indexes them dynamically and demotes them to slow local
-    /// memory. A caller-local matrix stays in local memory anyway: the
-    /// pivots index its rows at run time. Caller-local pivots and
+    /// memory. A caller-local matrix stays in local memory anyway: its
+    /// rows are indexed at run time, by the pivots or by the rows of an
+    /// interchange (a single tile under the physical row interchanges
+    /// excepted, see row_interchange). Caller-local pivots and
     /// right-hand sides may too, depending on the dimension and the
     /// compiler. Inside implicit behaviours, false was 10 to 23 % slower
     /// (RTX 5080, double). false: no unroll pragma

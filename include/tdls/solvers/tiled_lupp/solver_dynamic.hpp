@@ -233,7 +233,9 @@ struct TiledLUppSolverDynamic {
     /// \brief Whether a matrix of n unknowns is a single tile. Under the
     /// physical row interchanges it is then eliminated in place (the
     /// physical_ routines), as TiledLUppSolverStatic does. The dispatch is
-    /// warp-uniform on GPU: n is the same for every lane.
+    /// warp-uniform on GPU: n is the same for every lane. The entry points
+    /// that test it carry TDLS_NO_ICF: the code they run for a single tile
+    /// is the same whatever the tile size.
     /// \param[in] n system dimension
     /// \return n <= tile_size
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool single_tile(const int n) noexcept {
@@ -1371,7 +1373,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     rhs_stride element stride of y
     /// \return false on a singular matrix.
     template<bool oot_diagnostics = true, bool fuse_rhs = false>
-    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool
+    [[nodiscard]] TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool
     factorize(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
               const int piv_stride, int& oot_count, T* TDLS_RESTRICT y = nullptr,
               const int rhs_stride = 1) noexcept {
@@ -1390,11 +1392,11 @@ struct TiledLUppSolverDynamic {
 
         if constexpr (oot_diagnostics) oot_count = 0;
 
-        // Logical row interchanges: every row starts at its own position.
-        // Under the physical ones each column writes its interchange.
-        if constexpr (!physical)
-            for (int i = 0; i < n; ++i)
-                TDLS_LUPP_DYN_PIV(i) = i;
+        // Every row starts at its own position: the identity permutation
+        // under the logical row interchanges, no interchange under the
+        // physical ones (see TiledLUppSolverStatic).
+        for (int i = 0; i < n; ++i)
+            TDLS_LUPP_DYN_PIV(i) = i;
 
         const int nt = num_tiles(n);
         for (int k = 0; k < nt; ++k) {
@@ -1953,7 +1955,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  b          right-hand side, in original (unpermuted) order
     /// \param[out] x          solution
     /// \param[in]  rhs_stride element stride of b and x
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute(int n, const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
                const int rhs_stride) noexcept {
@@ -2001,7 +2003,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  col        index of the canonical column e_col
     /// \param[out] x          solution
     /// \param[in]  rhs_stride element stride of x
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute_canonical(int n, const T* TDLS_RESTRICT A, const int A_stride,
                          const int* TDLS_RESTRICT piv, const int piv_stride, const int col,
                          T* TDLS_RESTRICT x, const int rhs_stride) noexcept {
@@ -2092,7 +2094,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  rhs_stride  element stride of x
     /// \param[in]  xcol_stride element stride between columns of x
     template<int pass_width = 0>
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute_canonical_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                                   const int* TDLS_RESTRICT piv, const int piv_stride,
                                   const int col0, T* TDLS_RESTRICT x, const int rhs_stride,
@@ -2203,7 +2205,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]  rhs_stride  element stride of b and x
     /// \param[in]  xcol_stride element stride between columns of b and x
     template<int pass_width = 0>
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                         const int* TDLS_RESTRICT piv, const int piv_stride,
                         const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x, const int rhs_stride,
@@ -2250,7 +2252,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     piv_stride element stride of piv
     /// \param[in,out] x          right-hand side on entry, solution on exit
     /// \param[in]     rhs_stride element stride of x
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute_inplace(int n, const T* TDLS_RESTRICT A, const int A_stride,
                        const int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT x,
                        const int rhs_stride) noexcept {
@@ -2394,7 +2396,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
     template<int pass_width = 0>
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     substitute_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                                 const int* TDLS_RESTRICT piv, const int piv_stride,
                                 T* TDLS_RESTRICT x, const int rhs_stride,
@@ -2442,7 +2444,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
     template<int pass_width = 0>
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     forward_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                              const int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT x,
                              const int rhs_stride, const std::size_t xcol_stride) noexcept {
@@ -2484,7 +2486,7 @@ struct TiledLUppSolverDynamic {
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
     template<int pass_width = 0>
-    TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
+    TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     backward_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                               const int* TDLS_RESTRICT piv, const int piv_stride,
                               T* TDLS_RESTRICT x, const int rhs_stride,
@@ -2657,7 +2659,7 @@ struct TiledLUppSolverDynamic {
     ///                pivot fell below oot_pivot_threshold
     /// \return false on a singular matrix (y left partially updated).
     template<bool oot_diagnostics = true>
-    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool
+    [[nodiscard]] TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr bool
     solve_inplace(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                   const int piv_stride, T* TDLS_RESTRICT y, const int rhs_stride,
                   int& oot_count) noexcept {

@@ -1808,17 +1808,18 @@ struct TiledLUppSolverStatic {
 
             if constexpr (oot_diagnostics) oot_count = 0;
 
-            // Logical row interchanges: every row starts at its own position.
-            // Under the physical ones each column writes its interchange.
-            if constexpr (!physical) {
-                if constexpr (Config.unroll_loops) {
-                    TDLS_UNROLL_FORCE
-                    for (int i = 0; i < N; ++i)
-                        TDLS_LUPP_PIV(i) = i;
-                } else {
-                    for (int i = 0; i < N; ++i)
-                        TDLS_LUPP_PIV(i) = i;
-                }
+            // Every row starts at its own position: the identity
+            // permutation under the logical row interchanges, no interchange
+            // under the physical ones, where each column then writes its
+            // own. The pivot array is thus valid after a singular verdict
+            // too, whatever the column that gave it.
+            if constexpr (Config.unroll_loops) {
+                TDLS_UNROLL_FORCE
+                for (int i = 0; i < N; ++i)
+                    TDLS_LUPP_PIV(i) = i;
+            } else {
+                for (int i = 0; i < N; ++i)
+                    TDLS_LUPP_PIV(i) = i;
             }
 
             if constexpr (schedule == Schedule::RightLooking) {
