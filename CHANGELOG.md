@@ -33,13 +33,12 @@ the API may change between minor versions.
   if the caller had passed the constant, and the out-of-line parts of
   ArrowheadLUpp (the second pass, `streamed_out_of_line`) receive it as
   a template argument. The calls without these arguments are unchanged,
-  but for those that spell out the type of the barrier of CooperativeLUpp
-  or of a callable of ArrowheadLUpp: the strides now come before it. A
-  bool given by mistake where a stride is now expected converts to 0,
-  which is rejected, or to 1, which is accepted as a stride.
+  but for those that spell out a deduced type (see Changed). A bool
+  given by mistake where a stride is now expected converts to 0, which
+  is rejected, or to 1, which is accepted as a stride.
 - TiledLUpp: `row_interchange`, `Logical` (the default) or `Physical`,
-  the second knob, after the tile size and the schedule, as in
-  CooperativeLUpp.
+  the knob of CooperativeLUpp. It is the third member of
+  TiledLUppConfig, after `tile_size` and `schedule`.
   Physical makes the whole matrix one tile and interchanges the rows as
   LAPACK does, through a test of every row index, so that every index
   is known at compile time once the loops are unrolled: on GPU a
@@ -83,15 +82,48 @@ the API may change between minor versions.
   y untouched). `RecomputedBlock::recovery` tells the provider which call
   it serves. `solve_inplace_recomputed_or_tangent`, the pass of a Newton
   iteration: the tangent when converged, the blocks then asked for once
-  and y untouched. The runtime solver has both, bit for bit those of the
-  compile-time one, with `recomputed_workspace_size(shape, capacity,
-  nrhs)`, which does not grow with the number of blocks, and
-  `valid_recomputed`.
+  and y untouched. Both return a `RecomputedOutcome`: `solved`,
+  `tangent`, `singular` or `deferred`. The runtime solver has both, bit
+  for bit those of the compile-time one, with
+  `recomputed_workspace_size(shape, capacity, nrhs)`, which does not
+  grow with the number of blocks, and `valid_recomputed`.
 - Documentation: the getting started page asks for the block size of
   the kernels on AMD GPUs, where HIP otherwise assumes blocks of 1024
   threads and the one-thread solvers spill to scratch memory;
   ArrowheadLUpp `block_tile_size` documents the pivoting over the whole
   block, for blocks that pivot.
+
+### Changed
+
+- Breaking: new members sit inside the configurations. In
+  TiledLUppConfig, `row_interchange` follows `schedule`. In
+  ArrowheadLUppConfig, `condensation` follows
+  `condensation_pivot_threshold` and `block_row_interchange` follows
+  `block_tile_size`. A configuration built without designated
+  initializers must place them.
+- Breaking: in the compile-time solvers of CooperativeLUpp and
+  ArrowheadLUpp, the static strides come before the deduced types: the
+  barrier of CooperativeLUpp, the callables of ArrowheadLUpp. A call
+  that spells out one of these types must pass the strides first,
+  `tdls::dynamic_stride` to keep the function arguments.
+- Breaking: the `tile_size` of TiledLUpp defaults to 4 (3 before):
+  tiles of 4 or 5 were the fastest inside implicit MFront behaviours
+  (N = 12 to 19, double, RTX 5080), 3 up to 28 % slower at N = 19. The
+  default configuration of the TFEL adaptors follows. On matrices that
+  pivot, the tiles of 4 may choose other pivots: the solutions then
+  move by rounding errors from those of 0.3.0.
+- Breaking: the `block_tile_size` of ArrowheadLUpp defaults to 4 (3
+  before): tiles of 4 are 1.1 to 1.3 times faster from blocks of 14
+  (RTX 5080). The solutions of the blocks eliminated by tiles move by
+  rounding errors from those of 0.3.0.
+- ArrowheadLUpp: `rhs_pass_width` defaults to -1, a width chosen for the
+  target: passes of 2 on GPU with the blocks in registers, one pass
+  otherwise (0, the former default, still forces one pass).
+- Breaking: by default (`block_row_interchange = Auto`), the blocks of
+  ArrowheadLUpp that fit in registers are eliminated there, with the
+  pivots of one tile of the size of the block: the solutions of small
+  blocks move by rounding errors from those of 0.3.0, and blocks that
+  pivot are refused less often.
 
 ### Fixed
 
@@ -122,27 +154,6 @@ the API may change between minor versions.
   nvc++. Measured with nvc++: the same speed through -stdpar=gpu on an
   RTX 5080, 0 to 5 % slower on one CPU core than the former code, which
   was wrong.
-
-### Changed
-
-- TiledLUpp: `tile_size` defaults to 4 (3 before): tiles of 4 or 5 were
-  the fastest inside implicit MFront behaviours (N = 12 to 19, double,
-  RTX 5080), 3 up to 28 % slower at N = 19. The default configuration of
-  the TFEL adaptors follows. On matrices that pivot, the tiles of 4 may
-  choose other pivots: the solutions then move by rounding errors from
-  those of 0.3.0.
-- ArrowheadLUpp: `block_tile_size` defaults to 4 (3 before): tiles of 4
-  are 1.1 to 1.3 times faster from blocks of 14 (RTX 5080).
-  `block_row_interchange` comes right after it, as `row_interchange` in
-  TiledLUpp and CooperativeLUpp.
-- ArrowheadLUpp: `rhs_pass_width` defaults to -1, a width chosen for the
-  target: passes of 2 on GPU with the blocks in registers, one pass
-  otherwise (0, the former default, still forces one pass).
-- ArrowheadLUpp: by default (`block_row_interchange = Auto`), blocks that
-  fit in registers are eliminated there, with the pivots of one tile of
-  the size of the block: the solutions of small blocks move by rounding
-  errors from those of 0.3.0, and blocks that pivot are refused less
-  often.
 
 ## [0.3.0] - 2026-10-14
 
@@ -349,21 +360,25 @@ the API may change between minor versions.
   1 gives the pivots of LAPACK and compiles the test out. The default
   `Logical` compiles to the same code as before. The enumeration
   `tdls::RowInterchange` joins the shared vocabulary of the families.
+- `TDLS_EXEC_CHECK_DISABLE`: the `nv_exec_check_disable` pragma under
+  nvcc, nothing elsewhere. The CooperativeLUpp solvers need it to call
+  the barrier of the caller, a device function on GPU, from host-device
+  function templates.
 - A NOTICE file reproduces the license of the portions derived from
   MAGMA. The install rules now ship LICENSE and NOTICE under
   `share/doc/tdls`.
 
 ### Changed
 
-- The unroll knob of TiledLUppConfig is renamed `unroll_loops`, the name
-  every family gives it. Breaking: configurations, and the code
-  generated by MFront, must use the new name. Its documentation now
-  states that it governs only the loops where the choice can noticeably
-  change the performance.
-- The out-of-tile threshold of TiledLUppConfig is renamed
-  `oot_pivot_threshold`, and so is the solver constant that copies it.
-  Breaking: configurations, and the code generated by MFront, must use
-  the new name.
+- The unroll knob of TiledLUppConfig, `unroll_inner`, is renamed
+  `unroll_loops`, the name every family gives it. Breaking:
+  configurations, and the code generated by MFront, must use the new
+  name. Its documentation now states that it governs only the loops
+  where the choice can noticeably change the performance.
+- The out-of-tile threshold of TiledLUppConfig, `oot_threshold`, is
+  renamed `oot_pivot_threshold`, and so is the solver constant that
+  copies it. Breaking: configurations, and the code generated by
+  MFront, must use the new name.
 - In TiledLUppConfig, `oot_first_acceptable` now follows
   `oot_pivot_threshold`: the knobs of the family come first, then the
   knobs every family shares, `singular_floor`, `unroll_loops` and
@@ -397,7 +412,7 @@ the API may change between minor versions.
 - `TDLS_LAYOUT_INDEX`, the flat-index macro of `solvers/options.hpp`:
   no solver uses it any more.
 
-## [0.1.0] - 2026-09-07
+## [0.1.0] - 2026-09-06
 
 First release. TDLS is a header-only library of direct solvers for
 small linear systems. It is designed for GPU performance and callable
