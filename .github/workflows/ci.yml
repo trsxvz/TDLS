@@ -203,7 +203,7 @@ jobs:
     # update_build_cache then removes the packages they no longer use.
     # The first run on main creates the package of the cache, private
     # until its visibility is changed in its settings.
-    name: Spack 1.2.2 install and tests
+    name: Spack 1.2.3 install and tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -218,7 +218,7 @@ jobs:
       - name: Set up Spack
         uses: spack/setup-spack@v3
         with:
-          spack_ref: v1.2.2
+          spack_ref: v1.2.3
           packages_ref: develop
           buildcache: false
           spack_path: spack
@@ -313,7 +313,7 @@ jobs:
       - name: Set up Spack
         uses: spack/setup-spack@v3
         with:
-          spack_ref: v1.2.2
+          spack_ref: v1.2.3
           packages_ref: develop
           buildcache: false
           spack_path: spack
