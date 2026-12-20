@@ -384,11 +384,13 @@ int main() {
     constexpr auto LeftLooking  = tdls::Schedule::LeftLooking;
     constexpr auto RowMajor     = tdls::MatrixLayout::RowMajor;
     constexpr auto ColMajor     = tdls::MatrixLayout::ColMajor;
-    // Tiles of 3 in a matrix of 7 and of 4 in a matrix of 12, then a
-    // single tile.
+    // Two tiles of 3 and a row, three tiles of 2, two tiles of 4, then a
+    // single tile. The matrices stay small: every entry point sits in one
+    // kernel, and the compiler of ROCm 5.3 fails to allocate the registers
+    // of that kernel from a matrix of 10.
     const int wrong =
         run_case<RightLooking, RowMajor, 7, 3>() + run_case<LeftLooking, ColMajor, 7, 3>() +
-        run_case<LeftLooking, RowMajor, 12, 4>() + run_case<RightLooking, ColMajor, 12, 4>() +
+        run_case<LeftLooking, RowMajor, 6, 2>() + run_case<RightLooking, ColMajor, 8, 4>() +
         run_case<RightLooking, RowMajor, 6, 6>() + run_case<RightLooking, ColMajor, 6, 6>();
     std::printf("%s\n",
                 wrong == 0 ? "device physical: all cases match" : "device physical: FAILED");
