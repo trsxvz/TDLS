@@ -164,9 +164,9 @@ the 2 row interchanges are 16 algorithm combinations. With the 2 values
 of `unroll_loops` and the 2 layouts, that is 64 combinations for each
 dimension and precision: 4096 for the Static solver over the dimensions
 1 to 32, and 1280 more for the ten larger ones. With the forms of N11,
-that is 28 672 cells for each CPU compiler and optimisation level, and
-176 128 cells for each GPU backend. The Dynamic solver has 32
-combinations per precision, whatever the dimension.
+that is 28 672 cells for each CPU compiler, and 176 128 cells for each
+GPU backend. The Dynamic solver has 32 combinations per precision,
+whatever the dimension.
 
 The cases multiply these numbers. The 6 entry points with one
 right-hand side, the 7 with several under their 20 pairs, and the
@@ -338,8 +338,14 @@ Candidate sources of captured sets, none examined yet:
   it: compile time, peak memory of the compilation and code size of
   the cell; on GPU the registers per thread, the stack frame, the
   spills and the occupancy.
-- N44. `-O2` and `-O3` are both measured, and both GCC and Clang on
-  CPU.
+- N44. The cells are compiled at `-O3`, the only level measured. On
+  CPU, both GCC and Clang are measured. The harness imposes no
+  version. The suggested references are GCC 15 and Clang 22, each in
+  its last corrective release (15.3 and 22.1.8 in December 2026): the
+  series before the current one, recent, with its fixes released. On
+  GPU the suggested reference is the latest CUDA or ROCm version that
+  the driver of the machine accepts. A record states the compiler
+  that built its cell (N70).
 
 Why a cell must be alone in its unit. GCC decides what to inline with
 budgets on the size of the whole unit, so the code of a cell depends on
@@ -684,7 +690,7 @@ the core.
 
 ## 7. Decisions and open questions
 
-Decided on 2026-12-20:
+Decided on 2026-12-20 and 2026-12-21:
 
 - The harness has its own runner. It depends on no benchmark library
   and keeps their idioms (section 4).
@@ -712,6 +718,9 @@ Decided on 2026-12-20:
 - No other solver is compared for now (N4).
 - The cells are compiled with the inlining that the library declares.
   No build forces it (3.5).
+- Only `-O3` is measured. The suggested reference compilers are GCC 15
+  and Clang 22 on CPU, and on GPU the latest CUDA or ROCm version that
+  the driver of the machine accepts (N44).
 - The entry points with several right-hand sides are swept from 2 to
   6 right-hand sides and from 1 to 6 columns per pass (N15).
 - The design holds on every target machine. It does not rest on the
