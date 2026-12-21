@@ -78,6 +78,7 @@ later takes the next number, wherever it stands.
 | `schedule` | `RightLooking`, `LeftLooking` | compile time |
 | `row_interchange` | `Logical`, `Physical` | compile time |
 | `unroll_loops` | `true`, `false` | compile time |
+| inlining | forced, left to the compiler; a knob that the library does not have yet (#26) | compile time |
 | `layout` | `RowMajor`, `ColMajor` | compile time |
 | placement of the matrix, the right-hand side and the pivots | on GPU: local to the thread, block shared memory, global memory; on CPU: in the batch, or local to the thread | compile time |
 | batch layout of the operands that are not local | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU, 32 with CUDA, 64 with HIP | compile time |
@@ -93,7 +94,10 @@ later takes the next number, wherever it stands.
   larger dimensions are a separate list, off by default.
 - N8. Every combination of the performance knobs is covered:
   `tile_size`, `schedule`, `row_interchange`, `unroll_loops`,
-  `layout`.
+  `layout`. The inlining knob of #26 joins them once the library has
+  it, on CPU and on GPU. That knob has a third value, forbidden, and
+  `unroll_loops` gets the same one: a convenience for tests, not
+  swept.
 - N9. The stability knobs keep their defaults:
   `relative_pivot_threshold`, `oot_pivot_threshold`,
   `oot_first_acceptable`, `singular_floor`. They belong to #18. A
@@ -193,7 +197,8 @@ dimension and precision: 4096 for the Static solver over the dimensions
 dimensions add 1280. With the forms of N11, the dimensions 1 to 32 are
 26 992 cells for each CPU compiler, and 165 808 cells for each GPU
 backend. The Dynamic solver ignores `unroll_loops`: 32 combinations
-for each dimension and precision.
+for each dimension and precision. The inlining knob of #26 will double
+all these numbers.
 
 The cases multiply these numbers. The 6 entry points with one
 right-hand side, the 7 with several under their 20 pairs, and the
@@ -259,7 +264,10 @@ must all be swept. They decide nothing else.
 - N20. Synthetic sets are named kinds with parameters and a seed, as
   the test matrix generators of LAPACK and MAGMA name theirs. Kinds
   needed:
-  - uniform random entries;
+  - uniform random entries, in [-0.5, 0.5] as the LINPACK and HPL
+    generators: the reference kind;
+  - the same with a given share of the entries set to zero at random:
+    the kind that makes the solver search a pivot under the tile;
   - identity-dominated systems, as the Jacobians of MFront: no row
     moves;
   - a given condition number;
@@ -268,6 +276,26 @@ must all be swept. They decide nothing else.
   - the same pivot sequence for every system of the batch, or another
     one for each system, which matters inside a warp;
   - the pathological systems of #18.
+
+  What these kinds ask of TiledLUpp, counted with its out-of-tile
+  counter on 100 000 systems per kind, default configuration, N = 4
+  to 32 (2026-12-21):
+  - The default configuration is not the partial pivoting of LAPACK. A
+    row stays in place when it reaches a tenth of the best candidate
+    of the tile, and the search goes under the tile only below an
+    absolute threshold.
+  - Uniform entries: no system searches under the tile in `double`,
+    0.02 to 0.05 % in `float`, and one row in nine moves. Under the
+    partial pivoting of LAPACK the same systems move every row but
+    one.
+  - With 10, 25, 50 and 75 % of zero entries: 0.07, 3.5, 44 and 98 %
+    of the systems search under the tile. Many are singular at small
+    dimensions: 6.7 % at N = 8 with half of the entries zero.
+  - Identity-dominated systems: no row moves.
+  - On CPU a factorization of uniform systems takes 5 times the one
+    of dominant systems at N = 4, 2.1 times at N = 8, 1.4 times at
+    N = 16 and 1.1 times at N = 32. Half of the entries zero add 33 %
+    at N = 8, 9 % at N = 16 and 3 % at N = 32.
 - N21. A synthetic set is deterministic and identical on the host and
   on the device. It is generated from the index of each entry, as
   `examples/common/hash01.hpp` does, so that a device regenerates its
@@ -412,8 +440,9 @@ Candidate sources of captured sets, none examined yet:
   solve: it stands for no use, and this document specifies it. The law
   harness runs the solver inside a kernel of constitutive law, as
   MFront generates it: the kernel reads its state in memory, builds
-  its operands and solves, and nothing is isolated. It is specified
-  apart.
+  its operands and solves, and nothing is isolated. It holds several
+  laws: a simple one, a moderate one and a really complicated one. It
+  is specified apart.
 - N92. In the pure LU harness, the accesses of the solve to the place
   where an operand lives are measured. What only brings an operand to
   that place before the solve, or takes the result out after it, is
@@ -441,13 +470,19 @@ Candidate sources of captured sets, none examined yet:
   every backend solves the same table for the same sample. On GPU the
   launch has the size of N35, whatever the placement. Masked is not
   free: a read and a write in the cache remain, and the baseline cell
-  gives them (N41).
+  gives them (N41). A thread takes all its operands from one system.
+  In a placement that mixes an operand in global memory with a masked
+  one, the slot of thread i in the batch holds system i modulo K, as
+  the table does. On GPU the table is stored in packs of the warp
+  size read by the probe, so that the threads of a warp read
+  neighbouring addresses.
 - N94. On CPU every thread solves the table of a sample once: a core
   that solves a system again solves it faster. The thread copies a
   window of the table to its own buffer outside its clock, a quarter
   of its share of the second-level cache, 256 KiB when it cannot be
   read. It then takes each system from the buffer to its local arrays,
-  solves it, and stores the solution in the buffer.
+  solves it, and stores the solution in the buffer. The buffer holds
+  one system after the other.
 - N95. A measurement that goes through tables holds 32 samples at
   least, so 8192 different systems at least. The samples are kept
   (N36). Each sample solves other systems, so a reader takes their
@@ -456,8 +491,9 @@ Candidate sources of captured sets, none examined yet:
   of the caches, on CPU as on GPU. A batch has no size of its own: in
   the caches the time per system depends on the size chosen, on N and
   on the machine, and out of them it no longer does. The batch holds
-  different systems, in the order of the set. Its size comes from the
-  probe (N34, N35).
+  different systems, in the order of the set, unless the placement
+  also uses the table (N93). Its size comes from the probe (N34,
+  N35).
 
 Why a cell must be alone in its unit. GCC decides what to inline with
 budgets on the size of the whole unit, so the code of a cell depends on
@@ -496,6 +532,28 @@ build (N74). A cell alone often gets the most inlining of GCC, not
 always. The same configuration in a large unit of an application may
 get less. The library declares its inlining and the compiler of the
 caller decides: the harness does not force it.
+
+Why the inlining becomes an axis. Clang inlines under a fixed cost
+threshold, and the steps of the solver are above it. On one machine,
+with Clang 16 to 20, 22 and 23:
+
+- 5 to 9 functions of the Static solver stay out of line, the entry
+  point included.
+- Over 64 cases (three entry points, a Newton loop around the solver,
+  both precisions, N = 3 to 24, Clang 17 and 22), forcing the inlining
+  is 1.8 times faster in median, and 32 % slower in one case.
+- With GCC 12 and 14, forcing changes the time by -25 to +27 %, with
+  no rule. With eight calls of the solver in one function, it
+  multiplies the code of GCC by six.
+- Forcing does not grow the code with N, up to N = 128.
+
+Neither choice wins everywhere: it has to be measured. The library
+gets a knob in its configuration, with three values: forced, left to
+the compiler, forbidden (#26). Forced is the default on every target.
+No value follows the target: choosing per machine is the role of the
+autotuner. The harness sweeps the first two values as any other knob
+and passes no macro. Until the knob exists, the cells use the inlining
+that the library declares.
 
 What the rules N92 to N96 rest on. Out of the caches, with every core
 or the whole device busy, the time of a small system is the time of
@@ -565,28 +623,30 @@ its loads and stores. Measured on one workstation, 2026-12-21 (Ryzen 7
 - On GPU a table of 2 to 3 MiB lasts as long as a table within
   1 MiB up to N = 12, 1 to 2 % more at N = 16 and 24 in `double`,
   5 % more at N = 16 in `float`.
-- On GPU the time follows the interchanges of the systems. Against
-  systems without any, systems with one interchange out of the tile
-  take 5 to 11 % more, and systems with interchanges everywhere 10
-  to 18 % more (N = 8 and 12).
-- On a set that mixes them, 60, 30 and 10 %, the mean of 32 tables
-  is the same for tables of 64, 512 and 4096 systems, within 0.4 %.
-  From one table to the next the time moves by 3 % with tables of
-  64, against 1 to 2 % for one table launched again. With tables of
-  512 it moves as one table launched again. With tables of 256 it
-  moves by 0.7 to 1.7 %, and the mean of 32 tables stays within 0.3 %
-  of the one of tables of 4096.
+- On GPU the time follows the row moves of the systems: dominant
+  systems, uniform systems and systems with half of their entries
+  zero take different times (N20).
+- On sets that mix these three kinds, the last one included alone,
+  the mean of 32 tables of 256 systems stays within 0.5 % of the one
+  of tables of 4096 (N = 8 to 24). From one table to the next the
+  time moves by 1.2 to 3.1 % with tables of 256, by 2.2 to 5.8 % with
+  tables of 64, by 0.3 to 1.7 % with tables of 4096.
 - A larger table costs time, dense systems, against the table
   within 1 MiB. With 256 systems: under 2 % up to N = 64. With 512:
   1 to 2 % at N = 16 and 24, 3 to 5 % at N = 32. With 1024: 3 % at
   N = 16, 9 to 14 % at N = 32. With 4096: 11 to 18 % from N = 16.
   With 16 384: 17 to 59 %.
 - On CPU, 20 measurements of 32 tables of 256 systems, each on other
-  systems, differ by 0.6 to 1.8 % on a mixed set and by 0.4 to 2.2 %
-  on a set of one class: the mix adds nothing that the noise of the
-  timing does not hide. From the times of the classes, the sampling
-  error of 8192 systems is 0.5 % at most, at N = 4, and 0.1 % from
-  N = 8.
+  systems, differ by 0.6 to 1.8 % on a set that mixes systems of
+  different costs and by 0.4 to 2.2 % on a set of one kind: the mix
+  adds nothing that the noise of the timing does not hide. From the
+  times of the kinds of N20, the sampling error of 8192 systems of a
+  set that mixes them is 0.8 % at N = 4 and 0.5 % at N = 8.
+- On GPU a table in packs of 32 systems costs 5 to 19 % less than a
+  table that holds one system after the other, from N = 4 to 16, and
+  the same elsewhere (local placement). On CPU the buffer that holds
+  one system after the other costs 4 to 17 % less than one array per
+  entry, from N = 4 to 32.
 - On GPU, storing the solutions in a table kept in the cache instead
   of global memory gives the same solutions. It changes nothing up to
   N = 12 in `double`, -2 to +5 % from N = 16 to 32, and 6 to 15 % in
@@ -624,7 +684,11 @@ Why these rules hold on any machine:
   the library are `int`.
 - The record holds the number of functions of the library left out of
   line in a cell, read in its object file.
-- Nothing of these rules has run with HIP, nor on a second machine.
+- With HIP the local placement and its table were built from the
+  same source as with CUDA and run on an integrated AMD device: same
+  solutions, host clock and events within 0.3 %, and the occupancy
+  query answers. Nothing else has run with HIP, nor on a second
+  machine.
 
 ### 3.6 Machines the design must hold on
 
@@ -1000,7 +1064,8 @@ Decided on 2026-12-20 and 2026-12-21:
   and kept on the machine that ran the campaign (N70, N71).
 - No other solver is compared for now (N4).
 - The cells are compiled with the inlining that the library declares.
-  No build forces it (3.5).
+  No build forces it (3.5). The inlining becomes an axis through a
+  knob of the library (#26), not through a build option.
 - Only `-O3` is measured. The suggested reference compilers are GCC 15
   and Clang 22 on CPU, and on GPU the latest CUDA or ROCm version that
   the driver of the machine accepts (N44).
@@ -1046,6 +1111,10 @@ Decided on 2026-12-20 and 2026-12-21:
 - A masked transfer goes through a table that stays in the cache, of
   256 systems at least, renewed at each sample. A measurement holds
   8192 different systems at least (N93 to N95).
+- A CPU measurement has no minimal duration: 0.5 to 2 % of noise
+  with 32 short samples is accepted.
+- The harness measures on any set that it is given. Which set decides
+  for the autotuner is left to #7.
 
 Still open, each with a recommendation where there is one. A closed
 question keeps its number: Q1, the default batch on GPU, is closed by
