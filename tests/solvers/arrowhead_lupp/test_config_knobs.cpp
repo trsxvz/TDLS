@@ -8,7 +8,8 @@
 /// licensing conditions.
 ///
 /// The performance knobs keep the arithmetic: every rhs_pass_width from 0
-/// to border + 1, gather_rhs, unroll_loops off and schur_in_place give
+/// to border + 1, gather_rhs, unroll_loops at CompilerChoice and at
+/// Forbidden, and schur_in_place give
 /// the solutions and the counts of refused blocks of the default
 /// configuration, bit for bit, under both layouts and both couplings, on
 /// systems whose pivot checks stay clear of the threshold (under the
@@ -125,7 +126,14 @@ constexpr ArrowheadLUppConfig<double> with_in_place(ArrowheadLUppConfig<double> 
 /// \param[in] c configuration
 /// \return the configuration
 constexpr ArrowheadLUppConfig<double> without_unroll(ArrowheadLUppConfig<double> c) {
-    c.unroll_loops = false;
+    c.unroll_loops = tdls::CodegenPolicy::CompilerChoice;
+    return c;
+}
+/// \brief The configuration with the pragmas that forbid the unrolling.
+/// \param[in] c configuration
+/// \return the configuration
+constexpr ArrowheadLUppConfig<double> forbidden_unroll(ArrowheadLUppConfig<double> c) {
+    c.unroll_loops = tdls::CodegenPolicy::Forbidden;
     return c;
 }
 /// \brief The configuration with the condensation MinTraffic.
@@ -294,6 +302,8 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/schur_in_place") {
 TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/unroll_loops") {
     same_case<polycrystal, base(true, false), without_unroll(base(true, false))>(9, 903100);
     same_case<dense_shape, base(false, true), without_unroll(base(false, true))>(9, 903200);
+    same_case<polycrystal, base(true, false), forbidden_unroll(base(true, false))>(9, 903300);
+    same_case<dense_shape, base(false, true), forbidden_unroll(base(false, true))>(9, 903400);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/condensation") {

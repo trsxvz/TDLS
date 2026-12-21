@@ -43,7 +43,7 @@ constexpr double lcg(unsigned& state) {
 /// \tparam N      system dimension
 /// \tparam unroll unroll policy
 /// \tparam layout matrix layout
-template<typename T, int N, bool unroll = true,
+template<typename T, int N, tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced,
          tdls::MatrixLayout layout = tdls::MatrixLayout::RowMajor>
 constexpr auto sequential_config =
     tdls::CooperativeLUppConfig<T>{.rows_per_thread = N, .unroll_loops = unroll, .layout = layout};
@@ -53,7 +53,7 @@ constexpr auto sequential_config =
 /// \tparam T      scalar type
 /// \tparam N      system dimension
 /// \tparam unroll unroll policy
-template<typename T, int N, bool unroll = true>
+template<typename T, int N, tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
 constexpr auto physical_config =
     tdls::CooperativeLUppConfig<T>{.rows_per_thread = N,
                                    .row_interchange = tdls::RowInterchange::Physical,
@@ -269,7 +269,8 @@ template<int N>
 constexpr bool layout_and_clamp_certificate(const unsigned seed, const double tolerance) {
     using Row = tdls::CooperativeLUppSolverStatic<double, N, sequential_config<double, N>>;
     using Col = tdls::CooperativeLUppSolverStatic<
-        double, N, sequential_config<double, N, true, tdls::MatrixLayout::ColMajor>>;
+        double, N,
+        sequential_config<double, N, tdls::CodegenPolicy::Forced, tdls::MatrixLayout::ColMajor>>;
     using Clamped = tdls::CooperativeLUppSolverStatic<
         double, N, tdls::CooperativeLUppConfig<double>{.rows_per_thread = N + 3}>;
     static_assert(Clamped::rows_per_thread == N && Clamped::threads_per_system == 1);
@@ -531,9 +532,15 @@ static_assert(solve_inplace_internal_certificate<double, 5>(203, 1e-9));
 static_assert(solve_inplace_internal_certificate<double, 6>(204, 1e-9));
 // Float cell.
 static_assert(solve_inplace_internal_certificate<float, 5>(205, 1e-5));
-// The no-pragma loop branches (unroll_loops = false).
+// The no-pragma loop branches (unroll_loops = tdls::CodegenPolicy::CompilerChoice).
+static_assert(solve_inplace_internal_certificate<
+              double, 5, sequential_config<double, 5, tdls::CodegenPolicy::CompilerChoice>>(206,
+                                                                                            1e-9));
+// The branches of the pragma that forbids the unrolling.
+static_assert(solve_inplace_internal_certificate<
+              double, 5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(246, 1e-9));
 static_assert(
-    solve_inplace_internal_certificate<double, 5, sequential_config<double, 5, false>>(206, 1e-9));
+    entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(247));
 // External residency on a strided arena.
 static_assert(solve_external_certificate<5>(207, 1e-9));
 // Entry-point equivalences and the tangent-operator path.
@@ -559,8 +566,9 @@ static_assert(bridge_certificate<4>(225));
 // runtime solver and its bridge.
 static_assert(solve_inplace_internal_certificate<double, 1, physical_config<double, 1>>(230, 1e-9));
 static_assert(solve_inplace_internal_certificate<double, 5, physical_config<double, 5>>(231, 1e-9));
-static_assert(
-    solve_inplace_internal_certificate<double, 6, physical_config<double, 6, false>>(232, 1e-9));
+static_assert(solve_inplace_internal_certificate<
+              double, 6, physical_config<double, 6, tdls::CodegenPolicy::CompilerChoice>>(232,
+                                                                                          1e-9));
 static_assert(solve_inplace_internal_certificate<float, 5, physical_config<float, 5>>(233, 1e-5));
 static_assert(entry_points_certificate<5, physical_config<double, 5>>(234));
 static_assert(canonical_certificate<4, physical_config<double, 4>>(235, 1e-9));
@@ -572,7 +580,9 @@ static_assert(bridge_certificate<5, physical_config<double, 5>>(238));
 // The physical/logical bitwise bridge, under the default threshold, the
 // no-pragma branches and a relative threshold of 0.1.
 static_assert(interchange_certificate<5, sequential_config<double, 5>>(240));
-static_assert(interchange_certificate<6, sequential_config<double, 6, false>>(241));
+static_assert(
+    interchange_certificate<6, sequential_config<double, 6, tdls::CodegenPolicy::CompilerChoice>>(
+        241));
 static_assert(interchange_certificate<5, threshold_config<double, 5>>(242));
 static_assert(solve_inplace_internal_certificate<double, 5, threshold_config<double, 5>>(243,
                                                                                          1e-9));
@@ -586,8 +596,15 @@ TDLS_TEST_CASE("cooperativelupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((solve_inplace_internal_certificate<double, 5>(203, 1e-9)));
     TDLS_CHECK((solve_inplace_internal_certificate<double, 6>(204, 1e-9)));
     TDLS_CHECK((solve_inplace_internal_certificate<float, 5>(205, 1e-5)));
-    TDLS_CHECK((solve_inplace_internal_certificate<double, 5, sequential_config<double, 5, false>>(
+    TDLS_CHECK((solve_inplace_internal_certificate<
+                double, 5, sequential_config<double, 5, tdls::CodegenPolicy::CompilerChoice>>(
         206, 1e-9)));
+    TDLS_CHECK(
+        (solve_inplace_internal_certificate<
+            double, 5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(246, 1e-9)));
+    TDLS_CHECK(
+        (entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(
+            247)));
     TDLS_CHECK((solve_external_certificate<5>(207, 1e-9)));
     TDLS_CHECK((entry_points_certificate<5>(208)));
     TDLS_CHECK((canonical_certificate<4>(209, 1e-9)));
@@ -604,8 +621,9 @@ TDLS_TEST_CASE("cooperativelupp/constexpr/certificates-also-hold-at-run-time") {
         (solve_inplace_internal_certificate<double, 1, physical_config<double, 1>>(230, 1e-9)));
     TDLS_CHECK(
         (solve_inplace_internal_certificate<double, 5, physical_config<double, 5>>(231, 1e-9)));
-    TDLS_CHECK((solve_inplace_internal_certificate<double, 6, physical_config<double, 6, false>>(
-        232, 1e-9)));
+    TDLS_CHECK((solve_inplace_internal_certificate<
+                double, 6, physical_config<double, 6, tdls::CodegenPolicy::CompilerChoice>>(232,
+                                                                                            1e-9)));
     TDLS_CHECK(
         (solve_inplace_internal_certificate<float, 5, physical_config<float, 5>>(233, 1e-5)));
     TDLS_CHECK((entry_points_certificate<5, physical_config<double, 5>>(234)));
@@ -616,7 +634,8 @@ TDLS_TEST_CASE("cooperativelupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((dynamic_singular_rejected_certificate<4, physical_config<double, 4>>()));
     TDLS_CHECK((bridge_certificate<5, physical_config<double, 5>>(238)));
     TDLS_CHECK((interchange_certificate<5, sequential_config<double, 5>>(240)));
-    TDLS_CHECK((interchange_certificate<6, sequential_config<double, 6, false>>(241)));
+    TDLS_CHECK((interchange_certificate<
+                6, sequential_config<double, 6, tdls::CodegenPolicy::CompilerChoice>>(241)));
     TDLS_CHECK((interchange_certificate<5, threshold_config<double, 5>>(242)));
     TDLS_CHECK(
         (solve_inplace_internal_certificate<double, 5, threshold_config<double, 5>>(243, 1e-9)));

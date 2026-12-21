@@ -26,7 +26,7 @@
 
 
 // clang reports a forced unrolling that the optimizer could not perform
-// through -Wpass-failed. The unrolling requested by TDLS_UNROLL_FORCE is
+// through -Wpass-failed. The unrolling requested by TDLS_FORCE_UNROLL is
 // a performance hint: a failed hint does not affect correctness. The
 // suppression is scoped to this header and to that warning only.
 #if defined(TDLS_DETAIL_COMPILER_CLANG)
@@ -43,7 +43,7 @@ namespace tdls {
 /// \tparam T            scalar type
 /// \tparam tile_size    tile size (int, row stride of the register tiles)
 /// \tparam unroll_loops unroll knob, forwarded from the TiledLUpp solver configuration
-template<typename T, int tile_size, bool unroll_loops>
+template<typename T, int tile_size, CodegenPolicy unroll_loops>
 struct TiledLUppTileOperations : TileOperations<T, tile_size, unroll_loops> {
 
     /// \brief Gaussian elimination of column k inside the diagonal tile.
@@ -63,17 +63,25 @@ struct TiledLUppTileOperations : TileOperations<T, tile_size, unroll_loops> {
     eliminate_column(T* TDLS_RESTRICT t, int k) noexcept {
         const T inv_pivot    = T(1) / t[k * tile_size + k];
         t[k * tile_size + k] = inv_pivot;
-        if constexpr (unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = k + 1; i < row_extent; ++i) {
                 t[i * tile_size + k] *= inv_pivot;
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = k + 1; j < col_extent; ++j)
+                    t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
+            }
+        } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = k + 1; i < row_extent; ++i) {
+                t[i * tile_size + k] *= inv_pivot;
                 for (int j = k + 1; j < col_extent; ++j)
                     t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = k + 1; i < row_extent; ++i) {
                 t[i * tile_size + k] *= inv_pivot;
+                TDLS_NO_UNROLL
                 for (int j = k + 1; j < col_extent; ++j)
                     t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
             }

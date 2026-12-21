@@ -140,7 +140,7 @@
 
 
 // clang reports a forced unrolling that the optimizer could not perform
-// through -Wpass-failed. The unrolling requested by TDLS_UNROLL_FORCE is
+// through -Wpass-failed. The unrolling requested by TDLS_FORCE_UNROLL is
 // a performance hint: a failed hint does not affect correctness. The
 // suppression is scoped to this header and to that warning only.
 #if defined(TDLS_DETAIL_COMPILER_CLANG)
@@ -204,12 +204,17 @@ namespace tdls {
 /// Config.unroll_loops: the bounds are compile-time constants, the triangle
 /// selected inside the body, so that every index is known at compile time.
 #define TDLS_LUPP_FOR(i, first, last, ...)                                                         \
-    if constexpr (Config.unroll_loops) {                                                           \
-        TDLS_UNROLL_FORCE                                                                          \
+    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {                                  \
+        TDLS_FORCE_UNROLL                                                                          \
+        for (int i = (first); i < (last); ++i) {                                                   \
+            __VA_ARGS__                                                                            \
+        }                                                                                          \
+    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {                   \
         for (int i = (first); i < (last); ++i) {                                                   \
             __VA_ARGS__                                                                            \
         }                                                                                          \
     } else {                                                                                       \
+        TDLS_NO_UNROLL                                                                             \
         for (int i = (first); i < (last); ++i) {                                                   \
             __VA_ARGS__                                                                            \
         }                                                                                          \
@@ -352,15 +357,22 @@ struct TiledLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     load_tile(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT prow,
               const int col0, T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = 0; j < col_extent; ++j)
+                    t[i * tile_size + j] = TDLS_LUPP_A(prow[i], col0 + j);
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
                 for (int j = 0; j < col_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(prow[i], col0 + j);
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int j = 0; j < col_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(prow[i], col0 + j);
             }
@@ -380,15 +392,22 @@ struct TiledLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     store_tile(T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT prow,
                const int col0, const T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = 0; j < col_extent; ++j)
+                    TDLS_LUPP_A(prow[i], col0 + j) = t[i * tile_size + j];
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
                 for (int j = 0; j < col_extent; ++j)
                     TDLS_LUPP_A(prow[i], col0 + j) = t[i * tile_size + j];
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int j = 0; j < col_extent; ++j)
                     TDLS_LUPP_A(prow[i], col0 + j) = t[i * tile_size + j];
             }
@@ -413,17 +432,25 @@ struct TiledLUppSolverStatic {
     load_tile_piv(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                   const int piv_stride, const int row0, const int col0,
                   T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = 0; j < col_extent; ++j)
+                    t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
+                const int phys = TDLS_LUPP_ROW(row0 + i);
                 for (int j = 0; j < col_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
+                TDLS_NO_UNROLL
                 for (int j = 0; j < col_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
@@ -448,17 +475,25 @@ struct TiledLUppSolverStatic {
     store_tile_piv(T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                    const int piv_stride, const int row0, const int col0,
                    const T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = 0; j < col_extent; ++j)
+                    TDLS_LUPP_A(phys, col0 + j) = t[i * tile_size + j];
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
+                const int phys = TDLS_LUPP_ROW(row0 + i);
                 for (int j = 0; j < col_extent; ++j)
                     TDLS_LUPP_A(phys, col0 + j) = t[i * tile_size + j];
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
+                TDLS_NO_UNROLL
                 for (int j = 0; j < col_extent; ++j)
                     TDLS_LUPP_A(phys, col0 + j) = t[i * tile_size + j];
             }
@@ -486,17 +521,25 @@ struct TiledLUppSolverStatic {
     load_tile_piv_lower(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                         const int piv_stride, const int row0, const int col0,
                         T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 1; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = 0; j < i; ++j)
+                    t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 1; i < row_extent; ++i) {
+                const int phys = TDLS_LUPP_ROW(row0 + i);
                 for (int j = 0; j < i; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 1; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
+                TDLS_NO_UNROLL
                 for (int j = 0; j < i; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
@@ -521,17 +564,25 @@ struct TiledLUppSolverStatic {
     load_tile_piv_upper(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                         const int piv_stride, const int row0, const int col0,
                         T* TDLS_RESTRICT t) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
+                for (int j = i; j < row_extent; ++j)
+                    t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
+                const int phys = TDLS_LUPP_ROW(row0 + i);
                 for (int j = i; j < row_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
                 const int phys = TDLS_LUPP_ROW(row0 + i);
+                TDLS_NO_UNROLL
                 for (int j = i; j < row_extent; ++j)
                     t[i * tile_size + j] = TDLS_LUPP_A(phys, col0 + j);
             }
@@ -605,8 +656,16 @@ struct TiledLUppSolverStatic {
         // In-tile pivot search (rows c..k_extent of the register tile)
         int best_r = c;
         T best     = detail::abs(tile[c * tile_size + c]);
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int r = c + 1; r < k_extent; ++r) {
+                const T v = detail::abs(tile[r * tile_size + c]);
+                if (v > best) {
+                    best   = v;
+                    best_r = r;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int r = c + 1; r < k_extent; ++r) {
                 const T v = detail::abs(tile[r * tile_size + c]);
                 if (v > best) {
@@ -615,6 +674,7 @@ struct TiledLUppSolverStatic {
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int r = c + 1; r < k_extent; ++r) {
                 const T v = detail::abs(tile[r * tile_size + c]);
                 if (v > best) {
@@ -732,8 +792,16 @@ struct TiledLUppSolverStatic {
                 // demoted to local memory. Under the column-major layout y
                 // is indexed by the columns of S, which pivoting never moves.
                 if constexpr (internal_rhs) {
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int r = 0; r < N; ++r) {
+                            if (r == piv_row) {
+                                const T ty      = TDLS_LUPP_Y(gc);
+                                TDLS_LUPP_Y(gc) = TDLS_LUPP_Y(r);
+                                TDLS_LUPP_Y(r)  = ty;
+                            }
+                        }
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int r = 0; r < N; ++r) {
                             if (r == piv_row) {
                                 const T ty      = TDLS_LUPP_Y(gc);
@@ -742,6 +810,7 @@ struct TiledLUppSolverStatic {
                             }
                         }
                     } else {
+                        TDLS_NO_UNROLL
                         for (int r = 0; r < N; ++r) {
                             if (r == piv_row) {
                                 const T ty      = TDLS_LUPP_Y(gc);
@@ -764,8 +833,19 @@ struct TiledLUppSolverStatic {
                 // replay everything it missed: prior tiles (LL), then
                 // the current tile's factored columns, on the FULL row.
                 const int phys = TDLS_LUPP_ROW(gc);
-                if constexpr (Config.unroll_loops) {
-                    TDLS_UNROLL_FORCE
+                if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j) {
+                        tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
+                        if constexpr (schedule == Schedule::LeftLooking) {
+                            for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
+                                for (int p = 0; p < tile_size; ++p)
+                                    tile[c * tile_size + j] -=
+                                        TDLS_LUPP_A(phys, bj0 + p) *
+                                        TDLS_LUPP_A(TDLS_LUPP_ROW(bj0 + p), k0 + j);
+                        }
+                    }
+                } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                     for (int j = 0; j < k_extent; ++j) {
                         tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
                         if constexpr (schedule == Schedule::LeftLooking) {
@@ -777,6 +857,7 @@ struct TiledLUppSolverStatic {
                         }
                     }
                 } else {
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j) {
                         tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
                         if constexpr (schedule == Schedule::LeftLooking) {
@@ -837,8 +918,15 @@ struct TiledLUppSolverStatic {
     factor_diag_tile(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                      const int piv_stride, const int k0, T* TDLS_RESTRICT tile, int& oot_count,
                      T* TDLS_RESTRICT y = nullptr, const int rhs_stride = 1) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int c = 0; c < k_extent; ++c) {
+                if (!factor_diag_column<k_extent, internal_piv, internal_matrix, oot_diagnostics,
+                                        fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, k0,
+                                                                tile, oot_count, c, y, rhs_stride))
+                    return false;
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int c = 0; c < k_extent; ++c) {
                 if (!factor_diag_column<k_extent, internal_piv, internal_matrix, oot_diagnostics,
                                         fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, k0,
@@ -846,6 +934,7 @@ struct TiledLUppSolverStatic {
                     return false;
             }
         } else {
+            TDLS_NO_UNROLL
             for (int c = 0; c < k_extent; ++c) {
                 if (!factor_diag_column<k_extent, internal_piv, internal_matrix, oot_diagnostics,
                                         fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, k0,
@@ -933,28 +1022,43 @@ struct TiledLUppSolverStatic {
         T Aij[tile_size * tile_size];
         load_tile<i_extent, j_extent, internal_matrix>(A, A_stride, pi, j0, Aij);
 
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int p = 0; p < k_extent; ++p) {
                 T Akj_row[tile_size];
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int j = 0; j < j_extent; ++j)
                     Akj_row[j] = TDLS_LUPP_A(pk[p], j0 + j);
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < i_extent; ++i) {
                     const T L_ip = Aik[i * tile_size + p];
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < j_extent; ++j)
+                        Aij[i * tile_size + j] -= L_ip * Akj_row[j];
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int p = 0; p < k_extent; ++p) {
+                T Akj_row[tile_size];
+                for (int j = 0; j < j_extent; ++j)
+                    Akj_row[j] = TDLS_LUPP_A(pk[p], j0 + j);
+                for (int i = 0; i < i_extent; ++i) {
+                    const T L_ip = Aik[i * tile_size + p];
                     for (int j = 0; j < j_extent; ++j)
                         Aij[i * tile_size + j] -= L_ip * Akj_row[j];
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int p = 0; p < k_extent; ++p) {
                 T Akj_row[tile_size];
+                TDLS_NO_UNROLL
                 for (int j = 0; j < j_extent; ++j)
                     Akj_row[j] = TDLS_LUPP_A(pk[p], j0 + j);
+                TDLS_NO_UNROLL
                 for (int i = 0; i < i_extent; ++i) {
                     const T L_ip = Aik[i * tile_size + p];
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < j_extent; ++j)
                         Aij[i * tile_size + j] -= L_ip * Akj_row[j];
                 }
@@ -992,11 +1096,15 @@ struct TiledLUppSolverStatic {
         const int k0 = k * tile_size;
 
         int pi[tile_size];
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int i = 0; i < i_extent; ++i)
+                pi[i] = TDLS_LUPP_ROW(i0 + i);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int i = 0; i < i_extent; ++i)
                 pi[i] = TDLS_LUPP_ROW(i0 + i);
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < i_extent; ++i)
                 pi[i] = TDLS_LUPP_ROW(i0 + i);
         }
@@ -1013,18 +1121,27 @@ struct TiledLUppSolverStatic {
         // Under the column-major layout the forward pass runs on U^T and is
         // pushed from the U row panel instead (rl_trsm_right_push_one).
         if constexpr (fuse_rhs && !transposed) {
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int r = 0; r < i_extent; ++r) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j)
+                        sum += Aik[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
+                    TDLS_LUPP_Y(i0 + r) -= sum;
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int r = 0; r < i_extent; ++r) {
+                    T sum = T(0);
                     for (int j = 0; j < k_extent; ++j)
                         sum += Aik[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
                     TDLS_LUPP_Y(i0 + r) -= sum;
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int r = 0; r < i_extent; ++r) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j)
                         sum += Aik[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
                     TDLS_LUPP_Y(i0 + r) -= sum;
@@ -1077,11 +1194,15 @@ struct TiledLUppSolverStatic {
 
         // Physical rows of the tile after the swaps of this step
         int pk[tile_size];
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int i = 0; i < k_extent; ++i)
+                pk[i] = TDLS_LUPP_ROW(k0 + i);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int i = 0; i < k_extent; ++i)
                 pk[i] = TDLS_LUPP_ROW(k0 + i);
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < k_extent; ++i)
                 pk[i] = TDLS_LUPP_ROW(k0 + i);
         }
@@ -1094,15 +1215,22 @@ struct TiledLUppSolverStatic {
         if constexpr (fuse_rhs) {
             if constexpr (transposed) {
                 transposed_solve_tile_upper<k_extent, 1, internal_rhs>(tile, y, rhs_stride, 0, k0);
-            } else if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int kk = 0; kk < k_extent; ++kk) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int i = kk + 1; i < k_extent; ++i)
+                        TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int kk = 0; kk < k_extent; ++kk) {
                     for (int i = kk + 1; i < k_extent; ++i)
                         TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int kk = 0; kk < k_extent; ++kk) {
+                    TDLS_NO_UNROLL
                     for (int i = kk + 1; i < k_extent; ++i)
                         TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
                 }
@@ -1218,18 +1346,27 @@ struct TiledLUppSolverStatic {
         // Under the column-major layout the forward pass runs on U^T and is
         // pushed from the U row panel instead (ll_update_right_push_one).
         if constexpr (fuse_rhs && !transposed) {
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int r = 0; r < i_extent; ++r) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j)
+                        sum += B[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
+                    TDLS_LUPP_Y(i0 + r) -= sum;
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int r = 0; r < i_extent; ++r) {
+                    T sum = T(0);
                     for (int j = 0; j < k_extent; ++j)
                         sum += B[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
                     TDLS_LUPP_Y(i0 + r) -= sum;
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int r = 0; r < i_extent; ++r) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j)
                         sum += B[r * tile_size + j] * TDLS_LUPP_Y(k0 + j);
                     TDLS_LUPP_Y(i0 + r) -= sum;
@@ -1344,15 +1481,22 @@ struct TiledLUppSolverStatic {
         if constexpr (fuse_rhs) {
             if constexpr (transposed) {
                 transposed_solve_tile_upper<k_extent, 1, internal_rhs>(tile, y, rhs_stride, 0, k0);
-            } else if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int kk = 0; kk < k_extent; ++kk) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int i = kk + 1; i < k_extent; ++i)
+                        TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int kk = 0; kk < k_extent; ++kk) {
                     for (int i = kk + 1; i < k_extent; ++i)
                         TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int kk = 0; kk < k_extent; ++kk) {
+                    TDLS_NO_UNROLL
                     for (int i = kk + 1; i < k_extent; ++i)
                         TDLS_LUPP_Y(k0 + i) -= tile[i * tile_size + kk] * TDLS_LUPP_Y(k0 + kk);
                 }
@@ -1813,11 +1957,15 @@ struct TiledLUppSolverStatic {
             // under the physical ones, where each column then writes its
             // own. The pivot array is thus valid after a singular verdict
             // too, whatever the column that gave it.
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
+                for (int i = 0; i < N; ++i)
+                    TDLS_LUPP_PIV(i) = i;
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                 for (int i = 0; i < N; ++i)
                     TDLS_LUPP_PIV(i) = i;
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; ++i)
                     TDLS_LUPP_PIV(i) = i;
             }
@@ -1906,22 +2054,34 @@ struct TiledLUppSolverStatic {
         T Lmk[tile_size * tile_size];
         load_tile_piv<m_extent, k_extent, internal_piv, internal_matrix>(A, A_stride, piv,
                                                                          piv_stride, m0, k0, Lmk);
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < m_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j)
+                        sum += Lmk[i * tile_size + j] * TDLS_LUPP_XW(w, k0 + j);
+                    TDLS_LUPP_XW(w, m0 + i) -= sum;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < m_extent; ++i) {
+                for (int w = 0; w < pass_width; ++w) {
+                    T sum = T(0);
                     for (int j = 0; j < k_extent; ++j)
                         sum += Lmk[i * tile_size + j] * TDLS_LUPP_XW(w, k0 + j);
                     TDLS_LUPP_XW(w, m0 + i) -= sum;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < m_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j)
                         sum += Lmk[i * tile_size + j] * TDLS_LUPP_XW(w, k0 + j);
                     TDLS_LUPP_XW(w, m0 + i) -= sum;
@@ -1958,20 +2118,31 @@ struct TiledLUppSolverStatic {
                                                                      k0, k0, Lkk);
 
         // In-tile unit-lower solve
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int kk = 0; kk < k_extent; ++kk) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = kk + 1; i < k_extent; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, k0 + i) -=
+                            Lkk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int kk = 0; kk < k_extent; ++kk) {
+                for (int i = kk + 1; i < k_extent; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -=
                             Lkk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int kk = 0; kk < k_extent; ++kk) {
+                TDLS_NO_UNROLL
                 for (int i = kk + 1; i < k_extent; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -=
                             Lkk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
@@ -2016,22 +2187,34 @@ struct TiledLUppSolverStatic {
         T Ukm[tile_size * tile_size];
         load_tile_piv<k_extent, m_extent, internal_piv, internal_matrix>(A, A_stride, piv,
                                                                          piv_stride, k0, m0, Ukm);
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < k_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < m_extent; ++j)
+                        sum += Ukm[i * tile_size + j] * TDLS_LUPP_XW(w, m0 + j);
+                    TDLS_LUPP_XW(w, k0 + i) -= sum;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < k_extent; ++i) {
+                for (int w = 0; w < pass_width; ++w) {
+                    T sum = T(0);
                     for (int j = 0; j < m_extent; ++j)
                         sum += Ukm[i * tile_size + j] * TDLS_LUPP_XW(w, m0 + j);
                     TDLS_LUPP_XW(w, k0 + i) -= sum;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < k_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < m_extent; ++j)
                         sum += Ukm[i * tile_size + j] * TDLS_LUPP_XW(w, m0 + j);
                     TDLS_LUPP_XW(w, k0 + i) -= sum;
@@ -2078,25 +2261,39 @@ struct TiledLUppSolverStatic {
         load_tile_piv_upper<k_extent, internal_piv, internal_matrix>(A, A_stride, piv, piv_stride,
                                                                      k0, k0, Ukk);
 
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int kk = k_extent - 1; kk >= 0; --kk) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w)
                     TDLS_LUPP_XW(w, k0 + kk) *= Ukk[kk * tile_size + kk]; // diag holds 1/pivot
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < kk; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, k0 + i) -=
+                            Ukk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int kk = k_extent - 1; kk >= 0; --kk) {
+                for (int w = 0; w < pass_width; ++w)
+                    TDLS_LUPP_XW(w, k0 + kk) *= Ukk[kk * tile_size + kk]; // diag holds 1/pivot
+                for (int i = 0; i < kk; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -=
                             Ukk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int kk = k_extent - 1; kk >= 0; --kk) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w)
                     TDLS_LUPP_XW(w, k0 + kk) *= Ukk[kk * tile_size + kk]; // diag holds 1/pivot
+                TDLS_NO_UNROLL
                 for (int i = 0; i < kk; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -=
                             Ukk[i * tile_size + kk] * TDLS_LUPP_XW(w, k0 + kk);
@@ -2189,24 +2386,37 @@ struct TiledLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     transposed_solve_tile_upper(const T* TDLS_RESTRICT t, T* TDLS_RESTRICT x, const int rhs_stride,
                                 const std::size_t xcol_stride, const int k0) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int kk = 0; kk < k_extent; ++kk) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w)
                     TDLS_LUPP_XW(w, k0 + kk) *= t[kk * tile_size + kk]; // diag holds 1/pivot
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = kk + 1; i < k_extent; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, k0 + i) -= t[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int kk = 0; kk < k_extent; ++kk) {
+                for (int w = 0; w < pass_width; ++w)
+                    TDLS_LUPP_XW(w, k0 + kk) *= t[kk * tile_size + kk]; // diag holds 1/pivot
+                for (int i = kk + 1; i < k_extent; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -= t[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int kk = 0; kk < k_extent; ++kk) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w)
                     TDLS_LUPP_XW(w, k0 + kk) *= t[kk * tile_size + kk]; // diag holds 1/pivot
+                TDLS_NO_UNROLL
                 for (int i = kk + 1; i < k_extent; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -= t[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
                 }
@@ -2229,22 +2439,34 @@ struct TiledLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     transposed_push_one(const T* TDLS_RESTRICT u, T* TDLS_RESTRICT x, const int rhs_stride,
                         const std::size_t xcol_stride, const int k0, const int m0) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < m_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j)
+                        sum += u[j * tile_size + i] * TDLS_LUPP_XW(w, k0 + j);
+                    TDLS_LUPP_XW(w, m0 + i) -= sum;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < m_extent; ++i) {
+                for (int w = 0; w < pass_width; ++w) {
+                    T sum = T(0);
                     for (int j = 0; j < k_extent; ++j)
                         sum += u[j * tile_size + i] * TDLS_LUPP_XW(w, k0 + j);
                     TDLS_LUPP_XW(w, m0 + i) -= sum;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < m_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j)
                         sum += u[j * tile_size + i] * TDLS_LUPP_XW(w, k0 + j);
                     TDLS_LUPP_XW(w, m0 + i) -= sum;
@@ -2268,22 +2490,34 @@ struct TiledLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     transposed_pull_one(const T* TDLS_RESTRICT l, T* TDLS_RESTRICT x, const int rhs_stride,
                         const std::size_t xcol_stride, const int k0, const int m0) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < k_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < m_extent; ++j)
+                        sum += l[j * tile_size + i] * TDLS_LUPP_XW(w, m0 + j);
+                    TDLS_LUPP_XW(w, k0 + i) -= sum;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < k_extent; ++i) {
+                for (int w = 0; w < pass_width; ++w) {
+                    T sum = T(0);
                     for (int j = 0; j < m_extent; ++j)
                         sum += l[j * tile_size + i] * TDLS_LUPP_XW(w, m0 + j);
                     TDLS_LUPP_XW(w, k0 + i) -= sum;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < k_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < m_extent; ++j)
                         sum += l[j * tile_size + i] * TDLS_LUPP_XW(w, m0 + j);
                     TDLS_LUPP_XW(w, k0 + i) -= sum;
@@ -2307,19 +2541,29 @@ struct TiledLUppSolverStatic {
     transposed_solve_tile_lower_unit(const T* TDLS_RESTRICT l, T* TDLS_RESTRICT x,
                                      const int rhs_stride, const std::size_t xcol_stride,
                                      const int k0) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int kk = k_extent - 1; kk > 0; --kk) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < kk; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, k0 + i) -= l[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int kk = k_extent - 1; kk > 0; --kk) {
+                for (int i = 0; i < kk; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -= l[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int kk = k_extent - 1; kk > 0; --kk) {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < kk; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, k0 + i) -= l[kk * tile_size + i] * TDLS_LUPP_XW(w, k0 + kk);
                 }
@@ -2491,17 +2735,17 @@ struct TiledLUppSolverStatic {
         if constexpr (N <= 64) {
             using mask_t   = std::conditional_t<(N <= 32), unsigned, unsigned long long>;
             mask_t visited = mask_t(0);
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int s = 0; s < N; ++s) {
                     if ((visited >> s) & mask_t(1)) continue;
                     T carry[pass_width];
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         carry[w] = TDLS_LUPP_XW(w, s);
                     int dst = TDLS_LUPP_PIV(s);
                     while (dst != s) {
-                        TDLS_UNROLL_FORCE
+                        TDLS_FORCE_UNROLL
                         for (int w = 0; w < pass_width; ++w) {
                             const T displaced    = TDLS_LUPP_XW(w, dst);
                             TDLS_LUPP_XW(w, dst) = carry[w];
@@ -2510,19 +2754,42 @@ struct TiledLUppSolverStatic {
                         visited |= mask_t(1) << dst;
                         dst = TDLS_LUPP_PIV(dst);
                     }
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, s) = carry[w];
+                    visited |= mask_t(1) << s;
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int s = 0; s < N; ++s) {
+                    if ((visited >> s) & mask_t(1)) continue;
+                    T carry[pass_width];
+                    for (int w = 0; w < pass_width; ++w)
+                        carry[w] = TDLS_LUPP_XW(w, s);
+                    int dst = TDLS_LUPP_PIV(s);
+                    while (dst != s) {
+                        for (int w = 0; w < pass_width; ++w) {
+                            const T displaced    = TDLS_LUPP_XW(w, dst);
+                            TDLS_LUPP_XW(w, dst) = carry[w];
+                            carry[w]             = displaced;
+                        }
+                        visited |= mask_t(1) << dst;
+                        dst = TDLS_LUPP_PIV(dst);
+                    }
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, s) = carry[w];
                     visited |= mask_t(1) << s;
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int s = 0; s < N; ++s) {
                     if ((visited >> s) & mask_t(1)) continue;
                     T carry[pass_width];
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         carry[w] = TDLS_LUPP_XW(w, s);
                     int dst = TDLS_LUPP_PIV(s);
                     while (dst != s) {
+                        TDLS_NO_UNROLL
                         for (int w = 0; w < pass_width; ++w) {
                             const T displaced    = TDLS_LUPP_XW(w, dst);
                             TDLS_LUPP_XW(w, dst) = carry[w];
@@ -2531,6 +2798,7 @@ struct TiledLUppSolverStatic {
                         visited |= mask_t(1) << dst;
                         dst = TDLS_LUPP_PIV(dst);
                     }
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, s) = carry[w];
                     visited |= mask_t(1) << s;
@@ -2581,32 +2849,50 @@ struct TiledLUppSolverStatic {
         constexpr std::size_t xcol_stride = N;
         T w_copy[pass_width * N];
         int p[N];
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < pass_width * N; ++i)
                 w_copy[i] = x[i];
-            TDLS_UNROLL_FORCE
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < N; ++i)
                 p[i] = TDLS_LUPP_PIV(i);
-            TDLS_UNROLL_FORCE
+            TDLS_FORCE_UNROLL
             for (int j = 0; j < N; ++j) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T v = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int i = 0; i < N; ++i)
+                        if (p[i] == j) v = w_copy[w * N + i];
+                    TDLS_LUPP_XW(w, j) = v;
+                }
+            }
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < pass_width * N; ++i)
+                w_copy[i] = x[i];
+            for (int i = 0; i < N; ++i)
+                p[i] = TDLS_LUPP_PIV(i);
+            for (int j = 0; j < N; ++j) {
+                for (int w = 0; w < pass_width; ++w) {
+                    T v = T(0);
                     for (int i = 0; i < N; ++i)
                         if (p[i] == j) v = w_copy[w * N + i];
                     TDLS_LUPP_XW(w, j) = v;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < pass_width * N; ++i)
                 w_copy[i] = x[i];
+            TDLS_NO_UNROLL
             for (int i = 0; i < N; ++i)
                 p[i] = TDLS_LUPP_PIV(i);
+            TDLS_NO_UNROLL
             for (int j = 0; j < N; ++j) {
+                TDLS_NO_UNROLL
                 for (int w = 0; w < pass_width; ++w) {
                     T v = T(0);
+                    TDLS_NO_UNROLL
                     for (int i = 0; i < N; ++i)
                         if (p[i] == j) v = w_copy[w * N + i];
                     TDLS_LUPP_XW(w, j) = v;
@@ -2688,11 +2974,15 @@ struct TiledLUppSolverStatic {
             if constexpr (transposed) {
                 // Column-major layout: b is consumed unpermuted, the solution is
                 // permuted at the end (x = P^T w).
-                if constexpr (Config.unroll_loops) {
-                    TDLS_UNROLL_FORCE
+                if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                    TDLS_FORCE_UNROLL
+                    for (int i = 0; i < N; ++i)
+                        TDLS_LUPP_X(i) = TDLS_LUPP_B(i);
+                } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                     for (int i = 0; i < N; ++i)
                         TDLS_LUPP_X(i) = TDLS_LUPP_B(i);
                 } else {
+                    TDLS_NO_UNROLL
                     for (int i = 0; i < N; ++i)
                         TDLS_LUPP_X(i) = TDLS_LUPP_B(i);
                 }
@@ -2711,31 +3001,45 @@ struct TiledLUppSolverStatic {
                     // a runtime value and demote it to local memory. The equality
                     // sweep keeps every index compile-time (measured: local memory
                     // eliminated, identical values).
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
                         for (int i = 0; i < N; ++i) {
                             const int p = TDLS_LUPP_PIV(i);
                             T v         = T(0);
-                            TDLS_UNROLL_FORCE
+                            TDLS_FORCE_UNROLL
+                            for (int j = 0; j < N; ++j)
+                                if (p == j) v = b[j];
+                            TDLS_LUPP_X(i) = v;
+                        }
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                        for (int i = 0; i < N; ++i) {
+                            const int p = TDLS_LUPP_PIV(i);
+                            T v         = T(0);
                             for (int j = 0; j < N; ++j)
                                 if (p == j) v = b[j];
                             TDLS_LUPP_X(i) = v;
                         }
                     } else {
+                        TDLS_NO_UNROLL
                         for (int i = 0; i < N; ++i) {
                             const int p = TDLS_LUPP_PIV(i);
                             T v         = T(0);
+                            TDLS_NO_UNROLL
                             for (int j = 0; j < N; ++j)
                                 if (p == j) v = b[j];
                             TDLS_LUPP_X(i) = v;
                         }
                     }
                 } else {
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int i = 0; i < N; ++i)
+                            TDLS_LUPP_X(i) = TDLS_LUPP_B(TDLS_LUPP_PIV(i));
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int i = 0; i < N; ++i)
                             TDLS_LUPP_X(i) = TDLS_LUPP_B(TDLS_LUPP_PIV(i));
                     } else {
+                        TDLS_NO_UNROLL
                         for (int i = 0; i < N; ++i)
                             TDLS_LUPP_X(i) = TDLS_LUPP_B(TDLS_LUPP_PIV(i));
                     }
@@ -2822,15 +3126,22 @@ struct TiledLUppSolverStatic {
         if constexpr (transposed) {
             // Column-major layout: e_col unpermuted, the solution permuted at
             // the end (x = P^T w).
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < N; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, i) = (i == col0 + w) ? T(1) : T(0);
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int i = 0; i < N; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = (i == col0 + w) ? T(1) : T(0);
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = (i == col0 + w) ? T(1) : T(0);
                 }
@@ -2848,17 +3159,25 @@ struct TiledLUppSolverStatic {
                                             TDLS_LUPP_XW(w, i) = (i == col0 + w) ? T(1) : T(0);))
                 physical_permute<pass_width, internal_rhs, internal_piv, false>(
                     piv, piv_stride, x, rhs_stride, xcol_stride);
-            } else if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < N; ++i) {
                     const int p = TDLS_LUPP_PIV(i);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, i) = (p == col0 + w) ? T(1) : T(0);
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int i = 0; i < N; ++i) {
+                    const int p = TDLS_LUPP_PIV(i);
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = (p == col0 + w) ? T(1) : T(0);
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; ++i) {
                     const int p = TDLS_LUPP_PIV(i);
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = (p == col0 + w) ? T(1) : T(0);
                 }
@@ -2976,15 +3295,22 @@ struct TiledLUppSolverStatic {
                              const std::size_t xcol_stride) noexcept {
         if constexpr (transposed) {
             // Column-major layout, as in substitute.
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < N; ++i) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, i);
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int i = 0; i < N; ++i) {
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, i);
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; ++i) {
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, i);
                 }
@@ -3005,24 +3331,37 @@ struct TiledLUppSolverStatic {
                 // Predicated gather, exactly as in substitute: b[piv[i]] would
                 // index the internal block with a runtime value and demote it
                 // to local memory.
-                if constexpr (Config.unroll_loops) {
-                    TDLS_UNROLL_FORCE
+                if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                    TDLS_FORCE_UNROLL
                     for (int i = 0; i < N; ++i) {
                         const int p = TDLS_LUPP_PIV(i);
-                        TDLS_UNROLL_FORCE
+                        TDLS_FORCE_UNROLL
                         for (int w = 0; w < pass_width; ++w) {
                             T v = T(0);
-                            TDLS_UNROLL_FORCE
+                            TDLS_FORCE_UNROLL
+                            for (int j = 0; j < N; ++j)
+                                if (p == j) v = TDLS_LUPP_BW(w, j);
+                            TDLS_LUPP_XW(w, i) = v;
+                        }
+                    }
+                } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                    for (int i = 0; i < N; ++i) {
+                        const int p = TDLS_LUPP_PIV(i);
+                        for (int w = 0; w < pass_width; ++w) {
+                            T v = T(0);
                             for (int j = 0; j < N; ++j)
                                 if (p == j) v = TDLS_LUPP_BW(w, j);
                             TDLS_LUPP_XW(w, i) = v;
                         }
                     }
                 } else {
+                    TDLS_NO_UNROLL
                     for (int i = 0; i < N; ++i) {
                         const int p = TDLS_LUPP_PIV(i);
+                        TDLS_NO_UNROLL
                         for (int w = 0; w < pass_width; ++w) {
                             T v = T(0);
+                            TDLS_NO_UNROLL
                             for (int j = 0; j < N; ++j)
                                 if (p == j) v = TDLS_LUPP_BW(w, j);
                             TDLS_LUPP_XW(w, i) = v;
@@ -3030,17 +3369,25 @@ struct TiledLUppSolverStatic {
                     }
                 }
             } else {
-                if constexpr (Config.unroll_loops) {
-                    TDLS_UNROLL_FORCE
+                if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                    TDLS_FORCE_UNROLL
                     for (int i = 0; i < N; ++i) {
                         const int p = TDLS_LUPP_PIV(i);
-                        TDLS_UNROLL_FORCE
+                        TDLS_FORCE_UNROLL
+                        for (int w = 0; w < pass_width; ++w)
+                            TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, p);
+                    }
+                } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                    for (int i = 0; i < N; ++i) {
+                        const int p = TDLS_LUPP_PIV(i);
                         for (int w = 0; w < pass_width; ++w)
                             TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, p);
                     }
                 } else {
+                    TDLS_NO_UNROLL
                     for (int i = 0; i < N; ++i) {
                         const int p = TDLS_LUPP_PIV(i);
+                        TDLS_NO_UNROLL
                         for (int w = 0; w < pass_width; ++w)
                             TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, p);
                     }
@@ -3197,8 +3544,23 @@ struct TiledLUppSolverStatic {
                     // whole state in a single 32- or 64-bit register.
                     using mask_t   = std::conditional_t<(N <= 32), unsigned, unsigned long long>;
                     mask_t visited = mask_t(0);
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int s = 0; s < N; ++s) {
+                            if ((visited >> s) & mask_t(1)) continue;
+                            const T tmp = TDLS_LUPP_X(s);
+                            int cur     = s;
+                            int nxt     = TDLS_LUPP_PIV(cur);
+                            while (nxt != s) {
+                                TDLS_LUPP_X(cur) = TDLS_LUPP_X(nxt);
+                                visited |= mask_t(1) << cur;
+                                cur = nxt;
+                                nxt = TDLS_LUPP_PIV(cur);
+                            }
+                            TDLS_LUPP_X(cur) = tmp;
+                            visited |= mask_t(1) << cur;
+                        }
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int s = 0; s < N; ++s) {
                             if ((visited >> s) & mask_t(1)) continue;
                             const T tmp = TDLS_LUPP_X(s);
@@ -3214,6 +3576,7 @@ struct TiledLUppSolverStatic {
                             visited |= mask_t(1) << cur;
                         }
                     } else {
+                        TDLS_NO_UNROLL
                         for (int s = 0; s < N; ++s) {
                             if ((visited >> s) & mask_t(1)) continue;
                             const T tmp = TDLS_LUPP_X(s);
@@ -3281,44 +3644,67 @@ struct TiledLUppSolverStatic {
             // widens to one entry per column.
             using mask_t   = std::conditional_t<(N <= 32), unsigned, unsigned long long>;
             mask_t visited = mask_t(0);
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
                 for (int s = 0; s < N; ++s) {
                     if ((visited >> s) & mask_t(1)) continue;
                     T tmp[pass_width];
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         tmp[w] = TDLS_LUPP_XW(w, s);
                     int cur = s;
                     int nxt = TDLS_LUPP_PIV(cur);
                     while (nxt != s) {
-                        TDLS_UNROLL_FORCE
+                        TDLS_FORCE_UNROLL
                         for (int w = 0; w < pass_width; ++w)
                             TDLS_LUPP_XW(w, cur) = TDLS_LUPP_XW(w, nxt);
                         visited |= mask_t(1) << cur;
                         cur = nxt;
                         nxt = TDLS_LUPP_PIV(cur);
                     }
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int w = 0; w < pass_width; ++w)
+                        TDLS_LUPP_XW(w, cur) = tmp[w];
+                    visited |= mask_t(1) << cur;
+                }
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                for (int s = 0; s < N; ++s) {
+                    if ((visited >> s) & mask_t(1)) continue;
+                    T tmp[pass_width];
+                    for (int w = 0; w < pass_width; ++w)
+                        tmp[w] = TDLS_LUPP_XW(w, s);
+                    int cur = s;
+                    int nxt = TDLS_LUPP_PIV(cur);
+                    while (nxt != s) {
+                        for (int w = 0; w < pass_width; ++w)
+                            TDLS_LUPP_XW(w, cur) = TDLS_LUPP_XW(w, nxt);
+                        visited |= mask_t(1) << cur;
+                        cur = nxt;
+                        nxt = TDLS_LUPP_PIV(cur);
+                    }
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, cur) = tmp[w];
                     visited |= mask_t(1) << cur;
                 }
             } else {
+                TDLS_NO_UNROLL
                 for (int s = 0; s < N; ++s) {
                     if ((visited >> s) & mask_t(1)) continue;
                     T tmp[pass_width];
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         tmp[w] = TDLS_LUPP_XW(w, s);
                     int cur = s;
                     int nxt = TDLS_LUPP_PIV(cur);
                     while (nxt != s) {
+                        TDLS_NO_UNROLL
                         for (int w = 0; w < pass_width; ++w)
                             TDLS_LUPP_XW(w, cur) = TDLS_LUPP_XW(w, nxt);
                         visited |= mask_t(1) << cur;
                         cur = nxt;
                         nxt = TDLS_LUPP_PIV(cur);
                     }
+                    TDLS_NO_UNROLL
                     for (int w = 0; w < pass_width; ++w)
                         TDLS_LUPP_XW(w, cur) = tmp[w];
                     visited |= mask_t(1) << cur;

@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
     using namespace robertson;
     // Three rows per work-item: a cell takes a group of three
     // work-items, and a work-group of 30 work-items solves ten cells.
-    using Solver          = GroupSolver<3, true>;
+    using Solver          = GroupSolver<3, tdls::CodegenPolicy::Forced>;
     constexpr int threads = Solver::threads_per_system;
     constexpr int groups  = 32 / threads;
     constexpr int local   = groups * threads;

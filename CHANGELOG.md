@@ -107,6 +107,16 @@ the API may change between minor versions.
 
 ### Changed
 
+- Breaking: `unroll_loops` is a `tdls::CodegenPolicy` in every family,
+  no longer a boolean: `Forced` (the default, `true` before),
+  `CompilerChoice` (`false` before) and the new `Forbidden`, whose loops
+  carry a pragma that forbids the unrolling, for tests and measurements.
+  No behaviour changes: `unroll_loops = true` becomes
+  `tdls::CodegenPolicy::Forced`, `unroll_loops = false` becomes
+  `tdls::CodegenPolicy::CompilerChoice`.
+- Breaking: the pragma macro `TDLS_UNROLL_FORCE` is renamed
+  `TDLS_FORCE_UNROLL`. `TDLS_NO_UNROLL` is its pair, the pragma of the
+  `Forbidden` value. A build that defines the former must follow.
 - Breaking: new members sit inside the configurations. In
   TiledLUppConfig, `row_interchange` follows `schedule`. In
   ArrowheadLUppConfig, `condensation` follows

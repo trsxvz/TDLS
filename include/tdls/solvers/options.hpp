@@ -217,6 +217,16 @@ enum class MatrixLayout {
 
 
 
+/// \brief What a solver asks of the compiler for a code transformation that
+/// a pragma or an attribute controls, such as the unrolling of its loops.
+enum class CodegenPolicy {
+    Forced,         ///< Asked of the compiler, through a pragma or an attribute.
+    CompilerChoice, ///< Nothing is asked: the heuristics of the compiler decide.
+    Forbidden       ///< Forbidden to the compiler, where it has a pragma or an attribute for it.
+};
+
+
+
 } // namespace tdls
 
 

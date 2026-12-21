@@ -323,8 +323,9 @@ TDLS_TEST_CASE("tiledlupp/bridge/static_strides/double/N=5,tile_size=5,physical"
                      .tile_size = 5, .row_interchange = tdls::RowInterchange::Physical}>(150450);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/static_strides/float/N=7,tile_size=3,RL,unroll off") {
-    strides_case<float, 7, tdls::TiledLUppConfig<float>{.tile_size = 3, .unroll_loops = false}>(
-        150500);
+    strides_case<float, 7,
+                 tdls::TiledLUppConfig<float>{
+                     .tile_size = 3, .unroll_loops = tdls::CodegenPolicy::CompilerChoice}>(150500);
 }
 
 TDLS_TEST_MAIN

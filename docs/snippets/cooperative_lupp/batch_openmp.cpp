@@ -13,8 +13,8 @@
 
 // snippet begin
 // one thread per system on the CPU cores: 4 rows per thread, no forced unrolling
-constexpr auto config =
-    tdls::CooperativeLUppConfig<double>{.rows_per_thread = 4, .unroll_loops = false};
+constexpr auto config = tdls::CooperativeLUppConfig<double>{
+    .rows_per_thread = 4, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
 using Solver = tdls::CooperativeLUppSolverStatic<double, 4, config>;
 
 // one iteration per system of the SoA batch

@@ -44,7 +44,7 @@
 
 int main(int argc, char** argv) {
     using namespace norton;
-    using Solver          = GroupSolver<4, true>; // two lanes per point
+    using Solver          = GroupSolver<4, tdls::CodegenPolicy::Forced>; // two lanes per point
     constexpr int threads = Solver::threads_per_system;
     constexpr int groups  = 32 / threads; // groups per 32 lanes
 

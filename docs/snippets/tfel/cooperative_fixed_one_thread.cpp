@@ -25,8 +25,8 @@ int main() {
 
     // one thread per system: its slices are the whole objects, stored row-major,
     // so the TFEL storage is the internal residency of the raw interface
-    constexpr auto config =
-        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 4, .unroll_loops = false};
+    constexpr auto config = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread = 4, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     using Solver = tdls::CooperativeLUppSolverStatic<double, 4, config>;
     double work[Solver::workspace_size];
 

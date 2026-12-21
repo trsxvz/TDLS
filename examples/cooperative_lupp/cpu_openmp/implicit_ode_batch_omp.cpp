@@ -50,7 +50,7 @@
 
 int main(int argc, char** argv) {
     using namespace robertson;
-    using Solver = GroupSolver<N, false>; // one thread per system
+    using Solver = GroupSolver<N, tdls::CodegenPolicy::CompilerChoice>; // one thread per system
 
     // Moderate batch: one independent chemistry integration per cell.
     const int cells = argc > 1 ? std::atoi(argv[1]) : 65536;

@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
     }
 
     // Three rows per lane: a cell takes a group of three lanes.
-    using Solver = GroupSolver<3, true>;
+    using Solver = GroupSolver<3, tdls::CodegenPolicy::Forced>;
 
     // The batch is materialized in device memory (about 850 bytes per
     // cell), so its size is bounded by the device capacity.

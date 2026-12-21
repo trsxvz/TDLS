@@ -119,7 +119,7 @@
 
 
 
-// The unrolling requested by TDLS_UNROLL_FORCE is a performance hint: a
+// The unrolling requested by TDLS_FORCE_UNROLL is a performance hint: a
 // failed or misplaced one does not affect correctness. clang reports a
 // forced unrolling that the optimizer could not perform through
 // -Wpass-failed (clang 12 does, on the multiplier pass). nvcc 12.0 places
@@ -191,16 +191,22 @@ namespace tdls {
 #endif
 /// \def TDLS_ARROW_LUPP_FOR
 /// \brief `for (int i = first; i < last; ++i) { body }` under the unroll
-/// policy of the configuration: the two-branch `if constexpr` of the
+/// policy of the configuration: the three-branch `if constexpr` of the
 /// other families, the forced-unroll pragma lexically present in the
-/// first branch only. The body is the variadic argument.
+/// first branch, none in the second, the pragma that forbids the unrolling
+/// in the third. The body is the variadic argument.
 #define TDLS_ARROW_LUPP_FOR(i, first, last, ...)                                                   \
-    if constexpr (Config.unroll_loops) {                                                           \
-        TDLS_UNROLL_FORCE                                                                          \
+    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {                                  \
+        TDLS_FORCE_UNROLL                                                                          \
+        for (int i = (first); i < (last); ++i) {                                                   \
+            __VA_ARGS__                                                                            \
+        }                                                                                          \
+    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {                   \
         for (int i = (first); i < (last); ++i) {                                                   \
             __VA_ARGS__                                                                            \
         }                                                                                          \
     } else {                                                                                       \
+        TDLS_NO_UNROLL                                                                             \
         for (int i = (first); i < (last); ++i) {                                                   \
             __VA_ARGS__                                                                            \
         }                                                                                          \
@@ -1948,7 +1954,7 @@ struct ArrowheadLUppSolverStatic {
         T rb[B * nc];
         // The rows as stored and the accumulated rows in separate loops:
         // GCC 11 and 12 vectorize a choice of source per entry wrongly (-O3
-        // with AVX2 or AVX-512, unroll_loops off).
+        // with AVX2 or AVX-512, unroll_loops at CompilerChoice).
         constexpr int acc0 = in_place ? B : R0;
         constexpr int acc1 = in_place ? B : R0 + R;
         TDLS_ARROW_LUPP_FOR(

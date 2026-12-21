@@ -44,7 +44,7 @@
 
 int main(int argc, char** argv) {
     using namespace norton;
-    using Solver = GroupSolver<N, true>; // one thread per system
+    using Solver = GroupSolver<N, tdls::CodegenPolicy::Forced>; // one thread per system
 
     const int points = argc > 1 ? std::atoi(argv[1]) : 65536;
     if (points < 1) {

@@ -18,8 +18,8 @@ int main() {
     // snippet begin
     // 4 rows per thread on a 4 x 4 system: one thread per system, the sequential
     // setting, without forced unrolling as recommended on CPU
-    constexpr auto config =
-        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 4, .unroll_loops = false};
+    constexpr auto config = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread = 4, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     using Solver = tdls::CooperativeLUppSolverStatic<double, 4, config>;
     static_assert(Solver::threads_per_system == 1);
 

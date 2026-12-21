@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
         return gpu_skip_code;
     }
     // Four rows per lane: a point takes a group of two lanes.
-    using Solver = GroupSolver<4, true>;
+    using Solver = GroupSolver<4, tdls::CodegenPolicy::Forced>;
 
     // Large batch: the Newton systems never leave the registers, device
     // memory holds 50 doubles per point of state and outputs.

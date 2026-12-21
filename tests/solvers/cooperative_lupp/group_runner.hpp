@@ -165,12 +165,14 @@ void run_group(const int threads, Fn&& fn) {
 /// large instantiations dominated the build time of the suites, for no
 /// extra coverage. Every suite keeps at least one unrolled group of a
 /// small system, with full and mixed slots; the config_knobs suite ties
-/// both branches bitwise, and the constexpr suite certifies the unrolled
-/// branch on one thread per system.
+/// the three branches bitwise, and the constexpr suite certifies the
+/// unrolled branch on one thread per system.
 /// \tparam N               system dimension
 /// \tparam rows_per_thread rows held by each thread
 template<int N, int rows_per_thread>
-constexpr bool test_unroll = rows_per_thread < N && N <= 8;
+constexpr tdls::CodegenPolicy test_unroll =
+    (rows_per_thread < N && N <= 8) ? tdls::CodegenPolicy::Forced
+                                    : tdls::CodegenPolicy::CompilerChoice;
 
 /// \brief Entry paths exercised through the runner.
 enum class Path {

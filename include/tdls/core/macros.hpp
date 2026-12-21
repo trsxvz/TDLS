@@ -259,24 +259,54 @@
 
 
 
-/// \def TDLS_UNROLL_FORCE
+/// \def TDLS_FORCE_UNROLL
 /// \brief Full-unroll pragma in the local compiler dialect.
 ///
 /// Dialect only: which loops carry it is a compile-time Config knob of each
-/// solver, applied through a two-branch `if constexpr` whose no-unroll
-/// branch carries no pragma at all. The GCC dialect needs an explicit
-/// unrolling factor. 64 fully unrolls the loops bounded by the tile size
-/// and those bounded by a system dimension up to 64; beyond, GCC unrolls
-/// them partially.
+/// solver (tdls::CodegenPolicy), applied through a three-branch
+/// `if constexpr` whose CompilerChoice branch carries no pragma at all. The
+/// GCC dialect needs an explicit unrolling factor. 64 fully unrolls the
+/// loops bounded by the tile size and those bounded by a system dimension
+/// up to 64; beyond, GCC unrolls them partially.
 
-#ifndef TDLS_UNROLL_FORCE
+#ifndef TDLS_FORCE_UNROLL
 #if defined(TDLS_DETAIL_FRONTEND_CUDA) || defined(TDLS_DETAIL_LANG_HIP) ||                         \
     defined(TDLS_DETAIL_COMPILER_NVCXX) || defined(TDLS_DETAIL_COMPILER_CLANG)
-#define TDLS_UNROLL_FORCE _Pragma("unroll")
+#define TDLS_FORCE_UNROLL _Pragma("unroll")
 #elif defined(TDLS_DETAIL_COMPILER_GCC)
-#define TDLS_UNROLL_FORCE _Pragma("GCC unroll 64")
+#define TDLS_FORCE_UNROLL _Pragma("GCC unroll 64")
 #else
-#define TDLS_UNROLL_FORCE
+#define TDLS_FORCE_UNROLL
+#endif
+#endif
+
+
+
+/// \def TDLS_NO_UNROLL
+/// \brief Pragma that forbids the unrolling of a loop, in the local compiler
+/// dialect; the pair of TDLS_FORCE_UNROLL.
+///
+/// Carried by the loops of the Forbidden branch of the same knob. Under
+/// nvcc the dialect is the one of its device code, which GCC as its host
+/// compiler ignores. Empty where the compiler has no such pragma: the loop
+/// is then left to the compiler, as in the CompilerChoice branch. Empty
+/// too under nvcc before 13.1: with this pragma, nvcc 12.9 and 13.0 gave
+/// wrong solutions for sm_120 in the TiledLUpp solver (correct for sm_89,
+/// and for sm_120 from 13.1 on).
+
+#ifndef TDLS_NO_UNROLL
+#if defined(TDLS_DETAIL_COMPILER_NVCC)
+#if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 1)
+#define TDLS_NO_UNROLL _Pragma("unroll 1")
+#else
+#define TDLS_NO_UNROLL
+#endif
+#elif defined(TDLS_DETAIL_COMPILER_CLANG) || defined(TDLS_DETAIL_COMPILER_NVCXX)
+#define TDLS_NO_UNROLL _Pragma("nounroll")
+#elif defined(TDLS_DETAIL_COMPILER_GCC)
+#define TDLS_NO_UNROLL _Pragma("GCC unroll 1")
+#else
+#define TDLS_NO_UNROLL
 #endif
 #endif
 

@@ -292,12 +292,14 @@ struct ArrowheadLUppConfig {
     /// border; neutral on CPU.
     bool schur_in_place = false;
 
-    /// Unroll policy, as in the other families: true, the loops over the
+    /// Unroll policy, as in the other families: Forced, the loops over the
     /// entries of a block and of the border carry a forced-unroll pragma,
-    /// the guard that keeps them in registers on GPU; false, no pragma, for
-    /// faster compiles. Passed on to the TiledLUpp solvers of the blocks
-    /// and of the border. Ignored by the runtime solver.
-    bool unroll_loops = true;
+    /// the guard that keeps them in registers on GPU; CompilerChoice, no
+    /// pragma, for faster compiles; Forbidden, a pragma that forbids the
+    /// unrolling, for tests and measurements. Passed on to the TiledLUpp
+    /// solvers of the blocks and of the border. Ignored by the runtime
+    /// solver.
+    CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
     /// Streamed entry points of the compile-time solver kept out of line on
     /// GPU (CUDA, HIP, SYCL device code; ignored elsewhere and by the

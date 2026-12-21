@@ -341,7 +341,7 @@ defaults.
 | `row_interchange` | `Logical` | row interchanges, `Logical` (rows never move, as in MAGMA) or `Physical` (rows move between the threads, as in LAPACK); same pivots and operations, different factored formats and workspace sizes; `Auto` is rejected: it is the default of the blocks of ArrowheadLUpp only |
 | `relative_pivot_threshold` | 0.1 | the row in place keeps the pivot when it reaches this fraction of the largest magnitude of its column and `singular_floor`; 1 is the partial pivoting of LAPACK; in (0, 1] |
 | `singular_floor` | `numeric_limits<T>::min()` | a pivot below it is singular; positive |
-| `unroll_loops` | `true` | forced unrolling of the loops where offering the choice can noticeably change the performance: those indexing the register rows, whose unrolling keeps them in registers on GPU; the pivot search never carries a pragma; `false` is the choice on CPU; ignored by the runtime solver |
+| `unroll_loops` | `Forced` | unroll policy (`CodegenPolicy`) of the loops where offering the choice can noticeably change the performance: those indexing the register rows. `Forced`: a forced-unroll pragma, which keeps them in registers on GPU. `CompilerChoice`: no pragma, the choice on CPU. `Forbidden`: a pragma that forbids the unrolling, for tests and measurements. The pivot search never carries a pragma; ignored by the runtime solver |
 | `layout` | `RowMajor` | matrix storage, which picks the vectors of a thread: `RowMajor`, the threads hold columns and the solve runs through the factors of A^T; `ColMajor`, the threads hold rows, the kernel of MAGMA; in both, a group reads consecutive addresses |
 
 The default `rows_per_thread` is the mapping of MAGMA, one row per

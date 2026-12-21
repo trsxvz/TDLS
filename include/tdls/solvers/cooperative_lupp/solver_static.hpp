@@ -281,7 +281,7 @@
 
 
 // clang reports a forced unrolling that the optimizer could not perform
-// through -Wpass-failed. The unrolling requested by TDLS_UNROLL_FORCE is
+// through -Wpass-failed. The unrolling requested by TDLS_FORCE_UNROLL is
 // a performance hint: a failed hint does not affect correctness. The
 // suppression is scoped to this header and to that warning only.
 #if defined(TDLS_DETAIL_COMPILER_CLANG)
@@ -530,11 +530,15 @@ struct CooperativeLUppSolverStatic {
             constexpr int K = decltype(K_tag)::value;
             if constexpr (slot_has_rows(K)) {
                 if (slot_is_full(K) || tx + K * threads_per_system < N) {
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int c = 0; c < N; ++c)
+                            rA[K][c] = TDLS_COOP_LUPP_A(K, c);
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int c = 0; c < N; ++c)
                             rA[K][c] = TDLS_COOP_LUPP_A(K, c);
                     } else {
+                        TDLS_NO_UNROLL
                         for (int c = 0; c < N; ++c)
                             rA[K][c] = TDLS_COOP_LUPP_A(K, c);
                     }
@@ -558,11 +562,15 @@ struct CooperativeLUppSolverStatic {
             constexpr int K = decltype(K_tag)::value;
             if constexpr (slot_has_rows(K)) {
                 if (slot_is_full(K) || tx + K * threads_per_system < N) {
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int c = 0; c < N; ++c)
+                            TDLS_COOP_LUPP_A(K, c) = rA[K][c];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int c = 0; c < N; ++c)
                             TDLS_COOP_LUPP_A(K, c) = rA[K][c];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int c = 0; c < N; ++c)
                             TDLS_COOP_LUPP_A(K, c) = rA[K][c];
                     }
@@ -760,11 +768,15 @@ struct CooperativeLUppSolverStatic {
             if constexpr (slot_has_rows(K)) {
                 if (rowid[K] == max_id) {
                     rowid[K] = i;
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int j = i; j < N; j++)
+                            sx[j] = update * rA[K][j];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int j = i; j < N; j++)
                             sx[j] = update * rA[K][j];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int j = i; j < N; j++)
                             sx[j] = update * rA[K][j];
                     }
@@ -788,11 +800,15 @@ struct CooperativeLUppSolverStatic {
             if constexpr (slot_has_rows(K)) {
                 if ((slot_is_full(K) || rowid[K] < N) && rowid[K] > i) {
                     rA[K][i] *= reg;
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int j = i + 1; j < N; j++)
+                            rA[K][j] -= rA[K][i] * sx[j];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int j = i + 1; j < N; j++)
                             rA[K][j] -= rA[K][i] * sx[j];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int j = i + 1; j < N; j++)
                             rA[K][j] -= rA[K][i] * sx[j];
                     }
@@ -822,11 +838,15 @@ struct CooperativeLUppSolverStatic {
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     save_row(const T (&row)[N], [[maybe_unused]] const T& rhs, const int origin,
              T* record) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int c = 0; c < N; c++)
+                record[c] = row[c];
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int c = 0; c < N; c++)
                 record[c] = row[c];
         } else {
+            TDLS_NO_UNROLL
             for (int c = 0; c < N; c++)
                 record[c] = row[c];
         }
@@ -844,11 +864,15 @@ struct CooperativeLUppSolverStatic {
     template<bool fuse_rhs>
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     load_row(T (&row)[N], [[maybe_unused]] T& rhs, int& origin, const T* record) noexcept {
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int c = 0; c < N; c++)
+                row[c] = record[c];
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int c = 0; c < N; c++)
                 row[c] = record[c];
         } else {
+            TDLS_NO_UNROLL
             for (int c = 0; c < N; c++)
                 row[c] = record[c];
         }
@@ -902,11 +926,15 @@ struct CooperativeLUppSolverStatic {
             });
             return v;
         };
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int c = 0; c < N; c++)
+                record[c] = entry(c);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int c = 0; c < N; c++)
                 record[c] = entry(c);
         } else {
+            TDLS_NO_UNROLL
             for (int c = 0; c < N; c++)
                 record[c] = entry(c);
         }
@@ -952,11 +980,15 @@ struct CooperativeLUppSolverStatic {
                 }
             });
         };
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int c = 0; c < N; c++)
+                entry(c);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int c = 0; c < N; c++)
                 entry(c);
         } else {
+            TDLS_NO_UNROLL
             for (int c = 0; c < N; c++)
                 entry(c);
         }
@@ -1113,11 +1145,15 @@ struct CooperativeLUppSolverStatic {
                 const int pos = tx + K * threads_per_system;
                 if ((slot_is_full(K) || pos < N) && pos > i) {
                     rA[K][i] *= reg;
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
+                        for (int j = i + 1; j < N; j++)
+                            rA[K][j] -= rA[K][i] * prow[j];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                         for (int j = i + 1; j < N; j++)
                             rA[K][j] -= rA[K][i] * prow[j];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int j = i + 1; j < N; j++)
                             rA[K][j] -= rA[K][i] * prow[j];
                     }
@@ -1155,22 +1191,31 @@ struct CooperativeLUppSolverStatic {
             T* const sB  = work;
             T* const sx  = work + N;
             T* const dsx = work + 2 * N;
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
+                for (int i = 0; i < N; i++)
+                    logical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, sB, sx, dsx, linfo,
+                                                       sync);
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                 for (int i = 0; i < N; i++)
                     logical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, sB, sx, dsx, linfo,
                                                        sync);
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; i++)
                     logical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, sB, sx, dsx, linfo,
                                                        sync);
             }
         } else {
-            if constexpr (Config.unroll_loops) {
-                TDLS_UNROLL_FORCE
+            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                TDLS_FORCE_UNROLL
+                for (int i = 0; i < N; i++)
+                    physical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, work, linfo, sync);
+            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                 for (int i = 0; i < N; i++)
                     physical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, work, linfo, sync);
             } else {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; i++)
                     physical_elimination_step<fuse_rhs>(tx, i, rA, rB, rpiv, work, linfo, sync);
             }
@@ -1242,11 +1287,15 @@ struct CooperativeLUppSolverStatic {
                  const int (&rowid)[rows_per_thread], T* work,
                  Sync& sync) noexcept(detail::nothrow_sync<Sync>) {
         T* const sB = work;
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int i = 0; i < N; i++)
+                forward_step(i, rA, rB, rowid, sB, sync);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int i = 0; i < N; i++)
                 forward_step(i, rA, rB, rowid, sB, sync);
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < N; i++)
                 forward_step(i, rA, rB, rowid, sB, sync);
         }
@@ -1326,11 +1375,15 @@ struct CooperativeLUppSolverStatic {
         });
         sync();
 
-        if constexpr (Config.unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int i = N - 1; i >= 0; i--)
+                backward_step(i, tx, rA, rB, rowid, sB, sx, sync);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int i = N - 1; i >= 0; i--)
                 backward_step(i, tx, rA, rB, rowid, sB, sx, sync);
         } else {
+            TDLS_NO_UNROLL
             for (int i = N - 1; i >= 0; i--)
                 backward_step(i, tx, rA, rB, rowid, sB, sx, sync);
         }
@@ -1434,11 +1487,15 @@ struct CooperativeLUppSolverStatic {
                     // guard: a trip count set by the step lets the AMD
                     // compiler unroll it before the step loop, and the
                     // rows then fall to scratch memory.
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
                         for (int j = 0; j < N; j++)
                             if (j >= i) sx[j] = rA[K][j];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                        for (int j = i; j < N; j++)
+                            sx[j] = rA[K][j];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int j = i; j < N; j++)
                             sx[j] = rA[K][j];
                     }
@@ -1487,11 +1544,15 @@ struct CooperativeLUppSolverStatic {
                 if (rowid[K] == k) {
                     // Unrolled over all N entries under a guard, as in the
                     // forward step.
-                    if constexpr (Config.unroll_loops) {
-                        TDLS_UNROLL_FORCE
+                    if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                        TDLS_FORCE_UNROLL
                         for (int c = 0; c < N; c++)
                             if (c < k) sx[c] = rA[K][c];
+                    } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                        for (int c = 0; c < k; c++)
+                            sx[c] = rA[K][c];
                     } else {
+                        TDLS_NO_UNROLL
                         for (int c = 0; c < k; c++)
                             sx[c] = rA[K][c];
                     }
@@ -1531,20 +1592,29 @@ struct CooperativeLUppSolverStatic {
     transposed_passes(const int tx, const T (&rA)[rows_per_thread][N], T (&rB)[rows_per_thread],
                       const int (&rowid)[rows_per_thread], T* work,
                       Sync& sync) noexcept(detail::nothrow_sync<Sync>) {
-        if constexpr (Config.unroll_loops) {
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
             if constexpr (!backward_only) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < N; i++)
                     transposed_forward_step(tx, i, rA, rB, rowid, work, sync);
             }
-            TDLS_UNROLL_FORCE
+            TDLS_FORCE_UNROLL
+            for (int k = N - 1; k >= 1; k--)
+                transposed_backward_step(tx, k, rA, rB, rowid, work, sync);
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            if constexpr (!backward_only) {
+                for (int i = 0; i < N; i++)
+                    transposed_forward_step(tx, i, rA, rB, rowid, work, sync);
+            }
             for (int k = N - 1; k >= 1; k--)
                 transposed_backward_step(tx, k, rA, rB, rowid, work, sync);
         } else {
             if constexpr (!backward_only) {
+                TDLS_NO_UNROLL
                 for (int i = 0; i < N; i++)
                     transposed_forward_step(tx, i, rA, rB, rowid, work, sync);
             }
+            TDLS_NO_UNROLL
             for (int k = N - 1; k >= 1; k--)
                 transposed_backward_step(tx, k, rA, rB, rowid, work, sync);
         }

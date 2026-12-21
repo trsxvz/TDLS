@@ -35,7 +35,7 @@
 
 int main() {
     using namespace norton;
-    using Solver = GroupSolver<N, false>; // one thread per system
+    using Solver = GroupSolver<N, tdls::CodegenPolicy::CompilerChoice>; // one thread per system
 
     const double dt = 1.0; // time step (s)
     const int steps = 10;  // integrate to t = 10 s

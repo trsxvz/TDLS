@@ -163,27 +163,29 @@ struct TiledLUppConfig {
     /// matrices at small scale.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();
 
-    /// Unroll policy, applied through a two-branch `if constexpr` (the
-    /// pragma dialect itself lives in core/macros.hpp). The knob does not
-    /// govern every loop on purpose: only the loops where offering the
+    /// Unroll policy, applied through a three-branch `if constexpr` (the
+    /// pragma dialects themselves live in core/macros.hpp). The knob does
+    /// not govern every loop on purpose: only the loops where offering the
     /// choice can noticeably change the performance. These are the loops
     /// indexing the register tiles (the in-tile scalar loops) and, in the
     /// compile-time solver, the loops over the N entries of the pivot and
-    /// vector operands. true: they carry a forced-unroll pragma, the guard
-    /// that keeps the tiles in registers on GPU backends, where a rolled
-    /// loop indexes them dynamically and demotes them to slow local
+    /// vector operands. Forced: they carry a forced-unroll pragma, the
+    /// guard that keeps the tiles in registers on GPU backends, where a
+    /// rolled loop indexes them dynamically and demotes them to slow local
     /// memory. A caller-local matrix stays in local memory anyway: its
     /// rows are indexed at run time, by the pivots or by the rows of an
     /// interchange (a single tile under the physical row interchanges
     /// excepted, see row_interchange). Caller-local pivots and
     /// right-hand sides may too, depending on the dimension and the
-    /// compiler. Inside implicit behaviours, false was 10 to 23 % slower
-    /// (RTX 5080, double). false: no unroll pragma
-    /// anywhere, for faster compiles, GPU performance not guaranteed. The
-    /// tile sweeps walk memory, not registers, and carry no pragma in
-    /// either branch. The runtime solver carries no pragma and ignores
-    /// the knob. Every TDLS family names this knob unroll_loops.
-    bool unroll_loops = true;
+    /// compiler. Inside implicit behaviours, CompilerChoice was 10 to 23 %
+    /// slower (RTX 5080, double). CompilerChoice: no unroll pragma
+    /// anywhere, for faster compiles, GPU performance not guaranteed.
+    /// Forbidden: they carry a pragma that forbids the unrolling, where
+    /// the compiler has one, for tests and measurements. The tile sweeps
+    /// walk memory, not registers, and carry no pragma in any branch. The
+    /// runtime solver carries no pragma and ignores the knob. Every TDLS
+    /// family names this knob unroll_loops.
+    CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
     /// Memory layout of the matrix, in both solvers and both residency
     /// modes. The solver adapts its design to it, at compile time. It

@@ -23,7 +23,7 @@ int main() {
     constexpr auto config =
         tdls::ArrowheadLUppConfig<double>{.coupling     = tdls::ArrowheadCoupling::Diagonal,
                                           .storage      = tdls::ArrowheadStorage::Packed,
-                                          .unroll_loops = false};
+                                          .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     using Solver = tdls::ArrowheadLUppSolverStatic<double, shape, config>;
 
     double M[Solver::storage_size];

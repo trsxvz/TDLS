@@ -29,11 +29,12 @@
 
 #include <tdls/core/macros.hpp>
 #include <tdls/core/target.hpp>
+#include <tdls/solvers/options.hpp>
 
 
 
 // clang reports a forced unrolling that the optimizer could not perform
-// through -Wpass-failed. The unrolling requested by TDLS_UNROLL_FORCE is
+// through -Wpass-failed. The unrolling requested by TDLS_FORCE_UNROLL is
 // a performance hint: a failed hint does not affect correctness. The
 // suppression is scoped to this header and to that warning only.
 #if defined(TDLS_DETAIL_COMPILER_CLANG)
@@ -50,7 +51,7 @@ namespace tdls {
 /// \tparam T            scalar type
 /// \tparam tile_size    tile size (int, row stride of the register tiles)
 /// \tparam unroll_loops unroll knob, forwarded from the solver configuration
-template<typename T, int tile_size, bool unroll_loops>
+template<typename T, int tile_size, CodegenPolicy unroll_loops>
 struct TileOperations {
 
     /// \brief Row swap k <-> r inside the KExKE active part of the tile,
@@ -67,11 +68,21 @@ struct TileOperations {
     template<int k_extent>
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void swap_rows(T* TDLS_RESTRICT t,
                                                                            int k, int r) noexcept {
-        if constexpr (unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int row = 0; row < k_extent; ++row) {
                 if (row == r) {
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j) {
+                        const T tmp            = t[k * tile_size + j];
+                        t[k * tile_size + j]   = t[row * tile_size + j];
+                        t[row * tile_size + j] = tmp;
+                    }
+                }
+            }
+        } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int row = 0; row < k_extent; ++row) {
+                if (row == r) {
                     for (int j = 0; j < k_extent; ++j) {
                         const T tmp            = t[k * tile_size + j];
                         t[k * tile_size + j]   = t[row * tile_size + j];
@@ -80,8 +91,10 @@ struct TileOperations {
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int row = 0; row < k_extent; ++row) {
                 if (row == r) {
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j) {
                         const T tmp            = t[k * tile_size + j];
                         t[k * tile_size + j]   = t[row * tile_size + j];
@@ -101,21 +114,32 @@ struct TileOperations {
     template<int diag_extent, int col_extent>
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     trsm_left_unit(const T* TDLS_RESTRICT lu, T* TDLS_RESTRICT B) noexcept {
-        if constexpr (unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int k = 0; k < diag_extent; ++k) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = k + 1; i < diag_extent; ++i) {
                     const T L_ik = lu[i * tile_size + k];
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < col_extent; ++j)
+                        B[i * tile_size + j] -= L_ik * B[k * tile_size + j];
+                }
+            }
+        } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int k = 0; k < diag_extent; ++k) {
+                for (int i = k + 1; i < diag_extent; ++i) {
+                    const T L_ik = lu[i * tile_size + k];
                     for (int j = 0; j < col_extent; ++j)
                         B[i * tile_size + j] -= L_ik * B[k * tile_size + j];
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int k = 0; k < diag_extent; ++k) {
+                TDLS_NO_UNROLL
                 for (int i = k + 1; i < diag_extent; ++i) {
                     const T L_ik = lu[i * tile_size + k];
+                    TDLS_NO_UNROLL
                     for (int j = 0; j < col_extent; ++j)
                         B[i * tile_size + j] -= L_ik * B[k * tile_size + j];
                 }
@@ -135,28 +159,43 @@ struct TileOperations {
     template<int diag_extent, int row_extent>
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     trsm_right(const T* TDLS_RESTRICT lu, T* TDLS_RESTRICT B) noexcept {
-        if constexpr (unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int k = 0; k < diag_extent; ++k) {
                 const T U_kk_inv = lu[k * tile_size + k];
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int i = 0; i < row_extent; ++i)
                     B[i * tile_size + k] *= U_kk_inv;
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int j = k + 1; j < diag_extent; ++j) {
                     const T U_kj = lu[k * tile_size + j];
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int i = 0; i < row_extent; ++i)
+                        B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
+                }
+            }
+        } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int k = 0; k < diag_extent; ++k) {
+                const T U_kk_inv = lu[k * tile_size + k];
+                for (int i = 0; i < row_extent; ++i)
+                    B[i * tile_size + k] *= U_kk_inv;
+                for (int j = k + 1; j < diag_extent; ++j) {
+                    const T U_kj = lu[k * tile_size + j];
                     for (int i = 0; i < row_extent; ++i)
                         B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int k = 0; k < diag_extent; ++k) {
                 const T U_kk_inv = lu[k * tile_size + k];
+                TDLS_NO_UNROLL
                 for (int i = 0; i < row_extent; ++i)
                     B[i * tile_size + k] *= U_kk_inv;
+                TDLS_NO_UNROLL
                 for (int j = k + 1; j < diag_extent; ++j) {
                     const T U_kj = lu[k * tile_size + j];
+                    TDLS_NO_UNROLL
                     for (int i = 0; i < row_extent; ++i)
                         B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
                 }
@@ -175,22 +214,34 @@ struct TileOperations {
     template<int row_extent, int col_extent, int k_extent>
     TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU static constexpr void
     gemm_sub(T* TDLS_RESTRICT Ct, const T* TDLS_RESTRICT At, const T* TDLS_RESTRICT Bt) noexcept {
-        if constexpr (unroll_loops) {
-            TDLS_UNROLL_FORCE
+        if constexpr (unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
             for (int i = 0; i < row_extent; ++i) {
-                TDLS_UNROLL_FORCE
+                TDLS_FORCE_UNROLL
                 for (int j = 0; j < col_extent; ++j) {
                     T sum = T(0);
-                    TDLS_UNROLL_FORCE
+                    TDLS_FORCE_UNROLL
+                    for (int k = 0; k < k_extent; ++k)
+                        sum += At[i * tile_size + k] * Bt[k * tile_size + j];
+                    Ct[i * tile_size + j] -= sum;
+                }
+            }
+        } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < row_extent; ++i) {
+                for (int j = 0; j < col_extent; ++j) {
+                    T sum = T(0);
                     for (int k = 0; k < k_extent; ++k)
                         sum += At[i * tile_size + k] * Bt[k * tile_size + j];
                     Ct[i * tile_size + j] -= sum;
                 }
             }
         } else {
+            TDLS_NO_UNROLL
             for (int i = 0; i < row_extent; ++i) {
+                TDLS_NO_UNROLL
                 for (int j = 0; j < col_extent; ++j) {
                     T sum = T(0);
+                    TDLS_NO_UNROLL
                     for (int k = 0; k < k_extent; ++k)
                         sum += At[i * tile_size + k] * Bt[k * tile_size + j];
                     Ct[i * tile_size + j] -= sum;

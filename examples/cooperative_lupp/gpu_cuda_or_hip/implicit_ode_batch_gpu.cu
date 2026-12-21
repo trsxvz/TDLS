@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
     }
 
     // Three rows per lane: a cell takes a group of three lanes.
-    using Solver = GroupSolver<3, true>;
+    using Solver = GroupSolver<3, tdls::CodegenPolicy::Forced>;
 
     // Large batch: device memory only holds 4 doubles per cell, the
     // systems themselves never leave the registers.

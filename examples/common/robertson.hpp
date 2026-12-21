@@ -210,10 +210,10 @@ radau_step(const double (&butcher)[stages][stages], const double theta, const do
 /// alias below: MSVC does not evaluate designated initializers that
 /// depend on the parameters of an alias template.
 /// \param[in] rows_per_thread rows held by each thread of the group
-/// \param[in] unroll          unroll policy: true on GPU, false on CPU
+/// \param[in] unroll          unroll policy: Forced on GPU, CompilerChoice on CPU
 /// \return the configuration
 constexpr tdls::CooperativeLUppConfig<double> group_config(const int rows_per_thread,
-                                                           const bool unroll) {
+                                                           const tdls::CodegenPolicy unroll) {
     tdls::CooperativeLUppConfig<double> config;
     config.rows_per_thread = rows_per_thread;
     config.unroll_loops    = unroll;
@@ -223,8 +223,8 @@ constexpr tdls::CooperativeLUppConfig<double> group_config(const int rows_per_th
 /// \brief LU solver of the Newton systems for a group of threads, the
 /// solver of the CooperativeLUpp examples.
 /// \tparam rows_per_thread rows held by each thread of the group
-/// \tparam unroll          unroll policy: true on GPU, false on CPU
-template<int rows_per_thread, bool unroll>
+/// \tparam unroll          unroll policy: Forced on GPU, CompilerChoice on CPU
+template<int rows_per_thread, tdls::CodegenPolicy unroll>
 using GroupSolver =
     tdls::CooperativeLUppSolverStatic<double, N, group_config(rows_per_thread, unroll)>;
 

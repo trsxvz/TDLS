@@ -32,7 +32,7 @@
 
 int main() {
     using namespace robertson;
-    using Solver = GroupSolver<N, false>; // one thread per system
+    using Solver = GroupSolver<N, tdls::CodegenPolicy::CompilerChoice>; // one thread per system
 
     double butcher[stages][stages];
     radau_butcher(butcher);

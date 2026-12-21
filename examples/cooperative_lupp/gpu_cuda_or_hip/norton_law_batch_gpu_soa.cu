@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
         return gpu_skip_code;
     }
     // Four rows per lane: a point takes a group of two lanes.
-    using Solver = GroupSolver<4, true>;
+    using Solver = GroupSolver<4, tdls::CodegenPolicy::Forced>;
 
     // The Newton systems are materialized in device memory (about 500
     // bytes per point), so the batch size is bounded by the device

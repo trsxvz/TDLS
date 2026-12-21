@@ -139,11 +139,15 @@ void entry_points_case(const int count, const std::uint64_t seed) {
 /// \param[in] seed  generator seed
 template<bool dynamic, tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
 void return_guarantees_case(const int count, const std::uint64_t seed) {
-    constexpr int N              = 13;
-    static constexpr auto config = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = 5, .row_interchange = interchange, .unroll_loops = false};
-    static constexpr auto single = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = N, .row_interchange = interchange, .unroll_loops = false};
+    constexpr int N = 13;
+    static constexpr auto config =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 5,
+                                            .row_interchange = interchange,
+                                            .unroll_loops    = tdls::CodegenPolicy::CompilerChoice};
+    static constexpr auto single =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = N,
+                                            .row_interchange = interchange,
+                                            .unroll_loops    = tdls::CodegenPolicy::CompilerChoice};
     using Static          = tdls::CooperativeLUppSolverStatic<double, N, config>;
     using Dynamic         = tdls::CooperativeLUppSolverDynamic<double, config>;
     using Sequential      = tdls::CooperativeLUppSolverStatic<double, N, single>;

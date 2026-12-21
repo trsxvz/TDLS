@@ -17,8 +17,8 @@ int main() {
 
     // snippet begin
     // 8 rows per thread on a 5 x 5 system act as 5: one thread per system
-    constexpr auto config =
-        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 8, .unroll_loops = false};
+    constexpr auto config = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread = 8, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     using Solver = tdls::CooperativeLUppSolverStatic<double, 5, config>;
     static_assert(Solver::rows_per_thread == 5 && Solver::threads_per_system == 1);
 

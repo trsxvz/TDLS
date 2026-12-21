@@ -17,7 +17,7 @@
 /// of the mapping are checked. The
 /// mappings are bridged under the no-pragma branch, which keeps the many
 /// instantiations cheap to build; the unroll bridge of the config_knobs
-/// suite ties both branches, and the other suites run the unrolled
+/// suite ties the three branches, and the other suites run the unrolled
 /// groups.
 
 #include <cstdint>
@@ -37,8 +37,10 @@ namespace {
 /// \tparam rows_per_thread rows held by each thread
 /// \tparam interchange     row interchanges
 template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
-constexpr auto rows_config = tdls::CooperativeLUppConfig<double>{
-    .rows_per_thread = rows_per_thread, .row_interchange = interchange, .unroll_loops = false};
+constexpr auto rows_config =
+    tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
+                                        .row_interchange = interchange,
+                                        .unroll_loops    = tdls::CodegenPolicy::CompilerChoice};
 
 /// \brief Solves one system with the given mapping, external storage.
 /// \tparam N               system dimension

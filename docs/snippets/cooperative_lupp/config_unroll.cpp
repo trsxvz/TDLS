@@ -21,8 +21,8 @@ int main() {
 
     // snippet begin
     constexpr auto unrolled = tdls::CooperativeLUppConfig<double>{.rows_per_thread = 4};
-    constexpr auto rolled =
-        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 4, .unroll_loops = false};
+    constexpr auto rolled   = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread = 4, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     using Unrolled = tdls::CooperativeLUppSolverStatic<double, 4, unrolled>;
     using Rolled   = tdls::CooperativeLUppSolverStatic<double, 4, rolled>;
 

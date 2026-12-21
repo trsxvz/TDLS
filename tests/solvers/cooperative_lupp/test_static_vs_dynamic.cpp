@@ -85,7 +85,7 @@ void bridge_case(const int count, const double bound, const std::uint64_t seed) 
 /// \tparam layout          matrix layout
 /// \tparam unroll          unroll policy
 template<typename T, int rows_per_thread, tdls::MatrixLayout layout = tdls::MatrixLayout::RowMajor,
-         bool unroll = true>
+         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
 constexpr auto config = tdls::CooperativeLUppConfig<T>{
     .rows_per_thread = rows_per_thread, .unroll_loops = unroll, .layout = layout};
 
@@ -189,8 +189,10 @@ TDLS_TEST_CASE("cooperativelupp/bridge/static-vs-dynamic/double/N=7,rows_per_thr
                "dynamic-unroll-ignored") {
     // The static solver unrolls; the dynamic one is configured not to,
     // and has no pragma under either setting.
-    bridge_case<double, 7, config<double, 3>,
-                config<double, 3, tdls::MatrixLayout::RowMajor, false>>(30, 0.5, 860723);
+    bridge_case<
+        double, 7, config<double, 3>,
+        config<double, 3, tdls::MatrixLayout::RowMajor, tdls::CodegenPolicy::CompilerChoice>>(
+        30, 0.5, 860723);
 }
 
 TDLS_TEST_MAIN

@@ -45,7 +45,8 @@ namespace {
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
 template<typename T, int N, int tile_size, tdls::Schedule Schedule, int nrhs,
-         tdls::MatrixLayout Layout = tdls::MatrixLayout::RowMajor, bool unroll = true>
+         tdls::MatrixLayout Layout  = tdls::MatrixLayout::RowMajor,
+         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
 void multirhs_case(const int count, const double bound, const std::uint64_t seed) {
     constexpr auto config = tdls::TiledLUppConfig<T>{
         .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll, .layout = Layout};
@@ -300,7 +301,7 @@ TDLS_TEST_CASE("tiledlupp/bridge/multirhs/colmajor/double/N=12,tile_size=3,RL,nr
 }
 TDLS_TEST_CASE("tiledlupp/bridge/multirhs/colmajor/double/N=12,tile_size=3,RL,nrhs=4,no-unroll") {
     multirhs_case<double, 12, 3, tdls::Schedule::RightLooking, 4, tdls::MatrixLayout::ColMajor,
-                  false>(100, 0.5, 241000);
+                  tdls::CodegenPolicy::CompilerChoice>(100, 0.5, 241000);
 }
 
 TDLS_TEST_MAIN

@@ -254,9 +254,9 @@ struct Tally {
 /// \param[in] first  first acceptable out-of-tile pivot, or the best one
 /// \return the configuration
 template<typename T>
-constexpr tdls::TiledLUppConfig<T> tiled(const int tile, const tdls::Schedule s,
-                                         const tdls::MatrixLayout l, const bool unroll = true,
-                                         const bool first = true) {
+constexpr tdls::TiledLUppConfig<T>
+tiled(const int tile, const tdls::Schedule s, const tdls::MatrixLayout l,
+      const tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced, const bool first = true) {
     return {.tile_size            = tile,
             .schedule             = s,
             .oot_pivot_threshold  = T(0.25),
@@ -747,8 +747,10 @@ TDLS_TEST_CASE("tiledlupp/physical/tiled/double/N=12,tile_size=4") {
     tiled_grid<double, 12, tiled<double>(4, LeftLooking, ColMajor)>(622);
 }
 TDLS_TEST_CASE("tiledlupp/physical/tiled/double/N=13,tile_size=5,unroll off") {
-    tiled_grid<double, 13, tiled<double>(5, LeftLooking, RowMajor, false)>(631);
-    tiled_grid<double, 13, tiled<double>(5, RightLooking, ColMajor, false)>(632);
+    tiled_grid<double, 13,
+               tiled<double>(5, LeftLooking, RowMajor, tdls::CodegenPolicy::CompilerChoice)>(631);
+    tiled_grid<double, 13,
+               tiled<double>(5, RightLooking, ColMajor, tdls::CodegenPolicy::CompilerChoice)>(632);
 }
 
 // The edges: tiles of one row, the last tile one row below a single tile,
@@ -756,8 +758,10 @@ TDLS_TEST_CASE("tiledlupp/physical/tiled/double/N=13,tile_size=5,unroll off") {
 TDLS_TEST_CASE("tiledlupp/physical/tiled/double/edges") {
     tiled_grid<double, 5, tiled<double>(1, RightLooking, RowMajor)>(641);
     tiled_grid<double, 6, tiled<double>(5, LeftLooking, RowMajor)>(642);
-    tiled_grid<double, 9, tiled<double>(2, LeftLooking, RowMajor, true, false)>(643);
-    tiled_grid<double, 9, tiled<double>(2, RightLooking, ColMajor, true, false)>(644);
+    tiled_grid<double, 9,
+               tiled<double>(2, LeftLooking, RowMajor, tdls::CodegenPolicy::Forced, false)>(643);
+    tiled_grid<double, 9,
+               tiled<double>(2, RightLooking, ColMajor, tdls::CodegenPolicy::Forced, false)>(644);
 }
 
 TDLS_TEST_CASE("tiledlupp/physical/tiled/float/N=10,tile_size=3") {

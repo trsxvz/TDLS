@@ -117,24 +117,26 @@ struct CooperativeLUppConfig {
     /// through; the solver enforces both contracts at compile time.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();
 
-    /// Unroll policy, applied through a two-branch `if constexpr` (the
-    /// pragma dialect itself lives in core/macros.hpp). The knob does not
-    /// govern every loop on purpose: only the loops where offering the
+    /// Unroll policy, applied through a three-branch `if constexpr` (the
+    /// pragma dialects themselves live in core/macros.hpp). The knob does
+    /// not govern every loop on purpose: only the loops where offering the
     /// choice can noticeably change the performance, those indexing the
     /// register rows (the column sweeps of the factorization and of the
-    /// substitutions, the loops along a row, the loads and stores). true:
-    /// they carry a forced-unroll pragma, the guard that keeps the rows in
-    /// registers on GPU backends, where a rolled loop indexes them
-    /// dynamically and demotes them to slow local memory. false: no unroll
-    /// pragma anywhere. On CPU, where a whole system held by one thread
-    /// does not fit the registers anyway, false gives smaller code, faster
-    /// builds and measured faster solves. The pivot search reads the
-    /// workspace, not the registers, and carries no pragma in either
-    /// branch; the compiler unrolls it on its own once the column sweep
-    /// is unrolled. The runtime solver holds no register rows, carries no
+    /// substitutions, the loops along a row, the loads and stores).
+    /// Forced: they carry a forced-unroll pragma, the guard that keeps the
+    /// rows in registers on GPU backends, where a rolled loop indexes them
+    /// dynamically and demotes them to slow local memory. CompilerChoice:
+    /// no unroll pragma anywhere. On CPU, where a whole system held by one
+    /// thread does not fit the registers anyway, CompilerChoice gives
+    /// smaller code, faster builds and measured faster solves. Forbidden:
+    /// they carry a pragma that forbids the unrolling, where the compiler
+    /// has one, for tests and measurements. The pivot search reads the
+    /// workspace, not the registers, and carries no pragma in any branch;
+    /// the compiler unrolls it on its own once the column sweep is
+    /// unrolled. The runtime solver holds no register rows, carries no
     /// pragma and ignores this knob. Every TDLS family names this knob
     /// unroll_loops.
-    bool unroll_loops = true;
+    CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
     /// Memory layout of the matrix, in both residency modes. The solver
     /// adapts its design to it, at compile time: it factors S, the stored

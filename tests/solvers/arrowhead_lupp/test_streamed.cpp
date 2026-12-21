@@ -27,7 +27,7 @@
 /// of an entry the provider did not write would show. The paths cover the
 /// four storages, both couplings and layouts, passes of several widths,
 /// the gather of the right-hand sides, the Schur complement accumulated in
-/// place, the unroll policy off, the condensation MinTraffic, and the
+/// place, the unroll policy at CompilerChoice, the condensation MinTraffic, and the
 /// external residency (strided).
 ///
 /// The streamed and stored paths are distinct code: a compiler contracting
@@ -59,8 +59,9 @@ namespace {
 /// \return the configuration
 constexpr tdls::ArrowheadLUppConfig<double>
 path_config(const tdls::ArrowheadStorage storage, const bool diag, const bool col, const int pass,
-            const bool gather = false, const bool in_place = false, const bool unroll = true,
-            const bool outline = false) {
+            const bool gather = false, const bool in_place = false,
+            const tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced,
+            const bool outline               = false) {
     tdls::ArrowheadLUppConfig<double> c;
     c.block_row_interchange = tdls::RowInterchange::Logical;
     c.coupling       = diag ? tdls::ArrowheadCoupling::Diagonal : tdls::ArrowheadCoupling::Dense;
@@ -406,9 +407,9 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/streamed/gather_in_place_unroll") {
     both_residencies<uneven_dense,
                      path_config(ArrowheadStorage::Full, false, true, 0, false, true)>(604400);
     both_residencies<polycrystal, path_config(ArrowheadStorage::Packed, true, false, 0, false,
-                                              false, false)>(604500);
+                                              false, tdls::CodegenPolicy::CompilerChoice)>(604500);
     both_residencies<polycrystal, path_config(ArrowheadStorage::Packed, true, false, 0, false,
-                                              false, true, true)>(604600);
+                                              false, tdls::CodegenPolicy::Forced, true)>(604600);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/streamed/registers") {
@@ -427,9 +428,11 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/streamed/registers") {
     both_residencies<polycrystal, registers(path_config(S::Packed, true, false, 0, false, true))>(
         606200);
     both_residencies<polycrystal, registers(path_config(S::Packed, true, false, 0, false, false,
-                                                        false))>(606300);
+                                                        tdls::CodegenPolicy::CompilerChoice))>(
+        606300);
     both_residencies<polycrystal, registers(path_config(S::Packed, true, false, 0, false, false,
-                                                        true, true))>(606400);
+                                                        tdls::CodegenPolicy::Forced, true))>(
+        606400);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/streamed/condensation") {

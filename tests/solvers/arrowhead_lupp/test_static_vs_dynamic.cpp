@@ -19,7 +19,7 @@
 /// passes of several widths (the forward-stage check of the column-major
 /// layout in one pass, the separate check otherwise), the gather of the
 /// right-hand sides, the Schur complement accumulated in place, the
-/// unroll policy off, and the condensation MinTraffic.
+/// unroll policy at CompilerChoice, and the condensation MinTraffic.
 
 #include <cstdint>
 #include <vector>
@@ -42,7 +42,8 @@ namespace {
 /// \return the configuration
 constexpr tdls::ArrowheadLUppConfig<double>
 path_config(const tdls::ArrowheadStorage storage, const bool diag, const bool col, const int pass,
-            const bool gather = false, const bool in_place = false, const bool unroll = true) {
+            const bool gather = false, const bool in_place = false,
+            const tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced) {
     tdls::ArrowheadLUppConfig<double> c;
     c.block_row_interchange = tdls::RowInterchange::Logical;
     c.coupling       = diag ? tdls::ArrowheadCoupling::Diagonal : tdls::ArrowheadCoupling::Dense;
@@ -204,7 +205,7 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/static_vs_dynamic/gather_in_place_unroll") 
     bridge_case<uneven_dense, path_config(ArrowheadStorage::Packed, false, true, 0, false, true)>(
         12, 503500);
     bridge_case<polycrystal, path_config(ArrowheadStorage::Packed, true, false, 0, false, false,
-                                         false)>(12, 503600);
+                                         tdls::CodegenPolicy::CompilerChoice)>(12, 503600);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/static_vs_dynamic/registers") {
@@ -221,8 +222,9 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/static_vs_dynamic/registers") {
     bridge_case<thin_border, registers(path_config(S::Packed, false, true, 0))>(12, 505000);
     bridge_case<polycrystal, registers(path_config(S::Packed, true, false, 0, false, true))>(
         12, 505100);
-    bridge_case<polycrystal,
-                registers(path_config(S::Packed, true, false, 0, false, false, false))>(12, 505200);
+    bridge_case<polycrystal, registers(path_config(S::Packed, true, false, 0, false, false,
+                                                   tdls::CodegenPolicy::CompilerChoice))>(12,
+                                                                                          505200);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/static_vs_dynamic/condensation") {
@@ -236,7 +238,8 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/static_vs_dynamic/condensation") {
     bridge_case<uneven_dense, min_traffic(path_config(S::Packed, false, false, 0, false, true))>(
         12, 506500);
     bridge_case<uneven_dense, min_traffic(path_config(S::Packed, false, false, 0, false, false,
-                                                      false))>(12, 506600);
+                                                      tdls::CodegenPolicy::CompilerChoice))>(
+        12, 506600);
     bridge_case<uneven_dense, min_traffic(registers(path_config(S::Packed, false, false, 0)))>(
         12, 506700);
     bridge_case<uneven_dense, min_traffic(registers(path_config(S::Packed, false, false, 3)))>(

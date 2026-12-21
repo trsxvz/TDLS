@@ -30,7 +30,7 @@
 
 namespace {
 
-/// \brief Compares both unroll settings on one reproducible batch.
+/// \brief Compares the three unroll settings on one reproducible batch.
 /// \tparam N               system dimension
 /// \tparam rows_per_thread rows held by each thread
 /// \tparam interchange     row interchanges
@@ -39,29 +39,43 @@ namespace {
 template<int N, int rows_per_thread,
          tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
 void unroll_case(const int count, const std::uint64_t seed) {
-    constexpr auto unrolled = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = rows_per_thread, .row_interchange = interchange, .unroll_loops = true};
-    constexpr auto rolled = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = rows_per_thread, .row_interchange = interchange, .unroll_loops = false};
+    constexpr auto unrolled =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
+                                            .row_interchange = interchange,
+                                            .unroll_loops    = tdls::CodegenPolicy::Forced};
+    constexpr auto rolled =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
+                                            .row_interchange = interchange,
+                                            .unroll_loops    = tdls::CodegenPolicy::CompilerChoice};
+    constexpr auto forbidden =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
+                                            .row_interchange = interchange,
+                                            .unroll_loops    = tdls::CodegenPolicy::Forbidden};
     using Unrolled   = tdls_tests::GroupRunner<double, N, unrolled, false, true, false>;
     using Rolled     = tdls_tests::GroupRunner<double, N, rolled, false, true, false>;
+    using Forbidden  = tdls_tests::GroupRunner<double, N, forbidden, false, true, false>;
     const auto batch = tdls_tests::make_batch<double>(N, count, seed, 0.5);
-    std::vector<double> A_u(N * N), A_r(N * N);
-    int piv_u[N], piv_r[N];
-    double x_u[N], x_r[N];
+    std::vector<double> A_u(N * N), A_r(N * N), A_f(N * N);
+    int piv_u[N], piv_r[N], piv_f[N];
+    double x_u[N], x_r[N], x_f[N];
     int compared = 0;
     for (int s = 0; s < count; ++s) {
         tdls_tests::for_paths<tdls_tests::Path::fused, tdls_tests::Path::split>([&](auto tag) {
             constexpr auto path = decltype(tag)::value;
-            bool uniform_u = false, uniform_r = false;
+            bool uniform_u = false, uniform_r = false, uniform_f = false;
             const bool ok_u = Unrolled::template run<path>(batch.matrix(s), batch.rhs(s),
                                                            A_u.data(), piv_u, x_u, uniform_u);
             const bool ok_r = Rolled::template run<path>(batch.matrix(s), batch.rhs(s), A_r.data(),
                                                          piv_r, x_r, uniform_r);
-            TDLS_CHECK(ok_u && ok_r && uniform_u && uniform_r);
+            const bool ok_f = Forbidden::template run<path>(batch.matrix(s), batch.rhs(s),
+                                                            A_f.data(), piv_f, x_f, uniform_f);
+            TDLS_CHECK(ok_u && ok_r && ok_f && uniform_u && uniform_r && uniform_f);
             TDLS_CHECK_BITWISE(A_u.data(), A_r.data(), static_cast<std::size_t>(N) * N);
             TDLS_CHECK_BITWISE(piv_u, piv_r, static_cast<std::size_t>(N));
             TDLS_CHECK_BITWISE(x_u, x_r, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(A_u.data(), A_f.data(), static_cast<std::size_t>(N) * N);
+            TDLS_CHECK_BITWISE(piv_u, piv_f, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(x_u, x_f, static_cast<std::size_t>(N));
             ++compared;
         });
     }
@@ -109,7 +123,7 @@ threshold_config(const double threshold, const double floor = std::numeric_limit
     config.rows_per_thread          = 2;
     config.relative_pivot_threshold = threshold;
     config.singular_floor           = floor;
-    config.unroll_loops             = false;
+    config.unroll_loops             = tdls::CodegenPolicy::CompilerChoice;
     return config;
 }
 
@@ -208,11 +222,13 @@ TDLS_TEST_CASE("cooperativelupp/knobs/relative-pivot-threshold-below-floor") {
 TDLS_TEST_CASE("cooperativelupp/knobs/singular-floor") {
     // Entries of magnitude at most 1e-6: every pivot falls below a 1e-3
     // floor, none below the default one.
-    const auto batch      = tdls_tests::make_batch<double>(12, 50, 670400, 1e-6);
-    constexpr auto raised = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = 3, .singular_floor = 1e-3, .unroll_loops = false};
-    constexpr auto standard =
-        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 3, .unroll_loops = false};
+    const auto batch = tdls_tests::make_batch<double>(12, 50, 670400, 1e-6);
+    constexpr auto raised =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread = 3,
+                                            .singular_floor  = 1e-3,
+                                            .unroll_loops    = tdls::CodegenPolicy::CompilerChoice};
+    constexpr auto standard = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread = 3, .unroll_loops = tdls::CodegenPolicy::CompilerChoice};
     TDLS_CHECK(singular_count<raised>(batch) == batch.count);
     TDLS_CHECK(singular_count<standard>(batch) == 0);
 }
@@ -233,7 +249,7 @@ TDLS_TEST_CASE("cooperativelupp/knobs/defaults") {
     TDLS_CHECK(config.row_interchange == tdls::RowInterchange::Logical);
     TDLS_CHECK(static_cast<double>(config.relative_pivot_threshold) == 0.1);
     TDLS_CHECK(static_cast<double>(config.singular_floor) == std::numeric_limits<double>::min());
-    TDLS_CHECK(config.unroll_loops);
+    TDLS_CHECK(config.unroll_loops == tdls::CodegenPolicy::Forced);
     TDLS_CHECK(config.layout == tdls::MatrixLayout::RowMajor);
     using Solver = tdls::CooperativeLUppSolverStatic<double, 12>;
     TDLS_CHECK(Solver::rows_per_thread == 1 && Solver::threads_per_system == 12);

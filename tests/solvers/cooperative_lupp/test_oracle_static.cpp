@@ -102,7 +102,7 @@ void anchor_with(const int count, const double bound, const double tolerance,
 /// \param[in] tolerance backward-error bound
 /// \param[in] seed      generator seed
 template<typename T, int N, int rows_per_thread,
-         bool unroll = tdls_tests::test_unroll<N, rows_per_thread>>
+         tdls::CodegenPolicy unroll = tdls_tests::test_unroll<N, rows_per_thread>>
 void anchor_case(const int count, const double bound, const double tolerance,
                  const std::uint64_t seed) {
     anchor_with<T, N,
@@ -152,7 +152,7 @@ TDLS_ANCHOR_CASES(double, 32, 32, 400, 1e-9, 603232)
 
 // One thread per system under the forced unrolling, on a small system.
 TDLS_TEST_CASE("cooperativelupp/oracle/static/double/N=7,rows_per_thread=7,unrolled,default") {
-    anchor_case<double, 7, 7, true>(1000, 0.5, 1e-9, 600780);
+    anchor_case<double, 7, 7, tdls::CodegenPolicy::Forced>(1000, 0.5, 1e-9, 600780);
 }
 
 // Groups of CPU threads, double: a full mapping (N = 12 on 4 threads of 3

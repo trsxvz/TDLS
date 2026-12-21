@@ -140,7 +140,8 @@ constexpr Certificate certify(const bool refuse) {
 /// \return the configuration
 constexpr tdls::ArrowheadLUppConfig<double>
 cell(const ArrowheadStorage storage, const bool diag, const bool col, const int pass = 0,
-     const bool gather = false, const bool in_place = false, const bool unroll = true) {
+     const bool gather = false, const bool in_place = false,
+     const tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced) {
     tdls::ArrowheadLUppConfig<double> c;
     c.block_row_interchange = tdls::RowInterchange::Logical;
     c.coupling              = diag ? ArrowheadCoupling::Diagonal : ArrowheadCoupling::Dense;
@@ -184,9 +185,9 @@ static_assert(holds(certify<small_diag, cell(ArrowheadStorage::Packed, true, tru
                     2));
 static_assert(holds(
     certify<small_dense, cell(ArrowheadStorage::Packed, false, false, 0, false, true)>(true), 2));
-static_assert(holds(
-    certify<small_diag, cell(ArrowheadStorage::Packed, true, false, 0, false, false, false)>(true),
-    2));
+static_assert(holds(certify<small_diag, cell(ArrowheadStorage::Packed, true, false, 0, false, false,
+                                             tdls::CodegenPolicy::CompilerChoice)>(true),
+                    2));
 
 } // namespace
 

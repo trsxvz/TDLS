@@ -42,4 +42,4 @@ ReflowComments: false
 AttributeMacros: [TDLS_HOST_DEVICE, TDLS_FORCE_INLINE_GPU, TDLS_FORCE_INLINE_ALL, TDLS_NO_INLINE,
                   TDLS_RESTRICT]
 BreakAfterAttributes: Leave
-StatementMacros: [TDLS_UNROLL_FORCE]
+StatementMacros: [TDLS_FORCE_UNROLL, TDLS_NO_UNROLL]

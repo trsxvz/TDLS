@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     using namespace norton;
     // Four rows per work-item: a point takes a group of two work-items,
     // and a work-group of 32 work-items solves sixteen points.
-    using Solver          = GroupSolver<4, true>;
+    using Solver          = GroupSolver<4, tdls::CodegenPolicy::Forced>;
     constexpr int threads = Solver::threads_per_system;
     constexpr int groups  = 32 / threads;
     constexpr int local   = groups * threads;

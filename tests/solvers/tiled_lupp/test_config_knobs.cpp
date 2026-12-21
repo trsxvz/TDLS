@@ -32,10 +32,10 @@
 
 namespace {
 
-/// \brief Configuration flipping only unroll_loops.
-template<typename T, int tile_size, tdls::Schedule Schedule>
-constexpr auto no_unroll_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule, .unroll_loops = false};
+/// \brief Configuration changing only unroll_loops.
+template<typename T, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll>
+constexpr auto unroll_config =
+    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule, .unroll_loops = Unroll};
 
 /// \brief Configuration restoring the full-panel out-of-tile scan.
 template<typename T, int tile_size>
@@ -56,20 +56,22 @@ template<typename T, int tile_size>
 constexpr auto strict_floor_config = tdls::TiledLUppConfig<T>{
     .tile_size = tile_size, .oot_pivot_threshold = T(1e-3), .singular_floor = T(1e-3)};
 
-/// \brief Checks that unroll_loops = false reproduces the default
+/// \brief Checks that another value of unroll_loops reproduces the default
 /// bitwise: the knob moves pragmas, never values.
 /// \tparam T         scalar type
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
+/// \tparam Unroll    value of unroll_loops compared with the default
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll>
 void unroll_case(const int count, const double bound, const std::uint64_t seed) {
     constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule};
     using Default         = tdls::TiledLUppSolverStatic<T, N, config>;
-    using NoUnroll   = tdls::TiledLUppSolverStatic<T, N, no_unroll_config<T, tile_size, Schedule>>;
+    using NoUnroll =
+        tdls::TiledLUppSolverStatic<T, N, unroll_config<T, tile_size, Schedule, Unroll>>;
     const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
 
     std::vector<T> A_def(N * N), A_alt(N * N), x_def(N), x_alt(N);
@@ -95,11 +97,23 @@ void unroll_case(const int count, const double bound, const std::uint64_t seed) 
 
 } // namespace
 
-TDLS_TEST_CASE("tiledlupp/config/unroll_loops-off-is-bitwise/N=12,tile_size=3,RL,default") {
-    unroll_case<double, 12, 3, tdls::Schedule::RightLooking>(200, 0.5, 190100);
+TDLS_TEST_CASE(
+    "tiledlupp/config/unroll_loops-compiler-choice-is-bitwise/N=12,tile_size=3,RL,default") {
+    unroll_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::CompilerChoice>(
+        200, 0.5, 190100);
 }
-TDLS_TEST_CASE("tiledlupp/config/unroll_loops-off-is-bitwise/N=13,tile_size=6,LL,stress") {
-    unroll_case<double, 13, 6, tdls::Schedule::LeftLooking>(200, 5e-10, 190200);
+TDLS_TEST_CASE(
+    "tiledlupp/config/unroll_loops-compiler-choice-is-bitwise/N=13,tile_size=6,LL,stress") {
+    unroll_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::CompilerChoice>(
+        200, 5e-10, 190200);
+}
+TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=12,tile_size=3,RL,default") {
+    unroll_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden>(
+        200, 0.5, 190300);
+}
+TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=13,tile_size=6,LL,stress") {
+    unroll_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forbidden>(
+        200, 5e-10, 190400);
 }
 
 TDLS_TEST_CASE("tiledlupp/config/oot_first_acceptable-both-anchored/N=25,tile_size=5,stress") {

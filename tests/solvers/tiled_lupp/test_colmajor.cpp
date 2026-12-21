@@ -48,7 +48,8 @@ namespace {
 /// \param[in] bound     half-width of the entry distribution
 /// \param[in] tolerance backward-error bound
 /// \param[in] seed      generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule, bool unroll = true>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule,
+         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
 void colmajor_case(const int count, const double bound, const double tolerance,
                    const std::uint64_t seed) {
     constexpr auto config_row = tdls::TiledLUppConfig<T>{
@@ -130,7 +131,8 @@ void colmajor_case(const int count, const double bound, const double tolerance,
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule, bool unroll = true>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule,
+         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
 void colmajor_internal_case(const int count, const double bound, const std::uint64_t seed) {
     constexpr auto config_row = tdls::TiledLUppConfig<T>{
         .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll};
@@ -258,9 +260,10 @@ TDLS_COLMAJOR_CASES(double, 5, 8, "default", 200, 0.5, 1e-9, 250500)
 TDLS_COLMAJOR_CASES(double, 1, 1, "default", 200, 0.5, 1e-9, 250600)
 // Float cell.
 TDLS_COLMAJOR_CASES(float, 12, 3, "default", 200, 0.5, 1e-2, 250700)
-// The unroll_loops knob off.
+// The unroll_loops knob at CompilerChoice.
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/double/N=13,tile_size=6,RL,no-unroll") {
-    colmajor_case<double, 13, 6, tdls::Schedule::RightLooking, false>(200, 0.5, 1e-9, 251100);
+    colmajor_case<double, 13, 6, tdls::Schedule::RightLooking, tdls::CodegenPolicy::CompilerChoice>(
+        200, 0.5, 1e-9, 251100);
 }
 
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=12,tile_size=3,RL,default") {
@@ -273,7 +276,8 @@ TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=13,tile_size=6,RL,st
     colmajor_internal_case<double, 13, 6, tdls::Schedule::RightLooking>(200, 5e-10, 250900);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=13,tile_size=6,LL,no-unroll") {
-    colmajor_internal_case<double, 13, 6, tdls::Schedule::LeftLooking, false>(200, 0.5, 251300);
+    colmajor_internal_case<double, 13, 6, tdls::Schedule::LeftLooking,
+                           tdls::CodegenPolicy::CompilerChoice>(200, 0.5, 251300);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/strided/double/N=12,tile_size=3,default") {
     colmajor_strided_case<double, 12, 3>(100, 0.5, 251000);
