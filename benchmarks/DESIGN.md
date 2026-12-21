@@ -43,6 +43,10 @@ which it chooses, is decided with the autotuner.
 | shard | one part of the cells of a campaign, measured by one process |
 | probe | the part of the runner that reads the machine once at start |
 | wave | the blocks that a device runs at once for one cell and one block size |
+| sample | one timed run of a cell |
+| table | the systems of one sample when a transfer is masked: few enough to stay in the cache |
+| masked transfer | a load or a store that only brings an operand to its place, or takes a result out, and is kept out of the measure as far as possible |
+| reach of a thread | the cache that a CPU thread can use: each data cache of its core, divided by the measured threads that share it |
 
 ## 3. Needs
 
@@ -111,8 +115,8 @@ later takes the next number, wherever it stands.
     the batch, in one of six batch layouts, or all three are copied
     into arrays local to the thread, as a behaviour holds its
     Jacobian: 7 forms.
-  - The forms in the batch are the use of a batch solver. The local
-    form is the use of MFront.
+  - A form in the batch keeps its memory traffic in the measure. The
+    local form has its transfers masked (N92).
   - The widths of AoSoA are a list in the declaration of the space.
     A width is fixed at compile time in its cells: it adds generated
     cells, not code.
@@ -316,13 +320,15 @@ Candidate sources of captured sets, none examined yet:
   through a pointer per system.
 - N33. In-place solves destroy their operands: the inputs are restored
   between two repetitions, outside the timed region.
-- N34. The batch is large by default and can be changed. It is given
-  per thread: 12 500 systems by default on CPU, 100 000 on the 8 cores
-  of the workstation. The batch is then an exact multiple of the
-  threads, and every machine fills the caches of a core alike. A run
-  is an average over many systems and lasts long enough to be timed. A
-  batch that does not fit the memory read by the probe is reduced, and
-  the record says so.
+- N34. On CPU the batch of N96 is given per thread, so that it is an
+  exact multiple of the threads. By default it is the smallest whose
+  operands reach 16 times the cache within reach of a thread: the sum,
+  over the data caches of its core, of the size of each divided by the
+  number of measured threads that share it. Every thread gets the
+  batch of the thread with the largest reach. When a size cannot be
+  read, the batch is 256 MiB per thread. A batch that does not fit the
+  memory read by the probe is reduced, and the record says so. The
+  batch can be changed.
 - N35. On GPU the batch is a whole number of waves, and many of them:
   the size of a wave comes from the occupancy query of the runtime. No
   wave is partly filled. By default it is the smallest whole number of
@@ -330,24 +336,27 @@ Candidate sources of captured sets, none examined yet:
   and 4 GiB at least. At most one sixteenth of the batch can then come
   from the cache, on any device. The floor is 16 times the largest
   cache known in 2026, the third level of 256 MiB of an MI300A. It
-  does not rely on the runtime: CUDA reports the cache of a device,
-  HIP reports the second level only, and may report nothing. A fixed
-  number of systems or of waves does not work: the smallest systems
-  then fit the cache of the device. N34 applies when the device cannot
-  hold the batch. The default block size maximises O + W, with
-  O the theoretical occupancy and W the average fill of the waves, and
-  is the smallest one among equals. W is 1 when the batch is a whole
-  number of waves. O and W are recorded with each measurement. The
-  block size stays a run-time axis (N10). A block size that a cell
-  cannot launch is not run, and the record says so.
+  covers a reading that is missing or wrong: HIP reports the second
+  level of one die only, and the kernel driver listed wrong sizes in
+  some versions (3.6). A fixed number of systems or of waves does not
+  work: the smallest systems then fit the cache of the device. N34
+  applies when the device cannot hold the batch. The default block
+  size maximises O + W, with O the theoretical occupancy and W the
+  average fill of the waves, and is the smallest one among equals. W
+  is 1 when the batch is a whole number of waves. O and W are recorded
+  with each measurement. The block size stays a run-time axis (N10).
+  A block size that a cell cannot launch is not run, and the record
+  says so.
 - N36. A measurement has warm-up runs, then a few repetitions. With a
-  large batch they only expose a disturbed run. On GPU the first
-  launch of a kernel is never a sample: it loads the code and wakes
-  the device. The samples start at the second launch. The samples are
+  large batch they only expose a disturbed run. The warm-up ends on a
+  stable control time, not on a set duration: the clocks of a
+  processor and of a device follow the load. On GPU the first launch
+  of a kernel is never a sample: it loads the code and wakes the
+  device. The samples start at the second launch. The samples are
   kept: no statistic is chosen at measurement time.
-- N37. A large batch does not fit the caches. That is the use: an
-  application sweeps the integration points of a mesh in the same way.
-  The baseline cell (N41) tells the part of the memory in a time.
+- N37. For an operand that lives in the batch, the memory is part of
+  the measure (N92, N96). The baseline cell (N41) tells its part of a
+  time.
 - N38. Each cell has a time budget. The repetitions adapt to it, so
   that a slow cell does not hold a campaign.
 - N39. Every measured cell is verified: the solutions against an
@@ -399,6 +408,56 @@ Candidate sources of captured sets, none examined yet:
   The reference is the host clock: it is the time that an application
   pays, and it has the same definition on CPU, with CUDA and with HIP.
   The events are a control.
+- N91. There are two harnesses. The pure LU harness isolates the
+  solve: it stands for no use, and this document specifies it. The law
+  harness runs the solver inside a kernel of constitutive law, as
+  MFront generates it: the kernel reads its state in memory, builds
+  its operands and solves, and nothing is isolated. It is specified
+  apart.
+- N92. In the pure LU harness, the accesses of the solve to the place
+  where an operand lives are measured. What only brings an operand to
+  that place before the solve, or takes the result out after it, is
+  masked. A processor computes in its registers only, so every operand
+  passes through them:
+  - an operand in global memory on GPU, or in the batch on CPU:
+    nothing is masked, its round trips to memory are the placement;
+  - an operand in shared memory: the load from global memory before
+    the solve and the store to global memory after it are masked, the
+    accesses between the shared memory and the registers are measured;
+  - a local operand: the load from global memory, or from the batch
+    on CPU, before the solve and the store after it are masked. Local
+    operands that do not fit the registers live in the local memory
+    of the thread: these accesses belong to the solve and are
+    measured.
+
+  The rule applies to each operand of a placement.
+- N93. A masked transfer goes through a table that stays in the
+  cache. A sample is one table: K different systems of the set, the
+  most within 1 MiB, a power of two, 256 at least. Thread i reads
+  system i modulo K and stores its result in slot i modulo K: the
+  threads of a warp hold different systems, and the threads that hold
+  the same system store the same values. The next sample takes the
+  next K systems. A system depends on its set and on its rank only:
+  every backend solves the same table for the same sample. On GPU the
+  launch has the size of N35, whatever the placement. Masked is not
+  free: a read and a write in the cache remain, and the baseline cell
+  gives them (N41).
+- N94. On CPU every thread solves the table of a sample once: a core
+  that solves a system again solves it faster. The thread copies a
+  window of the table to its own buffer outside its clock, a quarter
+  of its share of the second-level cache, 256 KiB when it cannot be
+  read. It then takes each system from the buffer to its local arrays,
+  solves it, and stores the solution in the buffer.
+- N95. A measurement that goes through tables holds 32 samples at
+  least, so 8192 different systems at least. The samples are kept
+  (N36). Each sample solves other systems, so a reader takes their
+  mean: a median would drop the costly systems.
+- N96. An operand that lives in the batch is measured on a batch out
+  of the caches, on CPU as on GPU. A batch has no size of its own: in
+  the caches the time per system depends on the size chosen, on N and
+  on the machine, and out of them it no longer does. The batch holds
+  different systems, in the order of the set. Its size comes from the
+  probe (N34, N35).
 
 Why a cell must be alone in its unit. GCC decides what to inline with
 budgets on the size of the whole unit, so the code of a cell depends on
@@ -438,6 +497,135 @@ always. The same configuration in a large unit of an application may
 get less. The library declares its inlining and the compiler of the
 caller decides: the harness does not force it.
 
+What the rules N92 to N96 rest on. Out of the caches, with every core
+or the whole device busy, the time of a small system is the time of
+its loads and stores. Measured on one workstation, 2026-12-21 (Ryzen 7
+9800X3D, RTX 5080):
+
+- On CPU with 8 threads, a batch solved in place out of the caches
+  is read at 3 GB/s per thread and written back at the same rate,
+  for every N from 1 to 16, on a loaded machine and on an idle one.
+  A fixed count of 12 500 systems per thread is in the caches or out
+  of them, depending on N and on the machine.
+- On GPU, in place in global memory, the cell and its baseline
+  agree within 1 % at N = 2.
+- The solve cannot be isolated by a subtraction: the loads and the
+  solve overlap, and their times do not add. Nor by a clock read
+  inside the kernel, which also counts the other threads of its
+  multiprocessor.
+- A placement that copies its operands to local arrays costs 1.0 to
+  2.0 times more when they come from the batch than from a table
+  that stays in the cache. The ratio follows the local memory of
+  the resident threads against the cache of the device, not N: 1.0
+  below 30 MB, 2.0 at 47 MB, 1.2 at 277 MB, for a cache of 67 MB.
+  The stream of the batch evicts the local arrays.
+- On GPU, with tables of one size, one system for every thread is
+  15 to 26 % faster from N = 4 to 8, 5 % at N = 16, and the same
+  from N = 24: the threads of a warp then follow one path. The same
+  32 systems in every warp stay within 5 % of a full table. At
+  N = 4 they move from -12 to +5 % with the 32 systems that are
+  drawn. The diversity inside a warp is what counts, and a table
+  keeps it.
+- On CPU a system solved again and again is solved faster than a
+  new one: 5 to 12 % from N = 8 to 32, 41 % at N = 6, up to
+  3.2 times at N = 4, with a table of 4096 systems. The branch
+  predictor is the likely cause, not checked with a counter. The gap
+  depends on the processor and on the code that the compiler wrote.
+- On CPU, when each system is copied to local arrays and the batch
+  is only read, a batch streamed from memory costs as much as new
+  systems held in the cache of the core at N = 4, 3 % more at N = 6
+  and 8, 9 to 27 % more from N = 12 to 32.
+- On CPU, when the batch is solved in place, it is read and written
+  back. Out of the caches it then costs 1.2 to 2.8 times the time
+  of a batch in the caches with 8 threads, up to 1.4 times with 4
+  threads, and the same within 2 % with one thread up to N = 16:
+  the cores share the memory.
+- On CPU the time per system of a batch solved in place stops
+  moving when the batch of a thread reaches 16 times the cache
+  within its reach, its second-level cache plus its share of the
+  third: within 1.2 % with 8 threads and with 4, one noisy case at
+  2.2 %. At 8 times it is still 3 to 6 % below.
+- On CPU a table solved again at each sample is solved faster from
+  its third time: 34 to 54 % at N = 4, 18 % at N = 8, 4 to 10 %
+  from N = 12 to 24. With a new table at each sample the time is the
+  one of new systems, and the samples agree within 1 %.
+- On CPU the frequency of the cores follows the load. On the
+  workstation (driver `amd-pstate-epp`, governor `powersave`) the
+  cores start near 3.3 GHz for a maximum of 5.2 GHz, and a program
+  runs 25 % slower during its first second.
+- On GPU a launch on a table that the device never read lasts as
+  long as the next launch on the same table: the medians agree
+  within 0.5 %. One warm-up launch per kernel is enough. A batch
+  solved in place lasts the same whether it holds copies of the
+  table or systems all different, within 1.5 %.
+- On the workstation one launch out of eight lasts 20 to 25 % more,
+  with the desktop on the same device and its clocks not locked. Its
+  clock went from 360 MHz at rest to 2617 MHz under load, for a
+  maximum of 3090 MHz.
+- On GPU a table of 2 to 3 MiB lasts as long as a table within
+  1 MiB up to N = 12, 1 to 2 % more at N = 16 and 24 in `double`,
+  5 % more at N = 16 in `float`.
+- On GPU the time follows the interchanges of the systems. Against
+  systems without any, systems with one interchange out of the tile
+  take 5 to 11 % more, and systems with interchanges everywhere 10
+  to 18 % more (N = 8 and 12).
+- On a set that mixes them, 60, 30 and 10 %, the mean of 32 tables
+  is the same for tables of 64, 512 and 4096 systems, within 0.4 %.
+  From one table to the next the time moves by 3 % with tables of
+  64, against 1 to 2 % for one table launched again. With tables of
+  512 it moves as one table launched again. With tables of 256 it
+  moves by 0.7 to 1.7 %, and the mean of 32 tables stays within 0.3 %
+  of the one of tables of 4096.
+- A larger table costs time, dense systems, against the table
+  within 1 MiB. With 256 systems: under 2 % up to N = 64. With 512:
+  1 to 2 % at N = 16 and 24, 3 to 5 % at N = 32. With 1024: 3 % at
+  N = 16, 9 to 14 % at N = 32. With 4096: 11 to 18 % from N = 16.
+  With 16 384: 17 to 59 %.
+- On CPU, 20 measurements of 32 tables of 256 systems, each on other
+  systems, differ by 0.6 to 1.8 % on a mixed set and by 0.4 to 2.2 %
+  on a set of one class: the mix adds nothing that the noise of the
+  timing does not hide. From the times of the classes, the sampling
+  error of 8192 systems is 0.5 % at most, at N = 4, and 0.1 % from
+  N = 8.
+- On GPU, storing the solutions in a table kept in the cache instead
+  of global memory gives the same solutions. It changes nothing up to
+  N = 12 in `double`, -2 to +5 % from N = 16 to 32, and 6 to 15 % in
+  `float` at N = 16 (local placement).
+
+Why these rules hold on any machine:
+
+- No rule depends on the name or the vendor of a machine. A size is
+  either read by the probe, or the same on every machine.
+- The table is the same on every machine on purpose: it is the data.
+- 256 is a multiple of every warp width and of every AoSoA width: a
+  table is a whole number of warps and of AoSoA blocks on every
+  backend.
+- On CPU the timed part of a masked operand works in the buffer of
+  its thread, and each thread solves the table: the number of cores,
+  of sockets and of memory nodes does not change a sample.
+- The price of the table depends on the device: its cache against the
+  local memory of its resident threads. It is measured on one device.
+  A device whose second-level cache is split between dies holds less
+  per die: the probe compares the table with the smallest level that
+  a thread reads, and the record says when the table exceeds a quarter
+  of it.
+- The floors, 4 GiB on a device and 256 MiB for a CPU thread, are the
+  same on every machine. The first is 16 times the largest device
+  cache known in 2026. The second is 16 times 16 MiB: the largest
+  cache per core found, on AMD X3D processors, is 13 MiB with every
+  core busy.
+- The factors, 16 times the cache and a quarter of it, were set on
+  one machine. With 8 threads and with 4, which changes the reach of
+  a thread, the same factor finds the plateau.
+- A size that the probe cannot read, or reads wrong, can be given in
+  the preset of the machine. A record states each size with its
+  source: read, given or unknown.
+- A batch holds less than 2^31 elements in each array: the strides of
+  the library are `int`.
+- The record holds the number of functions of the library left out of
+  line in a cell, read in its object file.
+- Nothing of these rules has run with HIP, nor on a second machine.
+
 ### 3.6 Machines the design must hold on
 
 The harness is designed once, for the three kinds of machines of the
@@ -466,6 +654,33 @@ The probe:
   CPU, the CUDA or HIP runtime on GPU. hwloc, the usual library for
   the CPU part, is not required. A value that cannot be read is
   recorded as unknown.
+
+Where the cache sizes come from, read in the documentation and the
+sources of the runtimes and of the Linux kernel (2026-12-21):
+
+- CPU: `/sys/devices/system/cpu/cpu*/cache/index*/` gives the level,
+  the type and the size of each cache, and the CPUs that share it.
+  The sizes, the sharing and the number of levels can differ from one
+  core to the next: the probe reads every measured core. An arm64
+  machine whose firmware does not describe its caches shows no size
+  there, and the C library has no other source. A virtual machine may
+  show sizes that are not those of its host.
+- NVIDIA: `cudaDeviceProp::l2CacheSize` is the whole second-level
+  cache of the device, in bytes. No other level can be read.
+- AMD: the kernel driver lists the caches of each device in
+  `/sys/devices/virtual/kfd/kfd/topology/nodes/*/caches/*/properties`,
+  in KiB, readable without privilege. It lists the second level of
+  one die, the number of dies (`num_xcc`), and the third level when
+  the device has one. `hipDeviceProp_t::l2CacheSize` is the same
+  second level of one die, in bytes: HIP gives no third level. A node
+  is matched to a HIP device by its PCI address.
+- For the devices before the MI300 family, the kernel holds these
+  sizes in its own tables.
+- Known wrong readings for an MI300: Linux 6.5 and 6.6 list 8 MiB and
+  no third level, Linux 6.7 lists the second level already multiplied
+  by the number of dies. The driver packages of ROCm 5.7 to 6.1 do
+  the same. Before Linux 5.14 no second level is listed for any
+  device. A container can be denied these files.
 
 Build:
 
@@ -768,14 +983,15 @@ Decided on 2026-12-20 and 2026-12-21:
 - Shared memory is sized at launch. No static form (N12).
 - On GPU, a placement never mixes shared memory and global memory
   (N11).
-- On CPU there is one memory: the forms in the batch for a batch
-  solver, the local form for MFront (N11).
+- On CPU there is one memory: six forms in the batch and one local
+  form (N11).
 - AoSoA is a batch layout, with widths fixed at compile time: 4, 8, 16
   and 32 on CPU, 32 with CUDA, 64 with HIP (N11).
 - Every entry point of the family is a case, and so are the sequences
   of MFront, in their present and coming forms (N13).
-- The batch is large and the repetitions few (N34 to N36). It is given
-  per thread: 12 500 systems by default on CPU (N34).
+- An operand that lives in the batch is measured on a batch out of
+  the caches, on CPU as on GPU, sized from the caches that the probe
+  reads (N34, N35, N96).
 - A probe reads the machine at start, sizes the run and fills the
   context of the records (N46 to N48).
 - The reference campaigns run on three kinds of machines (3.6).
@@ -821,10 +1037,19 @@ Decided on 2026-12-20 and 2026-12-21:
 - The harness runs on Linux only (N90).
 - Every campaign records the machine read by the probe, the compilers
   and their flags, and the compile time of each cell (N43, N46, N70).
+- There are two harnesses. The pure LU harness isolates the solve and
+  stands for no use. The law harness runs the solver inside a kernel
+  of constitutive law (N91).
+- In the pure LU harness the accesses of the solve to the place of an
+  operand are measured. What only brings the operand there, or takes
+  the result out, is masked (N92).
+- A masked transfer goes through a table that stays in the cache, of
+  256 systems at least, renewed at each sample. A measurement holds
+  8192 different systems at least (N93 to N95).
 
 Still open, each with a recommendation where there is one. A closed
 question keeps its number: Q1, the default batch on GPU, is closed by
-N35.
+N35, and Q6, what the default batch measures, by N91 to N96.
 
 - Q2. Stored sets. Recommendation: the `.npy` format of NumPy, read in
   C++ by a short header parser and natively in Python. Hosting to
@@ -837,153 +1062,6 @@ N35.
   Actions. A block lists values for each axis and stands for their
   product, an `exclude` list removes combinations from it, and a
   campaign is the union of its blocks.
-- Q6. What the default batch measures, and where the operands come
-  from. Out of the caches, with every core or the whole device busy,
-  the time of a small system is the time of its loads and stores.
-  Measured on one workstation, 2026-12-21:
-  - On CPU with 8 threads the operands are read at 3 GB/s per thread
-    for every N from 1 to 16. A batch of 12 500 systems per thread
-    (N34) is in the caches or out of them, depending on N and on the
-    machine.
-  - On GPU, in place in global memory, the cell and its baseline
-    agree within 1 % at N = 2.
-  - The solve cannot be isolated by a subtraction: the loads and the
-    solve overlap, and their times do not add. Nor by a clock read
-    inside the kernel, which also counts the other threads of its
-    multiprocessor.
-  - A placement that copies its operands to local arrays costs 1.0 to
-    2.0 times more when they come from the batch than from a table
-    that stays in the cache. The ratio follows the local memory of
-    the resident threads against the cache of the device, not N: 1.0
-    below 30 MB, 2.0 at 47 MB, 1.2 at 277 MB, for a cache of 67 MB.
-    The stream of the batch evicts the local arrays.
-  - On GPU, with tables of one size, one system for every thread is
-    15 to 26 % faster from N = 4 to 8, 5 % at N = 16, and the same
-    from N = 24: the threads of a warp then follow one path. The same
-    32 systems in every warp stay within 5 % of a full table. At
-    N = 4 they move from -12 to +5 % with the 32 systems that are
-    drawn. The diversity inside a warp is what counts, and a table
-    keeps it.
-  - On CPU a system solved again and again is solved faster than a
-    new one: 5 to 12 % from N = 8 to 32, 41 % at N = 6, up to
-    3.2 times at N = 4, with a table of 4096 systems. The branch
-    predictor is the likely cause, not checked with a counter. The gap
-    depends on the processor and on the code that the compiler wrote.
-  - On CPU a batch streamed from memory costs as much as new systems
-    held in the cache of the core at N = 4, 3 % more at N = 6 and 8,
-    9 to 27 % more from N = 12 to 32.
-  - On CPU a table solved again at each sample is solved faster from
-    its third time: 34 to 54 % at N = 4, 18 % at N = 8, 4 to 10 %
-    from N = 12 to 24. With a new table at each sample the time is the
-    one of new systems, and the samples agree within 1 %.
-  - On CPU the frequency of the cores follows the load. On the
-    workstation (driver `amd-pstate-epp`, governor `powersave`) the
-    cores start near 3.3 GHz for a maximum of 5.2 GHz, and a program
-    runs 25 % slower during its first second.
-  - On GPU a launch on a table that the device never read lasts as
-    long as the next launch on the same table: the medians agree
-    within 0.5 %. One warm-up launch per kernel is enough. A batch
-    solved in place lasts the same whether it holds copies of the
-    table or systems all different, within 1.5 %.
-  - On the workstation one launch out of eight lasts 20 to 25 % more,
-    with the desktop on the same device and its clocks not locked. Its
-    clock went from 360 MHz at rest to 2617 MHz under load, for a
-    maximum of 3090 MHz.
-  - On GPU a table of 2 to 3 MiB lasts as long as a table within
-    1 MiB up to N = 12, 1 to 2 % more at N = 16 and 24 in `double`,
-    5 % more at N = 16 in `float`.
-  - On GPU the time follows the interchanges of the systems. Against
-    systems without any, systems with one interchange out of the tile
-    take 5 to 11 % more, and systems with interchanges everywhere 10
-    to 18 % more (N = 8 and 12).
-  - On a set that mixes them, 60, 30 and 10 %, the mean of 32 tables
-    is the same for tables of 64, 512 and 4096 systems, within 0.4 %.
-    From one table to the next the time moves by 3 % with tables of
-    64, against 1 to 2 % for one table launched again. With tables of
-    512 it moves as one table launched again.
-  - A larger table costs time, dense systems, against the table
-    within 1 MiB. With 256 systems: under 2 % up to N = 64. With 512:
-    1 to 2 % at N = 16 and 24, 3 to 5 % at N = 32. With 1024: 3 % at
-    N = 16, 9 to 14 % at N = 32. With 4096: 11 to 18 % from N = 16.
-    With 16 384: 17 to 59 %.
-
-  Proposed, not decided: two kinds of harness. The solver alone, on
-  synthetic sets, as the usual benchmarks of linear algebra. The
-  solver inside a kernel of constitutive law: the kernel reads its
-  state in memory and builds its operands in the thread, as MFront
-  does, and nothing is isolated.
-
-  For the solver alone, proposed. Only the floor of 256 systems is
-  agreed (2026-12-21). The rule:
-  - A sample is one table: K different systems of the set, the most
-    within 1 MiB, a power of two, 256 at least: 8 warps of 32, 4
-    wavefronts of 64. A launch then holds enough different warps for
-    a set that mixes pivoting behaviours. The next sample takes the
-    next K systems. Every backend solves the same table for the same
-    sample: the systems are the same on CPU and on GPU, and their
-    solutions compare one to one. A system depends on its set and on
-    its rank only.
-  - On GPU the threads of a launch share the table: thread i takes
-    system i modulo K, so the 32 threads of a warp and the 64 of a
-    wavefront hold different systems. The table changes at each
-    sample, so the samples see different warps. A placement that
-    copies reads the table. A placement solved in place gets a batch
-    filled with copies of the table and streams it, which is its use.
-    Each system is solved thousands of times, to fill whole waves
-    (N35).
-  - On CPU every thread solves the table once: a core never solves a
-    system twice. The thread copies a window, a quarter of its share
-    of the second-level cache, to its own buffer outside its clock,
-    then solves it in place inside it. The share is the cache divided
-    by the measured cores that use it: some cores have their own,
-    others share one. A sample lasts 0.1 to 0.6 ms per thread, and
-    more samples make up for it. This would replace the 12 500
-    systems per thread of N34.
-  - The counts differ from one backend to the other. The records give
-    the time per system and the systems per second.
-  - The rule holds at every N. In `double` the floor of 256 systems
-    applies from N = 22: 1.2 MiB at N = 24, 2.1 MiB at N = 32, 8.2 MiB
-    at N = 64, 32 MiB at N = 128. On CPU a window holds one system at
-    least.
-  - A measurement holds 32 samples at least, so 8192 different
-    systems at least, and its time is the mean of its samples.
-  - A batch holds less than 2^31 elements in each array: the strides
-    of the library are `int`.
-  - The record holds the number of functions of the library left out
-    of line in a cell, read in its object file.
-
-  What makes the rule hold on any machine:
-  - No rule depends on the name or the vendor of a machine. A size is
-    either read by the probe, or the same on every machine.
-  - The table is the same on every machine on purpose: it is the
-    data. On CPU no cache bounds the table, so a machine without a
-    device could not deduce it.
-  - 256 is a multiple of every warp width and of every AoSoA width:
-    a table is a whole number of warps and of AoSoA blocks on every
-    backend.
-  - On CPU the timed part works in the buffer of its thread, and each
-    thread solves the table: the number of cores, of sockets and of
-    memory nodes does not change a sample.
-  - The price of the table depends on the device: its cache against
-    the local memory of its resident threads. It is measured on one
-    device. A device whose second-level cache is split between dies
-    holds less per die: the probe compares the table with the smallest
-    level that a thread reads, and the record says when the table
-    exceeds a quarter of it.
-  - The floor of the batch (N35) is the same on every machine too. It
-    sets the batch on every device known in 2026: none has a cache
-    above 256 MiB.
-  - The factors, 16 times the cache and a quarter of it, were set on
-    one machine.
-  - What only sizes a run comes from the probe. The window of a CPU
-    thread is a quarter of its share of the second-level cache,
-    256 KiB when it cannot be read. The batch of a device follows the
-    last cache read, and 4 GiB at least: the property of CUDA, and on
-    an AMD device the topology of the kernel driver. That topology
-    lists the two levels of an integrated device. It is not checked
-    on a device with a third level. The warm-up ends on a stable
-    control time, not on a set duration.
-  - Nothing of this rule has run with HIP, nor on a second machine.
 
 ## 8. Proposed order of work
 
@@ -1000,4 +1078,5 @@ N35.
    characterisation of a set.
 7. Write the presets of the three machines.
 8. Only then, select and run a first campaign.
-9. Then the captured sets and the other families.
+9. Then the captured sets, the other families and the law harness
+   (N91).
