@@ -11,14 +11,16 @@
 /// compile-time solver, on caller-local arrays, under both row
 /// interchanges: an operand in memory is loaded before and stored after,
 /// and the row interchanges only decide what is stored. The suite locks
-/// three things, bit for bit.
+/// four things, bit for bit.
 ///
 /// Every entry point, under every residency of the matrix, of the pivots
 /// and of the right-hand sides (the operands in memory strided), leaves
 /// what the run-time solver leaves: verdict, out-of-tile count, pivot
-/// array, factors and solutions. Under the logical row interchanges the
-/// run-time solver runs the tiled elimination on its one tile: the
-/// rounding of the kernel is that of a matrix cut in tiles. The entry
+/// array, factors and solutions. The run-time solver eliminates the tile
+/// in place with loops over a dimension known at run time, the rows
+/// exchanged under the physical row interchanges and reached through the
+/// permutation under the logical ones: another writing of the same
+/// operations in the same order. The entry
 /// points are solve, solve_inplace, solve_multirhs,
 /// solve_inplace_multirhs, factorize alone and with its fused first
 /// stage, and after factorize every substitution: substitute,
@@ -34,7 +36,15 @@
 ///
 /// A singular matrix of finite entries (a zero column, a null matrix, two
 /// equal rows) gets the verdict of the run-time solver on every entry
-/// point that factors.
+/// point that factors, and a refused solve leaves what the run-time
+/// solver leaves: count, pivot array, matrix and right-hand sides.
+///
+/// The kernel gives the values of the tiled elimination, which runs on no
+/// single tile: the matrix is also solved as the leading tile of
+/// diag(A, 1), one unknown more, cut in tiles of N. Verdict, count,
+/// pivots, factors and solution are those of the kernel, under both row
+/// interchanges, on plain, weak and dominant entries, on columns whose
+/// largest entries tie, and on a pivot under the singularity floor.
 ///
 /// The suite covers both layouts, both schedules, a relative pivot
 /// threshold, tiles of the dimension and larger ones, float and double,
@@ -44,6 +54,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <utility>
 
 #include <tdls/tdls.hpp>
 
@@ -197,7 +209,10 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
     constexpr std::size_t sc = internal_rhs ? static_cast<std::size_t>(N) : column_stride<N>;
     constexpr int WC         = canonical_columns<N>;
     T A[N * N * matrix_stride]{};
-    int piv[N * pivot_stride]{};
+    int piv[N * pivot_stride];
+    // Every pivot entry starts from the last row: a valid index, wrong
+    // wherever the solver would fail to write it.
+    std::fill_n(piv, N * pivot_stride, N - 1);
     T b[W * column_stride<N>]{};
     T x[W * column_stride<N>]{};
     for (int k = 0; k < N * N; ++k)
@@ -302,6 +317,7 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
     constexpr int WC = canonical_columns<N>;
     Outcome<T, N> out;
     T b[W * N];
+    std::fill_n(out.piv, N, N - 1); // as in run_static
     std::copy_n(A0, N * N, out.A);
     std::copy_n(b0, W * N, b);
     if (in_place(entry)) std::copy_n(b0, W * N, out.x);
@@ -361,7 +377,8 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
     return out;
 }
 
-/// \brief Checks that the two solvers left the same bits.
+/// \brief Checks that the two solvers left the same bits, after a
+/// refused solve too.
 /// \tparam T scalar type
 /// \tparam N dimension
 /// \param[in] kernel  outcome of the compile-time solver
@@ -371,12 +388,11 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
 template<typename T, int N>
 bool same(const Outcome<T, N>& kernel, const Outcome<T, N>& runtime, const int width) {
     TDLS_CHECK(kernel.ok == runtime.ok);
-    if (!kernel.ok || !runtime.ok) return false;
     TDLS_CHECK(kernel.oot == runtime.oot);
     TDLS_CHECK_BITWISE(kernel.piv, runtime.piv, static_cast<std::size_t>(N));
     TDLS_CHECK_BITWISE(kernel.A, runtime.A, static_cast<std::size_t>(N) * N);
     TDLS_CHECK_BITWISE(kernel.x, runtime.x, static_cast<std::size_t>(width) * N);
-    return true;
+    return kernel.ok && runtime.ok;
 }
 
 /// \brief Checks that the two row interchanges agree on one call: the
@@ -515,7 +531,8 @@ void every_residency(const std::uint64_t seed) {
 /// matrix, refused by both solvers, and two equal rows, which rounding
 /// may leave solvable. The verdict of the kernel is the one of the
 /// run-time solver, under both row interchanges and on every entry point
-/// that factors; a solved system agrees bit for bit.
+/// that factors; what the two solvers leave agrees bit for bit, the solve
+/// refused or not.
 /// \tparam T               scalar type
 /// \tparam N               dimension, at least 2
 /// \tparam Config          configuration (logical row interchanges)
@@ -562,6 +579,109 @@ void singular_case(const std::uint64_t seed) {
     }
     // Floor: the zero columns and the null matrices, on six entry points.
     TDLS_CHECK(refused >= 6 * 2 * (count / 3));
+}
+
+/// \brief Solves one system by the kernel and as the leading tile of
+/// diag(A, 1), a matrix of N + 1 unknowns that the same configuration
+/// cuts in tiles of N. The zeros around the tile add nothing to its rows:
+/// the tiled elimination must leave there the verdict, the count, the
+/// pivots, the factors and the solution of the kernel, bit for bit.
+/// \tparam T      scalar type
+/// \tparam N      dimension
+/// \tparam Config configuration, its tile size N
+/// \param[in] A0 matrix
+/// \param[in] b0 right-hand side
+/// \return whether the system was solved
+template<typename T, int N, tdls::TiledLUppConfig<T> Config>
+bool as_leading_tile(const T* const A0, const T* const b0) {
+    static_assert(Config.tile_size == N, "the larger matrix must be cut in tiles of N");
+    constexpr int M = N + 1;
+    using Tiled     = tdls::TiledLUppSolverStatic<T, M, Config>;
+    T columns_b[W * N]{};
+    std::copy_n(b0, N, columns_b);
+    const auto kernel = run_static<T, N, Config, true, true, true, 0>(Entry::solve, A0, columns_b);
+    T A[M * M]{};
+    T b[M]{};
+    T x[M]{};
+    int piv[M];
+    std::fill_n(piv, M, N);
+    for (int i = 0; i < N; ++i) {
+        std::copy_n(A0 + i * N, N, A + i * M);
+        b[i] = b0[i];
+    }
+    A[N * M + N]  = T(1);
+    b[N]          = T(0.5);
+    int oot       = -1;
+    const bool ok = Tiled::template solve<true, true, true>(A, 1, piv, 1, b, x, 1, oot);
+    TDLS_CHECK(ok == kernel.ok);
+    if (!ok || !kernel.ok) return false;
+    TDLS_CHECK(oot == kernel.oot);
+    TDLS_CHECK_BITWISE(piv, kernel.piv, static_cast<std::size_t>(N));
+    TDLS_CHECK(piv[N] == N);
+    for (int i = 0; i < N; ++i)
+        TDLS_CHECK_BITWISE(A + i * M, kernel.A + i * N, static_cast<std::size_t>(N));
+    TDLS_CHECK_BITWISE(x, kernel.x, static_cast<std::size_t>(N));
+    return true;
+}
+
+/// \brief The kernel against the tiled elimination (as_leading_tile),
+/// under both row interchanges, on five batches: plain entries, entries
+/// that make every pivot weak, rows that stay in place, small integers
+/// whose largest entries tie in a column, and matrices whose last pivot
+/// sits under the singularity floor.
+/// \tparam T      scalar type
+/// \tparam N      dimension
+/// \tparam Config configuration (logical row interchanges), its tile size N
+/// \param[in] seed generator seed
+template<typename T, int N, tdls::TiledLUppConfig<T> Config>
+void tiled_case(const std::uint64_t seed) {
+    constexpr int count     = 40;
+    constexpr auto Physical = physical(Config);
+    const auto plain        = tdls_tests::make_batch<T>(N, count, seed, 0.5);
+    const auto weak         = tdls_tests::make_batch<T>(N, count, seed + 1, 5e-10);
+    auto dominant           = tdls_tests::make_batch<T>(N, count, seed + 2, 0.5);
+    auto ties               = tdls_tests::make_batch<T>(N, count, seed + 3, 0.5);
+    auto floored            = tdls_tests::make_batch<T>(N, count, seed + 4, 0.5);
+    int tied                = 0;
+    for (int s = 0; s < count; ++s) {
+        for (int i = 0; i < N; ++i)
+            dominant.matrix(s)[i * N + i] += static_cast<T>(4 * N);
+        // Entries of magnitude 1 or 2: the largest of a column is rarely alone.
+        T* const E = ties.matrix(s);
+        for (int k = 0; k < N * N; ++k)
+            E[k] = (E[k] < T(0) ? T(-1) : T(1)) * (E[k] * E[k] < T(0.0625) ? T(1) : T(2));
+        T largest   = T(0);
+        int holders = 0;
+        for (int i = 0; i < N; ++i) {
+            const T a = E[i * N] < T(0) ? -E[i * N] : E[i * N];
+            holders   = a > largest ? 1 : holders + (a == largest ? 1 : 0);
+            largest   = a > largest ? a : largest;
+        }
+        tied += holders > 1 ? 1 : 0;
+        // The identity, its last entry half the smallest normal number.
+        T* const F = floored.matrix(s);
+        std::fill_n(F, N * N, T(0));
+        for (int i = 0; i < N; ++i)
+            F[i * N + i] = T(1);
+        F[N * N - 1] = std::numeric_limits<T>::min() / T(2);
+    }
+    int solved_ties = 0;
+    for (int s = 0; s < count; ++s) {
+        for (const tdls_tests::SystemBatch<T>* const batch :
+             {&plain, &weak, &std::as_const(dominant)}) {
+            TDLS_CHECK((as_leading_tile<T, N, Config>(batch->matrix(s), batch->rhs(s))));
+            TDLS_CHECK((as_leading_tile<T, N, Physical>(batch->matrix(s), batch->rhs(s))));
+        }
+        const bool logical = as_leading_tile<T, N, Config>(ties.matrix(s), ties.rhs(s));
+        TDLS_CHECK((as_leading_tile<T, N, Physical>(ties.matrix(s), ties.rhs(s))) == logical);
+        solved_ties += logical ? 1 : 0;
+        TDLS_CHECK(!(as_leading_tile<T, N, Config>(floored.matrix(s), floored.rhs(s))));
+        TDLS_CHECK(!(as_leading_tile<T, N, Physical>(floored.matrix(s), floored.rhs(s))));
+    }
+    // Floors: ties in the first column of a quarter of the matrices of
+    // more than one unknown, and half of these matrices solved.
+    TDLS_CHECK(N == 1 || tied >= count / 4);
+    TDLS_CHECK(solved_ties >= count / 2);
 }
 
 /// \brief Compile-time certificate: a caller-local system whose first two
@@ -653,6 +773,21 @@ TDLS_TEST_CASE("tiledlupp/single_tile/singular") {
                   false, false>(171020);
     singular_case<float, 3, one_tile<float>(3, Schedule::RightLooking, MatrixLayout::ColMajor),
                   false, true, true>(171030);
+}
+TDLS_TEST_CASE("tiledlupp/single_tile/tiled") {
+    tiled_case<double, 4, one_tile<double>(4, Schedule::RightLooking, MatrixLayout::RowMajor)>(
+        171100);
+    tiled_case<double, 4, one_tile<double>(4, Schedule::LeftLooking, MatrixLayout::ColMajor)>(
+        171110);
+    tiled_case<double, 6,
+               one_tile<double>(6, Schedule::RightLooking, MatrixLayout::ColMajor, 0.01)>(171120);
+    tiled_case<double, 5, one_tile<double>(5, Schedule::LeftLooking, MatrixLayout::RowMajor, 0.01)>(
+        171130);
+    tiled_case<float, 3, one_tile<float>(3, Schedule::RightLooking, MatrixLayout::ColMajor)>(
+        171140);
+    tiled_case<float, 2, one_tile<float>(2, Schedule::LeftLooking, MatrixLayout::RowMajor)>(171150);
+    tiled_case<double, 1, one_tile<double>(1, Schedule::RightLooking, MatrixLayout::RowMajor)>(
+        171160);
 }
 
 TDLS_TEST_MAIN

@@ -108,8 +108,9 @@ struct TiledLUppConfig {
     /// N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the caller keeps
     /// alive. Beyond it, the compiler spills the matrix, and smaller tiles
     /// keep only the working tiles in registers. The run-time solver
-    /// eliminates a single tile in place under Physical and by the tiled
-    /// elimination under Logical, with the same values.
+    /// eliminates a single tile in place under both values, with the same
+    /// operations: Physical exchanges the rows, Logical leaves them where
+    /// they are and reaches them through the permutation.
     ///
     /// Auto is rejected at compile time: it is the default of the blocks of
     /// ArrowheadLUpp only (ArrowheadLUppConfig::block_row_interchange),

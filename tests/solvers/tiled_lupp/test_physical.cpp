@@ -543,7 +543,7 @@ void singular_case(const int zero, std::mt19937_64& g, Tally& tally) {
 
 /// \brief Checks one matrix of n unknowns on the runtime solver alone:
 /// physical against logical, bitwise, the matrix cut in tiles or a single
-/// tile (n <= tile_size), which the physical scheme eliminates in place.
+/// tile (n <= tile_size), which both schemes eliminate in place.
 /// \tparam T  scalar type
 /// \tparam lc logical configuration
 /// \param[in]     n      dimension

@@ -1778,7 +1778,7 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr int
     physical_factor(const Sizes& z, const Offsets& o, T* TDLS_RESTRICT work, const int work_stride,
                     int* TDLS_RESTRICT piv, const int piv_stride) noexcept {
-        return PhysicalBlockSolver::physical_factorize_checked(
+        return PhysicalBlockSolver::one_tile_factorize_checked(
             z.S, work + TDLS_STRIDED(o.Dl, work_stride), work_stride, piv, piv_stride,
             condensation_pivot_threshold);
     }
@@ -1808,10 +1808,10 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         const T* TDLS_RESTRICT F = work + TDLS_STRIDED(o.Dl, work_stride);
         T* TDLS_RESTRICT W       = work + TDLS_STRIDED(o.W, work_stride);
         const std::size_t cs     = TDLS_STRIDED(S, work_stride);
-        PhysicalBlockSolver::physical_forward(S, w, F, work_stride, piv, piv_stride, W, work_stride,
+        PhysicalBlockSolver::one_tile_forward(S, w, F, work_stride, piv, piv_stride, W, work_stride,
                                               cs);
         if (col || backward)
-            PhysicalBlockSolver::physical_backward(S, w, F, work_stride, piv, piv_stride, W,
+            PhysicalBlockSolver::one_tile_backward(S, w, F, work_stride, piv, piv_stride, W,
                                                    work_stride, cs);
     }
 

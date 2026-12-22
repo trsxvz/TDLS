@@ -72,8 +72,10 @@ the API may change between minor versions.
   loaded before and stored after. The two values then differ in what is
   stored only, and the factors and the solutions are those of the tiled
   elimination over that tile, bit for bit. For small systems: the
-  matrix must fit in the registers of a thread. Both solvers, bitwise
-  identical to each other.
+  matrix must fit in the registers of a thread. The runtime solver
+  eliminates a single tile in place under both values, the rows
+  exchanged under `Physical` and reached through the permutation under
+  `Logical`. Both solvers, bitwise identical to each other.
 - `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
   one of another instantiation. The entry points of
   TiledLUppSolverDynamic that test the dimension against the tile size
@@ -206,8 +208,23 @@ the API may change between minor versions.
   This path is also that of the border systems of ArrowheadLUpp that
   fit in one tile, of its blocks under
   `block_row_interchange = Logical` that fit in one tile, and of the
-  TFEL adaptors on matrices of at most `tile_size` unknowns. The
-  runtime solver keeps the tiled elimination, with the same values.
+  TFEL adaptors on matrices of at most `tile_size` unknowns.
+- TiledLUpp, runtime solver: under the logical row interchanges, a
+  single tile is eliminated in place by the routines of the physical
+  ones, the rows reached through the permutation instead of exchanged;
+  it went through the tiled elimination before. On a solvable matrix
+  the values do not change. After a singular verdict on a matrix of
+  finite entries, both solvers now leave the same matrix, pivot array,
+  count and right-hand sides, under both row interchanges. Measured on
+  CPU, float and double, N = 3 to 12, every operand in memory: with
+  GCC 14, the solve is 1.8 to 1.9 times faster on average, the
+  factorization 2.2 times and the substitution 1.15 to 1.2 times; with
+  Clang 22, 1.8 to 2.2 times, 2.2 to 2.6 times and 1.35 to 2.3 times;
+  no case is slower, and the physical row interchanges keep their
+  time. Not timed on GPU. This
+  path is also that of the runtime ArrowheadLUpp solver for a border
+  system that fits in one tile and for its blocks under
+  `block_row_interchange = Logical` that fit in one tile.
 - Breaking: by default (`block_row_interchange = Auto`), the blocks of
   ArrowheadLUpp that fit in registers are eliminated there, with the
   pivots of one tile of the size of the block: the solutions of small
