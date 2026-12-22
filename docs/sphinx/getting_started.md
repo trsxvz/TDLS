@@ -4,13 +4,15 @@
 
 Only a C++20 compiler is mandatory: the library itself has no
 dependency. The oldest releases known to compile the headers are GCC
-10, Clang 12, Visual Studio 2019 16.11, CUDA 12.0 and ROCm 5.3. Of
-these, CUDA 12.0 is not supported, CUDA 12.1 is: in a template, the
-host code of nvcc 12.0 loses the designated initializers of a
-configuration that follow a skipped member, and the host and the
-device then run two configurations, without a message. On NVIDIA GPUs,
-the barrier that CooperativeLUpp deduces for a group of threads needs
-sm_70 or newer.
+10, Clang 12, Visual Studio 2019 16.11, CUDA 12.3 and ROCm 5.3. The
+CUDA releases before 12.3 are not supported. In a template, the host
+code of nvcc 12.0 loses the designated initializers of a configuration
+that follow a skipped member, and the host and the device then run two
+configurations, without a message. nvcc 12.1 does not match the partial
+specializations that hold the body of a solver, and the host code of
+nvcc 12.2 loses template arguments of that base class: neither builds
+the solvers. On NVIDIA GPUs, the barrier that CooperativeLUpp deduces
+for a group of threads needs sm_70 or newer.
 Adding the source tree to a CMake project, installing it, and building
 the tests and examples need CMake 3.21 or newer.
 Running every example additionally needs an OpenMP runtime, oneTBB or

@@ -360,12 +360,15 @@ jobs:
     # host compiler together, and the CPU suites run in it as usual.
     # CUDA 12.0 is left out: in a template, the host code of its nvcc
     # loses the designated initializers that follow a skipped member.
+    # CUDA 12.1 and 12.2 are left out too: nvcc 12.1 does not match the
+    # partial specializations that hold the body of a solver, and the
+    # host code of nvcc 12.2 loses template arguments of that base class.
     # The image comes from the registry of NVIDIA: the same image as on
     # Docker Hub, same digest, without its limit on anonymous pulls,
     # which the shared addresses of the runners reach.
-    name: gpu examples build only (nvcc 12.1, gcc 11)
+    name: gpu examples build only (nvcc 12.3, gcc 11)
     runs-on: ubuntu-latest
-    container: nvcr.io/nvidia/cuda:12.1.0-devel-ubuntu22.04
+    container: nvcr.io/nvidia/cuda:12.3.0-devel-ubuntu22.04
     steps:
       - name: Install cmake and git
         # The CMake of Ubuntu 22.04 (3.22) predates CUDA 12: this job

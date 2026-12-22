@@ -146,11 +146,14 @@ the API may change between minor versions.
   pivots of one tile of the size of the block: the solutions of small
   blocks move by rounding errors from those of 0.3.0, and blocks that
   pivot are refused less often.
-- Breaking: the oldest CUDA release supported is 12.1 (12.0 before). In
+- Breaking: the oldest CUDA release supported is 12.3 (12.0 before). In
   a template, the host code of nvcc 12.0 loses the designated
   initializers of a configuration that follow a skipped member: the
   host and the device then run two configurations, without a message.
-  nvcc 12.1 keeps them.
+  nvcc 12.1 does not match the partial specializations that hold the
+  body of a solver, and the host code of nvcc 12.2 loses template
+  arguments of that base class: neither builds the solvers. nvcc 12.3
+  has none of these defects.
 
 ### Fixed
 
