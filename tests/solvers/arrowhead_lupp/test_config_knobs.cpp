@@ -35,6 +35,15 @@
 
 #include <tdls/tdls.hpp>
 
+// Under inline_functions = Forced the whole solve is inlined into the
+// functions of this file, and clang 12 reports there, through
+// -Wpass-failed, a forced unrolling that it could not perform (the
+// multiplier pass): a failed performance hint, out of reach of the
+// suppression scoped to the TDLS headers.
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wpass-failed"
+#endif
+
 #include "arrowhead_problems.hpp"
 #include "harness.hpp"
 #include "reference_lu.hpp"
