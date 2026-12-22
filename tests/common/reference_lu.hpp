@@ -19,9 +19,9 @@
 /// comparable with the TiledLUpp solvers; the anchor metric is the normwise
 /// backward error below.
 ///
-/// The singularity criterion mirrors the TiledLUpp solvers (best pivot below
-/// numeric_limits::min(), i.e. zero or subnormal) so that verdicts can be
-/// compared exactly.
+/// The singularity criterion mirrors the TiledLUpp solvers (best pivot not
+/// reaching numeric_limits::min(): zero, subnormal or NaN) so that verdicts
+/// can be compared exactly.
 
 
 
@@ -54,7 +54,7 @@ template<typename T>
                 best_row = i;
             }
         }
-        if (best < std::numeric_limits<T>::min()) return false;
+        if (!(best >= std::numeric_limits<T>::min())) return false;
         piv[k] = best_row;
         if (best_row != k) {
             for (int j = 0; j < n; ++j) {

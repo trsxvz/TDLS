@@ -243,9 +243,9 @@
 ///     keeps the choice of MAGMA and LAPACK, a smaller value keeps the
 ///     row in place more often, and the pivots and the results then
 ///     differ.
-///   - A pivot below Config.singular_floor is singular, instead of an
-///     exactly zero one. The default floor only adds the subnormal pivots,
-///     the criterion of every TDLS solver.
+///   - A pivot that does not reach Config.singular_floor is singular,
+///     instead of an exactly zero one. The default floor adds the
+///     subnormal pivots and the NaN, the criterion of every TDLS solver.
 ///   - Real scalar types: the magnitude of the pivot search is the
 ///     absolute value, as in the real-precision variants of MAGMA.
 

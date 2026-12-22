@@ -333,14 +333,16 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
 
     /// \brief Relative threshold of the pivot choice: whether the row in
     /// place keeps the pivot (see
-    /// CooperativeLUppConfig::relative_pivot_threshold).
+    /// CooperativeLUppConfig::relative_pivot_threshold). A NaN in place
+    /// keeps it: the search has no other pivot to give, since a NaN in
+    /// place stops it, and the test of the floor then refuses the column.
     /// \param[in] in_place   magnitude of the row in place in the column
     /// \param[in] column_max largest magnitude of the column
     /// \return true when the row in place keeps the pivot
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     keeps_pivot(const T in_place, const T column_max) noexcept {
         const T bound = relative_pivot_threshold * column_max;
-        return in_place >= (bound > singular_floor ? bound : singular_floor);
+        return !(in_place < (bound > singular_floor ? bound : singular_floor));
     }
 
     /// \brief One column of the factorization under logical row
@@ -368,7 +370,7 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
     /// \param[in]     sx    workspace: pivot row
     /// \param[in]     dsx   workspace: magnitudes of the column
     /// \param[in,out] linfo 0, or 1 + the first column whose best pivot
-    ///                fell below singular_floor
+    ///                did not reach singular_floor
     /// \param[in]     sync  barrier of the group
     TDLS_EXEC_CHECK_DISABLE
     template<bool fuse_rhs, typename Sync>
@@ -401,7 +403,8 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
         if constexpr (relative_pivot_threshold < T(1)) {
             if (keeps_pivot(dsx[i], rx_abs_max)) max_id = i;
         }
-        const bool zero_pivot = (rx_abs_max < singular_floor);
+        // The pivot must reach the floor, which a NaN never does.
+        const bool zero_pivot = !(rx_abs_max >= singular_floor);
         linfo                 = (zero_pivot && linfo == 0) ? (i + 1) : linfo;
         const T update        = zero_pivot ? T(0) : T(1);
 
@@ -680,7 +683,7 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
     /// \param[in,out] origin original index of the row held by each slot
     /// \param[in]     work   workspace of the group
     /// \param[in,out] linfo  0, or 1 + the first column whose best pivot
-    ///                fell below singular_floor
+    ///                did not reach singular_floor
     /// \param[in]     sync   barrier of the group
     TDLS_EXEC_CHECK_DISABLE
     template<bool fuse_rhs, typename Sync>
@@ -744,7 +747,8 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
                 if (candidate[t] == rx_abs_max && pos < max_id) max_id = pos;
             }
         }
-        const bool zero_pivot = (rx_abs_max < singular_floor);
+        // The pivot must reach the floor, which a NaN never does.
+        const bool zero_pivot = !(rx_abs_max >= singular_floor);
         linfo                 = (zero_pivot && linfo == 0) ? (i + 1) : linfo;
 
         // The owner of position i publishes its row whole, from a slot
@@ -822,7 +826,7 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
     ///                initialized by init_piv
     /// \param[in]     work workspace of the group
     /// \param[in]     sync barrier of the group
-    /// \return 0, or 1 + the first column whose best pivot fell below
+    /// \return 0, or 1 + the first column whose best pivot did not reach
     ///         singular_floor (MAGMA's linfo)
     TDLS_EXEC_CHECK_DISABLE
     template<bool fuse_rhs, typename Sync>

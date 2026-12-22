@@ -2240,8 +2240,8 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     /// every index is known at compile time and F stays in registers.
     /// \param[in,out] F the block on entry, its factors on exit
     /// \param[out]    p the interchanges
-    /// \return 0 when L passes the check, 1 when it fails it, 2 when a
-    ///         column has no candidate above the singularity floor of
+    /// \return 0 when L passes the check, 1 when it fails it, 2 when no
+    ///         candidate of a column reaches the singularity floor of
     ///         TiledLUpp (BlockSolver::singular_floor)
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr int
     register_factor(T* TDLS_RESTRICT F, int* TDLS_RESTRICT p) noexcept {
@@ -2546,15 +2546,16 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     /// \param[in,out] rb             its right-hand sides (column m at m * B),
     ///                               the final ones on exit
     /// \param[in]     singular_floor the singularity floor of the block solver
-    ///                               (BlockSolver::singular_floor): a smaller
-    ///                               pivot, zero or subnormal, is singular, and
-    ///                               its reciprocal could overflow. An argument
+    ///                               (BlockSolver::singular_floor): a pivot
+    ///                               that does not reach it, zero, subnormal
+    ///                               or a NaN, is singular, and the reciprocal
+    ///                               of a small one could overflow. An argument
     ///                               rather than a constant: hoisted as a
     ///                               constant, it makes the AMDGPU backend of
     ///                               LLVM 15 (ROCm 5.3) fail with "unhandled
     ///                               SGPR spill to memory"
-    /// \return false when a column of a refused block has no nonzero
-    ///         candidate: the matrix is singular
+    /// \return false when no candidate of a column of a refused block
+    ///         reaches the floor: the matrix is singular
     template<int nc, bool canonical, bool internal_rhs, bool internal_work, bool internal_matrix,
              int A_static_stride = dynamic_stride, int work_static_stride = dynamic_stride,
              int rhs_static_stride = dynamic_stride>

@@ -412,8 +412,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         } else if (ke < tile_size) {
             // Trailing tile: no rows below to recover from. Diagnostic
             // order: singularity verdict first, then count the weak pivot
-            // (full tiles count before the verdict).
-            if (best < singular_floor) return false;
+            // (full tiles count before the verdict). The verdict asks the
+            // pivot to reach the floor, which a NaN never does.
+            if (!(best >= singular_floor)) return false;
             if constexpr (oot_diagnostics) ++oot_count;
             piv_row = k0 + best_r;
         } else {
@@ -466,7 +467,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                     if (v >= oot_pivot_threshold) break;
             }
 
-            if (gbest < singular_floor) return false;
+            // The pivot must reach the floor, which a NaN never does.
+            if (!(gbest >= singular_floor)) return false;
             piv_row = gbest_row;
         }
 

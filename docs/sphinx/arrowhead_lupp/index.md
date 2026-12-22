@@ -70,15 +70,15 @@ the workspace of the caller. The pivots are chosen over the $S$ rows of
 the block and the $B$ border rows, a row of the block preferred when it
 reaches `condensation_pivot_threshold` times the largest candidate. A
 border row may take a pivot; a row of the block then takes its place in
-the border, which keeps $B$ rows. A column whose largest candidate is
-zero or subnormal, below the `singular_floor` of TiledLUpp, makes the
-matrix singular, as in TiledLUpp; a row of the block below that floor
-is never preferred. A refused block never makes the solve fail: the
-solver succeeds whenever the whole matrix is invertible, rounding
-aside, and returns `false` on a singular matrix. The compile-time
-solver touches the workspace only when blocks are refused, in this
-pass and in their recovery; the runtime solver keeps all its
-temporaries there.
+the border, which keeps $B$ rows. A column without a candidate that
+reaches the `singular_floor` of TiledLUpp (each one is zero, subnormal
+or a NaN) makes the matrix singular, as in TiledLUpp; a row of the
+block below that floor is never preferred. A refused block never makes
+the solve fail: the solver succeeds whenever the whole matrix is
+invertible, rounding aside, and returns `false` on a singular matrix.
+The compile-time solver touches the workspace only when blocks are
+refused, in this pass and in their recovery; the runtime solver keeps
+all its temporaries there.
 
 **The recovery.** The border system solved, the blocks are recovered,
 the last one first. The condensation left their recovery data in place
@@ -89,9 +89,16 @@ the upper triangle of $D_k$.
 
 The solver reads the entries of the pattern only: the zeros outside the
 blocks are never read and need not be stored (see the storages below).
-Like TiledLUpp, it does not detect non-finite entries: they spread to
-the solution. A non-finite multiplier fails the pivot check, and its
-block goes to the second pass. On
+Like TiledLUpp, it refuses a NaN pivot: a multiplier that is a NaN
+fails the pivot check, its block goes to the second pass, and no pivot
+that is a NaN reaches `singular_floor`, there or in the border system.
+A matrix that holds a NaN is then declared singular, with one
+exception. The second pass skips a row whose multiplier is exactly
+zero, so a NaN of a pivot row does not spread to that row: when no
+other row carries it to a pivot, the solver returns `true` and the
+unknowns of that block are NaN. Infinite entries are not looked for:
+one is refused only when the elimination makes a NaN pivot of it. The
+verdict on a NaN needs IEEE comparisons, as for TiledLUpp. On
 exit, y holds the solution and A the recovery data (see above), with
 the Schur complement in its coupled border rows under
 `schur_in_place`; the other entries of A are only read.

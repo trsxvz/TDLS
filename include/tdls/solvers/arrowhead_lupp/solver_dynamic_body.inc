@@ -2107,8 +2107,8 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of y
     /// \param[in]     xcol_stride element stride between columns of y
     /// \param[in]     nrhs        number of right-hand sides when NC is 0
-    /// \return false when a column of a refused block has no nonzero
-    ///         candidate: the matrix is singular
+    /// \return false when no candidate of a column of a refused block
+    ///         reaches the floor: the matrix is singular
     template<int NC, bool canonical>
     TDLS_HOST_DEVICE TDLS_NO_INLINE static constexpr bool
     second_pass(const ArrowheadShape& shape, const Sizes& z, const Offsets& o, T* TDLS_RESTRICT A,

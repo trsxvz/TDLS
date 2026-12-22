@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -162,6 +163,73 @@ void subnormal_cases() {
     check_problem<shape, diag, col>(uncoupled, true, -1);
 }
 
+/// \brief A NaN at every entry of the pattern in turn, in a diagonal
+/// block, a coupling or the border block, of a matrix that both solvers
+/// accept without it: no pivot that is a NaN reaches the singular floor,
+/// in the blocks, in the second pass or in the border system, and both
+/// solvers refuse the matrix, as the reference does. The blocks are
+/// dominant and every entry of the pattern is nonzero: no multiplier of
+/// the second pass is exactly zero, so no row is skipped there (see the
+/// file documentation of the solver).
+/// \tparam Shape       shape
+/// \tparam diag        diagonal coupling (and pattern)
+/// \tparam col         column-major layout
+/// \tparam interchange row interchanges of the blocks
+/// \param[in] seed generator seed
+template<ArrowheadShape Shape, bool diag, bool col, tdls::RowInterchange interchange>
+void nan_cases(const std::uint64_t seed) {
+    constexpr auto config = [] {
+        tdls::ArrowheadLUppConfig<double> c;
+        c.block_row_interchange = interchange;
+        c.coupling = diag ? tdls::ArrowheadCoupling::Diagonal : tdls::ArrowheadCoupling::Dense;
+        c.layout   = col ? tdls::MatrixLayout::ColMajor : tdls::MatrixLayout::RowMajor;
+        c.storage  = tdls::ArrowheadStorage::Packed;
+        return c;
+    }();
+    using Static  = tdls::ArrowheadLUppSolverStatic<double, Shape, config>;
+    using Dynamic = tdls::ArrowheadLUppSolverDynamic<double, config>;
+    const int n   = Shape.n();
+    std::vector<double> ws(Static::workspace_size),
+        wd(static_cast<std::size_t>(Dynamic::workspace_size(Shape))), xs(n), xd(n), xr(n);
+    std::vector<int> piv(static_cast<std::size_t>(Dynamic::pivot_size(Shape))), pivr(n);
+    auto p = tdls_tests::make_arrow_problem<double>(Shape, diag, tdls_tests::ArrowBlocks::Dominant,
+                                                    seed);
+    {
+        auto Ms                    = tdls_tests::store_arrow<typename Static::storage_map>(p);
+        auto Md                    = Ms;
+        const bool accepted_static = Static::template solve<true, true, true>(
+            Ms.data(), 1, ws.data(), 1, p.b.data(), xs.data(), 1);
+        const bool accepted_dynamic = Dynamic::solve(Shape, Md.data(), 1, piv.data(), 1, wd.data(),
+                                                     1, p.b.data(), xd.data(), 1);
+        TDLS_CHECK(accepted_static);
+        TDLS_CHECK(accepted_dynamic);
+    }
+    int planted = 0;
+    for (double& entry : p.A) {
+        if (entry == 0.0) continue; // outside the pattern, never read
+        const double kept = entry;
+        entry             = std::numeric_limits<double>::quiet_NaN();
+        auto Ms           = tdls_tests::store_arrow<typename Static::storage_map>(p);
+        auto Md           = Ms;
+        auto Ar           = p.A;
+        const bool oks    = Static::template solve<true, true, true>(Ms.data(), 1, ws.data(), 1,
+                                                                     p.b.data(), xs.data(), 1);
+        const bool okd    = Dynamic::solve(Shape, Md.data(), 1, piv.data(), 1, wd.data(), 1,
+                                           p.b.data(), xd.data(), 1);
+        const bool okr =
+            tdls_tests::reference_solve(Ar.data(), pivr.data(), p.b.data(), xr.data(), n);
+        TDLS_CHECK(!oks);
+        TDLS_CHECK(!okd);
+        TDLS_CHECK(!okr);
+        entry = kept;
+        ++planted;
+    }
+    // The border block, then per block: the block, its column couplings
+    // and its row couplings.
+    const int B = Shape.border, S = Shape.block;
+    TDLS_CHECK(planted == B * B + Shape.blocks * (S * S + S * B + (diag ? S : B * S)));
+}
+
 } // namespace
 
 /// Emits the row-major and column-major cases of one shape and pattern.
@@ -190,6 +258,23 @@ TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/subnormal_pivots") {
     subnormal_cases<false, true>();
     subnormal_cases<true, false>();
     subnormal_cases<true, true>();
+}
+
+TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/nan_entry") {
+    constexpr auto logical  = tdls::RowInterchange::Logical;
+    constexpr auto physical = tdls::RowInterchange::Physical;
+    // Both couplings under both layouts and both row interchanges of the
+    // blocks, then blocks of two tiles.
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, logical>(1001200);
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical>(1001201);
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical>(1001210);
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, physical>(1001211);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical>(1001220);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, physical>(1001221);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, logical>(1001230);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical>(1001231);
+    nan_cases<ArrowheadShape{3, 6, 2, 0}, false, false, logical>(1001240);
+    nan_cases<ArrowheadShape{3, 6, 2, 0}, false, true, physical>(1001250);
 }
 
 TDLS_TEST_MAIN

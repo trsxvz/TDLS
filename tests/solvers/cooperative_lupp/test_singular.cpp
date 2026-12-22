@@ -6,20 +6,24 @@
 /// (see the LICENSE file). CEA may also distribute it under specific
 /// licensing conditions.
 ///
-/// The solver declares a matrix singular only when the best pivot of a
-/// column is zero or subnormal (below numeric_limits::min()), the
-/// criterion of the reference solver and of the TiledLUpp solvers. On a
-/// set of structurally singular constructions (zero column at several
-/// positions, zero row, all-zero matrix, fully subnormal matrix) and on a
-/// solvable extreme case (uniformly tiny but normal entries), the verdicts
-/// of solve(), solve_inplace() and factorize() of both solvers must match
-/// the reference and be uniform across the threads of the group, on the
-/// sequential path, on a full group and on a group with a mixed slot,
-/// under both row interchanges. The verdict is
-/// returned after a full sequence of barriers, never by an early exit, so
-/// every path also runs to completion on a singular matrix.
+/// The solver declares a matrix singular when the best pivot of a column
+/// does not reach the singularity floor (numeric_limits::min() by
+/// default: a zero or subnormal pivot), the criterion of the reference
+/// solver and of the TiledLUpp solvers. A NaN never reaches the floor, so
+/// a matrix that holds one is refused as well. On a set of structurally
+/// singular constructions (zero column at several positions, zero row,
+/// all-zero matrix, fully subnormal matrix), on a NaN planted at every
+/// position in turn and on a solvable extreme case (uniformly tiny but
+/// normal entries), the verdicts of solve(), solve_inplace() and
+/// factorize() of both solvers must match the reference and be uniform
+/// across the threads of the group, on the sequential path, on a full
+/// group and on a group with a mixed slot, under both row interchanges.
+/// The NaN is planted again under the threshold of LAPACK. The verdict is
+/// returned after a full sequence of barriers, never by an
+/// early exit, so every path also runs to completion on a singular matrix.
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -36,15 +40,22 @@ constexpr int N = 12;
 /// \brief Checks the verdicts of every path under one mapping.
 /// \tparam rows_per_thread rows held by each thread
 /// \tparam interchange     row interchanges
+/// \tparam lapack          relative_pivot_threshold of 1, the pivot choice
+///                         of LAPACK, instead of the default
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
-template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
+template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical,
+         bool lapack = false>
 void check_mapping(const double* A0, const double* b0, const bool solvable) {
-    constexpr auto config = tdls::CooperativeLUppConfig<double>{
-        .rows_per_thread = rows_per_thread,
-        .row_interchange = interchange,
-        .unroll_loops    = tdls_tests::test_unroll<N, rows_per_thread>};
+    constexpr auto config = [] {
+        tdls::CooperativeLUppConfig<double> c;
+        c.rows_per_thread = rows_per_thread;
+        c.row_interchange = interchange;
+        c.unroll_loops    = tdls_tests::test_unroll<N, rows_per_thread>;
+        if (lapack) c.relative_pivot_threshold = 1.0;
+        return c;
+    }();
     using Runner = tdls_tests::GroupRunner<double, N, config, false, false, false>;
     std::vector<double> A_out(N * N), x(N);
     std::vector<int> piv(N);
@@ -63,14 +74,22 @@ void check_mapping(const double* A0, const double* b0, const bool solvable) {
 /// one mapping.
 /// \tparam rows_per_thread rows held by each thread
 /// \tparam interchange     row interchanges
+/// \tparam lapack          relative_pivot_threshold of 1, the pivot choice
+///                         of LAPACK, instead of the default
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
-template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
+template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical,
+         bool lapack = false>
 void check_mapping_dynamic(const double* A0, const double* b0, const bool solvable) {
-    constexpr auto config = tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
-                                                                .row_interchange = interchange};
-    using Runner          = tdls_tests::DynamicGroupRunner<double, config>;
+    constexpr auto config = [] {
+        tdls::CooperativeLUppConfig<double> c;
+        c.rows_per_thread = rows_per_thread;
+        c.row_interchange = interchange;
+        if (lapack) c.relative_pivot_threshold = 1.0;
+        return c;
+    }();
+    using Runner = tdls_tests::DynamicGroupRunner<double, config>;
     std::vector<double> A_out(N * N), x(N);
     std::vector<int> piv(N);
     tdls_tests::for_paths<tdls_tests::Path::combined, tdls_tests::Path::fused,
@@ -86,20 +105,25 @@ void check_mapping_dynamic(const double* A0, const double* b0, const bool solvab
 
 /// \brief Runs every mapping of both solvers and the reference on one
 /// contiguous system and checks that every verdict matches the
-/// expectation.
+/// expectation: one thread for the whole system, four full threads and a
+/// group with a mixed slot, each under both row interchanges.
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
 void check_verdicts(const double* A0, const double* b0, const bool solvable) {
+    constexpr auto physical = tdls::RowInterchange::Physical;
     check_mapping<N>(A0, b0, solvable);
     check_mapping<3>(A0, b0, solvable);
     check_mapping<5>(A0, b0, solvable);
     check_mapping_dynamic<N>(A0, b0, solvable);
     check_mapping_dynamic<3>(A0, b0, solvable);
     check_mapping_dynamic<5>(A0, b0, solvable);
-    check_mapping<N, tdls::RowInterchange::Physical>(A0, b0, solvable);
-    check_mapping<5, tdls::RowInterchange::Physical>(A0, b0, solvable);
-    check_mapping_dynamic<3, tdls::RowInterchange::Physical>(A0, b0, solvable);
+    check_mapping<N, physical>(A0, b0, solvable);
+    check_mapping<3, physical>(A0, b0, solvable);
+    check_mapping<5, physical>(A0, b0, solvable);
+    check_mapping_dynamic<N, physical>(A0, b0, solvable);
+    check_mapping_dynamic<3, physical>(A0, b0, solvable);
+    check_mapping_dynamic<5, physical>(A0, b0, solvable);
 
     std::vector<double> A(A0, A0 + N * N), xr(N);
     std::vector<int> piv(N);
@@ -152,6 +176,40 @@ TDLS_TEST_CASE("cooperativelupp/singular/tiny-but-normal-matrix-is-solvable") {
     // scale is not a singularity.
     auto batch = tdls_tests::make_batch<double>(N, 1, 660700, 1e-30);
     check_verdicts(batch.matrix(0), batch.rhs(0), true);
+}
+
+TDLS_TEST_CASE("cooperativelupp/singular/nan-at-every-position") {
+    // In place, the NaN stops the search of its column and keeps the
+    // pivot, under every threshold. Elsewhere it spreads to its row and to
+    // the rows below until one of them comes in place. Either way the
+    // test of the floor refuses it.
+    auto batch = tdls_tests::make_batch<double>(N, 1, 660800, 0.5);
+    for (int e = 0; e < N * N; ++e) {
+        const double kept  = batch.matrix(0)[e];
+        batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
+        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        batch.matrix(0)[e] = kept;
+    }
+}
+
+TDLS_TEST_CASE("cooperativelupp/singular/nan-under-the-threshold-of-lapack") {
+    // With relative_pivot_threshold = 1 the row in place keeps the pivot
+    // only when it holds the largest magnitude: another branch of the
+    // pivot choice. The matrix is accepted without the NaN.
+    constexpr auto logical  = tdls::RowInterchange::Logical;
+    constexpr auto physical = tdls::RowInterchange::Physical;
+    auto batch              = tdls_tests::make_batch<double>(N, 1, 660900, 0.5);
+    // Entry N * N stands for the matrix without a NaN.
+    for (int e = 0; e <= N * N; ++e) {
+        const bool solvable = e == N * N;
+        const double kept   = solvable ? 0.0 : batch.matrix(0)[e];
+        if (!solvable) batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
+        check_mapping<5, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
+        check_mapping<5, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
+        check_mapping_dynamic<3, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
+        check_mapping_dynamic<3, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
+        if (!solvable) batch.matrix(0)[e] = kept;
+    }
 }
 
 TDLS_TEST_MAIN

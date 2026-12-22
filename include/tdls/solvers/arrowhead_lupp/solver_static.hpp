@@ -38,8 +38,9 @@
 /// refused block is eliminated together with the border rows, by partial
 /// pivoting over its S rows and the B border rows. A border row may serve
 /// as pivot; a row of the block then takes its place in the border. A
-/// column whose best candidate falls below BlockSolver::singular_floor,
-/// zero or subnormal, makes the matrix singular. The border keeps B rows
+/// column whose best candidate does not reach BlockSolver::singular_floor
+/// makes the matrix singular: every candidate is zero, subnormal or a
+/// NaN. The border keeps B rows
 /// whatever the number of refused blocks. Its rows
 /// carry their couplings to the refused blocks still to come through a
 /// mixing matrix T (B x S under the diagonal coupling, B x B otherwise).
@@ -67,10 +68,15 @@
 ///
 /// A refused block costs the second pass, never a failure: the solver
 /// succeeds whenever the full matrix is invertible, rounding aside. Like
-/// TiledLUpp, the solver does not detect non-finite entries: a block with
-/// one fails the pivot check and goes to the second pass, where they
-/// spread to the solution. A true return is no proof of a finite
-/// solution.
+/// TiledLUpp, the solver refuses a NaN pivot: a multiplier that is a NaN
+/// fails the pivot check, its block goes to the second pass, and no pivot
+/// that is a NaN reaches the floor, there or in the border system. A
+/// matrix that holds a NaN is then declared singular, with one
+/// exception. The second pass skips a row whose multiplier is exactly
+/// zero, so a NaN of a pivot row does not spread to that row: when no
+/// other row carries it to a pivot, the solver returns true and the
+/// unknowns of that block are NaN. Infinite entries are not looked for.
+/// A true return is no proof of a finite solution.
 ///
 /// On exit y holds the solution. A holds the recovery data in place of
 /// A_kb, and in place of D_k for the refused blocks and, under the

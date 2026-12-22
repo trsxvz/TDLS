@@ -6,16 +6,24 @@
 /// (see the LICENSE file). CEA may also distribute it under specific
 /// licensing conditions.
 ///
-/// The solvers declare a matrix singular only when the best available
-/// pivot is zero or subnormal (below numeric_limits::min()), mirroring
-/// the reference solver. On a set of structurally singular constructions
-/// (zero column at several positions, zero row, all-zero matrix, fully
-/// subnormal matrix) and on solvable extreme cases (uniformly tiny but
-/// normal entries), the verdicts of the static TiledLUpp solver (both schedules),
-/// the dynamic TiledLUpp solver and the reference must all agree.
+/// The solvers declare a matrix singular when the best available pivot
+/// does not reach the singularity floor (numeric_limits::min() by
+/// default: a zero or subnormal pivot), mirroring the reference solver. A
+/// NaN never reaches the floor, so a matrix that holds one is refused as
+/// well. On a set of structurally singular constructions (zero column at
+/// several positions, zero row, all-zero matrix, fully subnormal matrix),
+/// on a NaN planted at every position in turn and on solvable extreme
+/// cases (uniformly tiny but normal entries), the verdicts of both
+/// TiledLUpp solvers and of the reference must all agree, under both row
+/// interchanges and both schedules, with several tiles, a partial last
+/// tile and a single tile. The NaN is planted again under the other knobs
+/// that steer the pivot choice (layout, threshold of LAPACK, scan to the
+/// best candidate), in single and double precision, through factorize()
+/// and solve_inplace().
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -26,43 +34,138 @@
 
 namespace {
 
-constexpr int N         = 12;
-constexpr int tile_size = 3;
+constexpr int N = 12;
 
-/// \brief Runs the four solvers on one contiguous system and checks that
-/// every verdict matches the expectation.
+/// \brief Runs both solvers under one configuration on one contiguous
+/// system and checks that their verdicts match the expectation.
+/// \tparam interchange row interchanges
+/// \tparam tile        tile size
+/// \tparam schedule    schedule
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
-void check_verdicts(const double* A0, const double* b0, const bool solvable) {
-    constexpr auto config_rl = tdls::TiledLUppConfig<double>{
-        .tile_size = tile_size, .schedule = tdls::Schedule::RightLooking};
-    constexpr auto config_ll = tdls::TiledLUppConfig<double>{
-        .tile_size = tile_size, .schedule = tdls::Schedule::LeftLooking};
+template<tdls::RowInterchange interchange, int tile, tdls::Schedule schedule>
+void check_config(const double* A0, const double* b0, const bool solvable) {
+    constexpr auto config = tdls::TiledLUppConfig<double>{
+        .tile_size = tile, .schedule = schedule, .row_interchange = interchange};
     std::vector<double> A(N * N), x(N);
     std::vector<int> piv(N);
 
     std::copy(A0, A0 + N * N, A.begin());
-    const bool ok_rl =
-        tdls::TiledLUppSolverStatic<double, N, config_rl>::solve<false, false, false>(
+    const bool ok_static =
+        tdls::TiledLUppSolverStatic<double, N, config>::template solve<false, false, false>(
             A.data(), 1, piv.data(), 1, b0, x.data(), 1);
-    TDLS_CHECK(ok_rl == solvable);
+    TDLS_CHECK(ok_static == solvable);
 
     std::copy(A0, A0 + N * N, A.begin());
-    const bool ok_ll =
-        tdls::TiledLUppSolverStatic<double, N, config_ll>::solve<false, false, false>(
-            A.data(), 1, piv.data(), 1, b0, x.data(), 1);
-    TDLS_CHECK(ok_ll == solvable);
-
-    std::copy(A0, A0 + N * N, A.begin());
-    const bool ok_dyn = tdls::TiledLUppSolverDynamic<double, config_rl>::solve(
+    const bool ok_dynamic = tdls::TiledLUppSolverDynamic<double, config>::solve(
         N, A.data(), 1, piv.data(), 1, b0, x.data(), 1);
-    TDLS_CHECK(ok_dyn == solvable);
+    TDLS_CHECK(ok_dynamic == solvable);
+}
 
-    std::copy(A0, A0 + N * N, A.begin());
-    std::vector<double> xr(N);
+/// \brief Runs both solvers under every configuration of the suite, and
+/// the reference, on one contiguous system and checks that every verdict
+/// matches the expectation: tiles of 3 (four full tiles) and of 5 (a
+/// partial last tile) under both schedules, a single tile, each under
+/// both row interchanges.
+/// \param[in] A0       matrix, contiguous row-major
+/// \param[in] b0       right-hand side
+/// \param[in] solvable expected verdict
+void check_verdicts(const double* A0, const double* b0, const bool solvable) {
+    constexpr auto logical  = tdls::RowInterchange::Logical;
+    constexpr auto physical = tdls::RowInterchange::Physical;
+    constexpr auto right    = tdls::Schedule::RightLooking;
+    constexpr auto left     = tdls::Schedule::LeftLooking;
+    check_config<logical, 3, right>(A0, b0, solvable);
+    check_config<logical, 3, left>(A0, b0, solvable);
+    check_config<logical, 5, right>(A0, b0, solvable);
+    check_config<logical, 5, left>(A0, b0, solvable);
+    check_config<logical, N, right>(A0, b0, solvable);
+    check_config<physical, 3, right>(A0, b0, solvable);
+    check_config<physical, 3, left>(A0, b0, solvable);
+    check_config<physical, 5, right>(A0, b0, solvable);
+    check_config<physical, 5, left>(A0, b0, solvable);
+    check_config<physical, N, right>(A0, b0, solvable);
+
+    std::vector<double> A(A0, A0 + N * N), xr(N);
+    std::vector<int> piv(N);
     const bool ok_ref = tdls_tests::reference_solve(A.data(), piv.data(), b0, xr.data(), N);
     TDLS_CHECK(ok_ref == solvable);
+}
+
+/// \brief A NaN at every position of a matrix under one configuration of
+/// the knobs that steer the pivot choice: factorize() and solve_inplace()
+/// of both solvers must refuse the matrix, with operands in memory and
+/// with caller-local ones. They must accept the matrix without the NaN:
+/// a refusal for another reason would hide a NaN that is accepted. Only
+/// the verdicts are read: after a refusal the operands are unspecified.
+/// \tparam T           scalar type
+/// \tparam interchange row interchanges
+/// \tparam tile        tile size
+/// \tparam schedule    schedule
+/// \tparam layout      layout of the matrix
+/// \tparam lapack      relative_pivot_threshold of 1, the pivot choice of
+///                     LAPACK, instead of the default
+/// \tparam first       oot_first_acceptable
+/// \param[in] seed generator seed
+template<typename T, tdls::RowInterchange interchange, int tile, tdls::Schedule schedule,
+         tdls::MatrixLayout layout, bool lapack, bool first>
+void check_nan_knobs(const std::uint64_t seed) {
+    constexpr int n       = 7;
+    constexpr auto config = [] {
+        tdls::TiledLUppConfig<T> c;
+        c.tile_size            = tile;
+        c.schedule             = schedule;
+        c.row_interchange      = interchange;
+        c.layout               = layout;
+        c.oot_first_acceptable = first;
+        if (lapack) c.relative_pivot_threshold = T(1);
+        return c;
+    }();
+    using Static  = tdls::TiledLUppSolverStatic<T, n, config>;
+    using Dynamic = tdls::TiledLUppSolverDynamic<T, config>;
+    auto batch    = tdls_tests::make_batch<T>(n, 1, seed, 0.5);
+    T* const A0   = batch.matrix(0);
+    std::vector<T> A(n * n), y(n);
+    std::vector<int> piv(n);
+    // Entry n * n stands for the matrix without a NaN.
+    for (int e = 0; e <= n * n; ++e) {
+        const bool solvable = e == n * n;
+        const T kept        = solvable ? T(0) : A0[e];
+        if (!solvable) A0[e] = std::numeric_limits<T>::quiet_NaN();
+        int oot = 0;
+
+        std::copy(A0, A0 + n * n, A.begin());
+        const bool factorized_static =
+            Static::template factorize<false, false>(A.data(), 1, piv.data(), 1, oot);
+        TDLS_CHECK(factorized_static == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        std::copy(batch.rhs(0), batch.rhs(0) + n, y.begin());
+        const bool solved_static = Static::template solve_inplace<false, false, false>(
+            A.data(), 1, piv.data(), 1, y.data(), 1);
+        TDLS_CHECK(solved_static == solvable);
+
+        T A_local[n * n], y_local[n];
+        int piv_local[n];
+        std::copy(A0, A0 + n * n, A_local);
+        std::copy(batch.rhs(0), batch.rhs(0) + n, y_local);
+        const bool solved_local =
+            Static::template solve_inplace<true, true, true>(A_local, 1, piv_local, 1, y_local, 1);
+        TDLS_CHECK(solved_local == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        const bool factorized_dynamic = Dynamic::factorize(n, A.data(), 1, piv.data(), 1, oot);
+        TDLS_CHECK(factorized_dynamic == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        std::copy(batch.rhs(0), batch.rhs(0) + n, y.begin());
+        const bool solved_dynamic =
+            Dynamic::solve_inplace(n, A.data(), 1, piv.data(), 1, y.data(), 1);
+        TDLS_CHECK(solved_dynamic == solvable);
+
+        if (!solvable) A0[e] = kept;
+    }
 }
 
 } // namespace
@@ -111,6 +214,44 @@ TDLS_TEST_CASE("tiledlupp/singular/tiny-but-normal-matrix-is-solvable") {
     // numeric_limits::min() criterion).
     auto batch = tdls_tests::make_batch<double>(N, 1, 180700, 1e-30);
     check_verdicts(batch.matrix(0), batch.rhs(0), true);
+}
+
+TDLS_TEST_CASE("tiledlupp/singular/nan-at-every-position") {
+    // Wherever the NaN sits, it comes in place as a pivot: there it stops
+    // the search, and elsewhere it spreads to its row and to the rows
+    // below. The test of the floor then refuses it.
+    auto batch = tdls_tests::make_batch<double>(N, 1, 180800, 0.5);
+    for (int e = 0; e < N * N; ++e) {
+        const double kept  = batch.matrix(0)[e];
+        batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
+        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        batch.matrix(0)[e] = kept;
+    }
+}
+
+TDLS_TEST_CASE("tiledlupp/singular/nan-under-the-other-knobs") {
+    constexpr auto logical  = tdls::RowInterchange::Logical;
+    constexpr auto physical = tdls::RowInterchange::Physical;
+    constexpr auto right    = tdls::Schedule::RightLooking;
+    constexpr auto left     = tdls::Schedule::LeftLooking;
+    constexpr auto row      = tdls::MatrixLayout::RowMajor;
+    constexpr auto col      = tdls::MatrixLayout::ColMajor;
+    // Two full tiles and a partial one, in single precision: every
+    // combination of the schedule, the row interchanges and the layout,
+    // the two thresholds and the two scans on half of them each.
+    check_nan_knobs<float, logical, 3, right, row, false, true>(180900);
+    check_nan_knobs<float, physical, 3, right, row, true, false>(180910);
+    check_nan_knobs<float, logical, 3, left, row, true, true>(180920);
+    check_nan_knobs<float, physical, 3, left, row, false, false>(180930);
+    check_nan_knobs<float, logical, 3, right, col, true, false>(180940);
+    check_nan_knobs<float, physical, 3, right, col, false, true>(180950);
+    check_nan_knobs<float, logical, 3, left, col, false, false>(180960);
+    check_nan_knobs<float, physical, 3, left, col, true, true>(180970);
+    // A single tile under the left-looking schedule, in double precision.
+    check_nan_knobs<double, logical, 7, left, row, true, false>(180980);
+    check_nan_knobs<double, physical, 7, left, row, false, true>(180990);
+    check_nan_knobs<double, logical, 7, left, col, false, true>(181000);
+    check_nan_knobs<double, physical, 7, left, col, true, false>(181010);
 }
 
 TDLS_TEST_MAIN

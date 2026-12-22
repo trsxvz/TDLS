@@ -195,6 +195,26 @@ the API may change between minor versions.
 
 ### Fixed
 
+- A NaN pivot is refused by every solver. The tiled elimination of
+  TiledLUpp and both row interchanges of CooperativeLUpp tested
+  `pivot < singular_floor`, false for a NaN: they accepted the pivot and
+  returned `true` with a solution full of NaN. The single tile of the
+  physical row interchanges of TiledLUpp returned `false`. Every test
+  now asks the pivot to reach the floor. TiledLUpp and CooperativeLUpp
+  then declare singular every matrix that holds a NaN. ArrowheadLUpp
+  inherits the tests of TiledLUpp, which factors its blocks and its
+  border system, and does the same but for one shortcut of its second
+  pass (see its page). Infinite entries are not looked for: one is
+  refused only when the elimination makes a NaN pivot of it. The
+  verdict needs IEEE comparisons: `-ffast-math` and
+  `-ffinite-math-only` void it.
+- CooperativeLUpp, physical row interchanges with
+  `relative_pivot_threshold` below 1, the default included: a NaN in
+  place left the pivot search without a row. The compile-time solver
+  then exchanged the row in place with a stale record of the workspace,
+  and the runtime solver read and wrote one row past the matrix. The row
+  in place now keeps the pivot, as under the logical row interchanges,
+  and the floor refuses it.
 - TiledLUpp documentation: a caller-local matrix does not stay in
   registers on GPU. The logical pivoting writes each tile back at the
   physical rows of the pivot array, known at run time only, so the
