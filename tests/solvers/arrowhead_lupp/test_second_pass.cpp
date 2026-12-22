@@ -167,16 +167,19 @@ void subnormal_cases() {
 /// block, a coupling or the border block, of a matrix that both solvers
 /// accept without it: no pivot that is a NaN reaches the singular floor,
 /// in the blocks, in the second pass or in the border system, and both
-/// solvers refuse the matrix, as the reference does. The blocks are
-/// dominant and every entry of the pattern is nonzero: no multiplier of
-/// the second pass is exactly zero, so no row is skipped there (see the
-/// file documentation of the solver).
-/// \tparam Shape       shape
-/// \tparam diag        diagonal coupling (and pattern)
-/// \tparam col         column-major layout
-/// \tparam interchange row interchanges of the blocks
+/// solvers refuse the matrix, as the reference does. With a singular
+/// block, the second pass runs before the NaN is planted: a border row
+/// takes the pivot of the zeroed unknown, and the rows that hold a zero
+/// in that column are skipped. A NaN of that pivot row then reaches no
+/// other row, and the second pass must refuse the row itself.
+/// \tparam Shape          shape
+/// \tparam diag           diagonal coupling (and pattern)
+/// \tparam col            column-major layout
+/// \tparam interchange    row interchanges of the blocks
+/// \tparam singular_block first unknown of the first block zeroed
 /// \param[in] seed generator seed
-template<ArrowheadShape Shape, bool diag, bool col, tdls::RowInterchange interchange>
+template<ArrowheadShape Shape, bool diag, bool col, tdls::RowInterchange interchange,
+         bool singular_block = false>
 void nan_cases(const std::uint64_t seed) {
     constexpr auto config = [] {
         tdls::ArrowheadLUppConfig<double> c;
@@ -194,6 +197,9 @@ void nan_cases(const std::uint64_t seed) {
     std::vector<int> piv(static_cast<std::size_t>(Dynamic::pivot_size(Shape))), pivr(n);
     auto p = tdls_tests::make_arrow_problem<double>(Shape, diag, tdls_tests::ArrowBlocks::Dominant,
                                                     seed);
+    // The pattern, read before any of its entries is zeroed.
+    const std::vector<double> pattern = p.A;
+    if (singular_block) tdls_tests::zero_block_unknown(p, 0, 0);
     {
         auto Ms                    = tdls_tests::store_arrow<typename Static::storage_map>(p);
         auto Md                    = Ms;
@@ -205,8 +211,9 @@ void nan_cases(const std::uint64_t seed) {
         TDLS_CHECK(accepted_dynamic);
     }
     int planted = 0;
-    for (double& entry : p.A) {
-        if (entry == 0.0) continue; // outside the pattern, never read
+    for (std::size_t e = 0; e < p.A.size(); ++e) {
+        if (pattern[e] == 0.0) continue; // outside the pattern, never read
+        double& entry     = p.A[e];
         const double kept = entry;
         entry             = std::numeric_limits<double>::quiet_NaN();
         auto Ms           = tdls_tests::store_arrow<typename Static::storage_map>(p);
@@ -275,6 +282,15 @@ TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/nan_entry") {
     nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical>(1001231);
     nan_cases<ArrowheadShape{3, 6, 2, 0}, false, false, logical>(1001240);
     nan_cases<ArrowheadShape{3, 6, 2, 0}, false, true, physical>(1001250);
+    // A singular block first: rows are skipped in the second pass.
+    nan_cases<ArrowheadShape{1, 1, 4, 0}, false, false, logical, true>(1001260);
+    nan_cases<ArrowheadShape{1, 1, 4, 0}, false, true, physical, true>(1001261);
+    nan_cases<ArrowheadShape{2, 1, 5, 1}, true, false, physical, true>(1001262);
+    nan_cases<ArrowheadShape{2, 1, 5, 1}, true, true, logical, true>(1001263);
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical, true>(1001270);
+    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical, true>(1001271);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical, true>(1001272);
+    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical, true>(1001273);
 }
 
 TDLS_TEST_MAIN

@@ -2555,7 +2555,8 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     ///                               LLVM 15 (ROCm 5.3) fail with "unhandled
     ///                               SGPR spill to memory"
     /// \return false when no candidate of a column of a refused block
-    ///         reaches the floor: the matrix is singular
+    ///         reaches the floor, or when a pivot row holds a NaN: the
+    ///         matrix is singular
     template<int nc, bool canonical, bool internal_rhs, bool internal_work, bool internal_matrix,
              int A_static_stride = dynamic_stride, int work_static_stride = dynamic_stride,
              int rhs_static_stride = dynamic_stride>
@@ -2657,6 +2658,21 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
                         TDLS_ARROW_LUPP_F(e, c) -= l * TDLS_ARROW_LUPP_F(j, c);
                 }
             }
+            // The elimination above skips a row whose multiplier is zero:
+            // a NaN of a pivot row never reaches that row, where the
+            // product 0 x NaN of a dense elimination would. The pass
+            // therefore refuses a pivot row that holds a NaN in its matrix
+            // columns. The test runs here, on the S final pivot rows: in
+            // the column loop, Clang 22 no longer unrolled that loop (up to
+            // 19 % more instructions on a solve with blocks of 3). Its flag
+            // lives in this block only: kept across the pass, it makes the
+            // AMDGPU backend of LLVM 15 (ROCm 5.3) fail with "unhandled
+            // SGPR spill to memory".
+            bool nan_in_pivot_row = false;
+            for (int i = 0; i < S; ++i)
+                for (int c = i + 1; c < S + B; ++c)
+                    nan_in_pivot_row |= TDLS_ARROW_LUPP_F(i, c) != TDLS_ARROW_LUPP_F(i, c);
+            if (nan_in_pivot_row) return false;
             if constexpr (!canonical) {
                 // [G_k | H_k | c_k] = U^-1 [V | Z | h] on the S pivot rows,
                 // then stored in place of A_kb, D_k (and after the front)

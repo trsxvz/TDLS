@@ -68,15 +68,13 @@
 ///
 /// A refused block costs the second pass, never a failure: the solver
 /// succeeds whenever the full matrix is invertible, rounding aside. Like
-/// TiledLUpp, the solver refuses a NaN pivot: a multiplier that is a NaN
-/// fails the pivot check, its block goes to the second pass, and no pivot
-/// that is a NaN reaches the floor, there or in the border system. A
-/// matrix that holds a NaN is then declared singular, with one
-/// exception. The second pass skips a row whose multiplier is exactly
-/// zero, so a NaN of a pivot row does not spread to that row: when no
-/// other row carries it to a pivot, the solver returns true and the
-/// unknowns of that block are NaN. Infinite entries are not looked for.
-/// A true return is no proof of a finite solution.
+/// TiledLUpp, the solver declares singular a matrix that holds a NaN: a
+/// multiplier that is a NaN fails the pivot check, its block goes to the
+/// second pass, and no pivot that is a NaN reaches the floor, there or in
+/// the border system. The second pass skips a row whose multiplier is
+/// exactly zero, so a NaN of a pivot row would not spread to that row: it
+/// refuses a pivot row that holds a NaN. Infinite entries are not looked
+/// for. A true return is no proof of a finite solution.
 ///
 /// On exit y holds the solution. A holds the recovery data in place of
 /// A_kb, and in place of D_k for the refused blocks and, under the

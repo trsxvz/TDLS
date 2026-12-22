@@ -89,16 +89,15 @@ the upper triangle of $D_k$.
 
 The solver reads the entries of the pattern only: the zeros outside the
 blocks are never read and need not be stored (see the storages below).
-Like TiledLUpp, it refuses a NaN pivot: a multiplier that is a NaN
-fails the pivot check, its block goes to the second pass, and no pivot
-that is a NaN reaches `singular_floor`, there or in the border system.
-A matrix that holds a NaN is then declared singular, with one
-exception. The second pass skips a row whose multiplier is exactly
-zero, so a NaN of a pivot row does not spread to that row: when no
-other row carries it to a pivot, the solver returns `true` and the
-unknowns of that block are NaN. Infinite entries are not looked for:
-one is refused only when the elimination makes a NaN pivot of it. The
-verdict on a NaN needs IEEE comparisons, as for TiledLUpp. On
+Like TiledLUpp, it declares singular a matrix that holds a NaN, under
+every configuration: a multiplier that is a NaN fails the pivot check,
+its block goes to the second pass, and no pivot that is a NaN reaches
+`singular_floor`, there or in the border system. The second pass skips
+a row whose multiplier is exactly zero, so a NaN of a pivot row would
+not spread to that row: it refuses a pivot row that holds a NaN.
+Infinite entries are not looked for: one is refused only when the
+elimination makes a NaN pivot of it. The verdict on a NaN needs IEEE
+comparisons, as for TiledLUpp. On
 exit, y holds the solution and A the recovery data (see above), with
 the Schur complement in its coupled border rows under
 `schur_in_place`; the other entries of A are only read.

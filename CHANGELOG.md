@@ -200,12 +200,14 @@ the API may change between minor versions.
   `pivot < singular_floor`, false for a NaN: they accepted the pivot and
   returned `true` with a solution full of NaN. The single tile of the
   physical row interchanges of TiledLUpp returned `false`. Every test
-  now asks the pivot to reach the floor. TiledLUpp and CooperativeLUpp
-  then declare singular every matrix that holds a NaN. ArrowheadLUpp
-  inherits the tests of TiledLUpp, which factors its blocks and its
-  border system, and does the same but for one shortcut of its second
-  pass (see its page). Infinite entries are not looked for: one is
-  refused only when the elimination makes a NaN pivot of it. The
+  now asks the pivot to reach the floor. Every solver then declares
+  singular every matrix that holds a NaN. ArrowheadLUpp inherits the
+  tests of TiledLUpp, which factors its blocks and its border system.
+  Its second pass skips a row whose multiplier is zero, which kept a
+  NaN of a pivot row away from that row: it now refuses a pivot row
+  that holds a NaN, 1 to 4 % more instructions on a solve that runs the
+  second pass, none otherwise. Infinite entries are not looked for:
+  one is refused only when the elimination makes a NaN pivot of it. The
   verdict needs IEEE comparisons: `-ffast-math` and
   `-ffinite-math-only` void it.
 - CooperativeLUpp, physical row interchanges with
