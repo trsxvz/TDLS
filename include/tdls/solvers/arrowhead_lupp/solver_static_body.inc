@@ -2245,8 +2245,7 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     ///         TiledLUpp (BlockSolver::singular_floor)
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr int
     register_factor(T* TDLS_RESTRICT F, int* TDLS_RESTRICT p) noexcept {
-        return PhysicalBlockSolver::template physical_factorize_checked<true, true>(
-            F, 1, p, 1, condensation_pivot_threshold);
+        return PhysicalBlockSolver::one_tile_factorize_checked(F, p, condensation_pivot_threshold);
     }
 
     /// \brief Solves w columns in place in registers with the factors of

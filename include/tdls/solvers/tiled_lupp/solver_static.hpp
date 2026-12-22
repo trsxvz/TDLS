@@ -44,14 +44,19 @@
 /// every row: on GPU a caller-local matrix lives in the local memory of
 /// the thread under both schemes.
 ///
-/// With a tile size of at least N the matrix is a single tile, and the
-/// physical scheme eliminates it in place, without a copy, through a test
-/// of every unrolled row index against the pivot row: every index is
-/// known at compile time, so that a caller-local matrix, its pivots and
-/// its right-hand sides stay in registers on GPU, for matrices small enough
-/// to fit there. The pivots and the factors are still those of the logical
-/// scheme over that tile; the substitutions sum in another order, and the
-/// solutions agree within rounding errors.
+/// With a tile size of at least N the matrix is a single tile, and one
+/// kernel eliminates it under both schemes, on caller-local arrays: the
+/// rows are exchanged as in LAPACK, each through a test of every unrolled
+/// row index against the pivot row, and the substitution runs on the rows
+/// in that pivoted order. Every index is known at compile time, so that a
+/// caller-local matrix, its pivots and its right-hand sides stay in
+/// registers on GPU, for matrices small enough to fit there. An operand in
+/// memory is loaded into a local array before and stored after, the
+/// right-hand sides one pass at a time. The schemes differ in what is
+/// stored only: the physical one keeps the rows in the pivoted order with
+/// the interchanges, the logical one puts every row back in its place and
+/// stores the permutation. The pivots, the factors and the solutions are
+/// those of the tiled elimination over that tile, bit for bit.
 ///
 /// **Layout.** The solver factors S, the stored matrix read row-major:
 /// element (r,c) of S lives at `A[((r)*N+(c))*A_stride]`. S = A under the
@@ -200,9 +205,10 @@ namespace tdls {
 /// row-major layout y follows the matrix rows through pivoting).
 #define TDLS_LUPP_Y(i) y[internal_rhs ? unsigned(i) : TDLS_STRIDED(i, rhs_stride)]
 /// \def TDLS_LUPP_FOR
-/// \brief Loop of the physical row interchanges, unrolled under
-/// Config.unroll_loops: the bounds are compile-time constants, the triangle
-/// selected inside the body, so that every index is known at compile time.
+/// \brief Loop of the single tile and of the interchanges of the physical
+/// scheme, unrolled under Config.unroll_loops: the bounds are compile-time
+/// constants, the triangle selected inside the body, so that every index
+/// is known at compile time.
 #define TDLS_LUPP_FOR(i, first, last, ...)                                                         \
     if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {                                  \
         TDLS_FORCE_UNROLL                                                                          \

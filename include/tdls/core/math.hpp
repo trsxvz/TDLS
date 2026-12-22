@@ -26,6 +26,17 @@ namespace tdls {
 
 namespace detail {
 
+// gcc 10 and gcc 11 report in this function, through
+// -Wmaybe-uninitialized, the first read of an operand that they cannot
+// prove written (the streamed block of ArrowheadLUpp, when the single
+// tile of TiledLUpp eliminates it in place): the report is spurious, and
+// the suppressions scoped to the solver headers do not reach a function
+// inlined from this file (gcc 12 and later do not report it). The
+// suppression is scoped to this function and to that warning only.
+#if defined(TDLS_DETAIL_COMPILER_GCC)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 /// \brief Absolute value usable in constant expressions.
 ///
 /// std::fabs is not constexpr before C++23, so constant evaluation
@@ -49,6 +60,9 @@ template<typename T>
 #endif
     return std::fabs(x);
 }
+#if defined(TDLS_DETAIL_COMPILER_GCC)
+#pragma GCC diagnostic pop
+#endif
 
 /// \brief A dimension hidden from the optimizer of nvcc when it compiles
 /// device code for Blackwell (sm_100 and later), the identity elsewhere.

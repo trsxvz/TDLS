@@ -49,11 +49,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \brief Whether the rows are interchanged physically, in the stored
     /// matrix (see TiledLUppConfig::row_interchange).
     static constexpr bool physical = Config.row_interchange == RowInterchange::Physical;
-    /// \brief Whether the matrix is a single tile under the physical row
-    /// interchanges. It is then eliminated in place, every index known at
-    /// compile time (the physical_ routines), instead of through a copy of
-    /// that tile.
-    static constexpr bool physical_one_tile = physical && tile_size >= N;
+    /// \brief Whether the matrix is a single tile. It is then eliminated in
+    /// caller-local arrays by one kernel, every index known at compile time
+    /// (the one_tile_ routines), under both row interchanges.
+    static constexpr bool one_tile = tile_size >= N;
 
     static_assert(N >= 1, "TiledLUppSolverStatic: N must be >= 1");
     static_assert(Config.row_interchange != RowInterchange::Auto,
@@ -344,7 +343,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// are indexed at run time, as the logical scheme indexes every row
     /// through the pivot array: a caller-local matrix lives in the local
     /// memory of the thread on GPU under both schemes. A single tile keeps
-    /// it in registers (physical_step).
+    /// it in registers (one_tile_step).
     /// \tparam internal_matrix residency of A
     /// \param[in,out] A        matrix (caller-pre-offset)
     /// \param[in]     A_stride element stride of A (external mode)
@@ -1289,36 +1288,32 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /* =====================================================================
-       Physical row interchanges, the matrix a single tile
-       (physical_one_tile): eliminated in place, the rows exchanged as in
-       LAPACK. Every loop runs over a full range with the triangle selected
-       inside: nvcc does not unroll a loop whose trip count depends on an
-       outer index, and a run-time index would send a caller-local array to
-       the stack. The diagonal blocks that ArrowheadLUpp eliminates in
-       registers are single tiles. The tiled elimination shares the
-       interchanges of the right-hand sides (physical_permute).
-       ===================================================================== */
+       The matrix a single tile (one_tile): one kernel for both row
+       interchanges, on caller-local arrays. The tile is eliminated with
+       its rows exchanged as in LAPACK, and the substitution runs on the
+       rows in that pivoted order. An operand in memory is loaded into a
+       local array before and stored after, the right-hand sides one pass
+       at a time: the kernel reads and writes no memory. The row
+       interchanges decide what the solver stores. The physical ones keep
+       the rows in the pivoted order and store the interchanges. The
+       logical ones put every row back in its place and store the
+       permutation: an operand in memory is read and written through it,
+       a caller-local one has its rows interchanged.
 
-    /// \brief Interchanges rows j and r > j of the w columns of x (physical
-    /// scheme, a single tile): a test of every unrolled row index against r.
-    /// \tparam w            number of columns
-    /// \tparam internal_rhs residency of x
-    /// \param[in,out] x           the columns
-    /// \param[in]     rhs_stride  element stride of x (external mode)
-    /// \param[in]     xcol_stride element stride between columns of x
-    /// \param[in]     j           first row
-    /// \param[in]     r           second row
-    template<int w, bool internal_rhs>
-    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
-    physical_interchange_rhs(T* TDLS_RESTRICT x, const int rhs_stride,
-                             [[maybe_unused]] const std::size_t xcol_stride, const int j,
-                             const int r) noexcept {
-        TDLS_LUPP_FOR(
-            i, 0, N, if (i > j && i == r) {
-                TDLS_LUPP_FOR(c, 0, w, const T t = TDLS_LUPP_XW(c, j);
-                              TDLS_LUPP_XW(c, j) = TDLS_LUPP_XW(c, i); TDLS_LUPP_XW(c, i) = t;)
-            })
-    }
+       Three rules keep a caller-local array in registers on a GPU. Every
+       loop runs over a full range with the triangle selected inside: nvcc
+       does not unroll a loop whose trip count depends on an outer index.
+       A row known at run time only is reached by a test of every unrolled
+       row index against it: a run-time index would send the array to the
+       stack. The passes over the right-hand sides are unrolled as the
+       other loops: a pass that starts at a run-time column would do the
+       same.
+
+       The diagonal blocks that ArrowheadLUpp eliminates in registers are
+       single tiles. The tiled elimination shares the interchanges of the
+       right-hand sides under the physical row interchanges
+       (physical_permute).
+       ===================================================================== */
 
     /// \brief Interchanges rows j and r of the w columns of x, remote columns
     /// (physical scheme, the tiled elimination). The two rows are indexed
@@ -1343,12 +1338,12 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Interchanges rows j and r > j of the n columns of X, entry
-    /// (i, c) at i * rs + c * cs, X a caller-local array (physical scheme):
-    /// a test of every unrolled row index against r. Written with the
-    /// strides as arguments, as the former register path of ArrowheadLUpp
-    /// wrote it: through the addressing macros, nvcc dispatches the
-    /// interchanges of several passes through more jump tables, 4 % slower
-    /// on average on an RTX 5080.
+    /// (i, c) at i * rs + c * cs, X a caller-local array: a test of every
+    /// unrolled row index against r. Written with the strides as
+    /// arguments, as the former register path of ArrowheadLUpp wrote it:
+    /// through the addressing macros, nvcc dispatches the interchanges of
+    /// several passes through more jump tables, 4 % slower on average on an
+    /// RTX 5080.
     /// \tparam n number of columns
     /// \param[in,out] X  the columns
     /// \param[in]     j  first row
@@ -1366,8 +1361,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             })
     }
 
-    /// \brief Applies the interchanges to w columns of x (physical scheme):
-    /// in their order (P x), or in reverse order (P^T x).
+    /// \brief Applies the interchanges to w columns of x: in their order
+    /// (P x), or in reverse order (P^T x). The single tile applies them to
+    /// caller-local columns under both row interchanges, the tiled
+    /// elimination to the right-hand sides under the physical ones.
     /// \tparam w            number of columns
     /// \tparam internal_rhs residency of x
     /// \tparam internal_piv residency of piv
@@ -1386,254 +1383,538 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             t, 0, N, const int j = reverse ? N - 1 - t : t; if (TDLS_LUPP_PIV(j) != j) {
                 if constexpr (internal_rhs)
                     physical_interchange_local<w>(x, j, TDLS_LUPP_PIV(j), N, 1);
-                else if constexpr (physical_one_tile)
-                    physical_interchange_rhs<w, internal_rhs>(x, rhs_stride, xcol_stride, j,
-                                                              TDLS_LUPP_PIV(j));
                 else
                     physical_interchange_indexed<w, internal_rhs>(x, rhs_stride, xcol_stride, j,
                                                                   TDLS_LUPP_PIV(j));
             })
     }
 
-    /// \brief Step j of the physical factorization: the pivot of column j
-    /// by the rule of a single tile (threshold pivoting, the singularity
+    /// \brief Step j of the factorization of a single tile: the pivot of
+    /// column j by the in-tile rule (threshold pivoting, the singularity
     /// floor), the interchange of the whole rows, the elimination below the
-    /// pivot. Branch-free over the steps: a column without a candidate above
-    /// singular_floor sets `singular` and the elimination goes on with a
-    /// zero reciprocal, so that the unrolled steps run as straight-line code.
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \tparam check           bound the multipliers by 1 / u
-    /// \param[in,out] A          matrix, factored up to column j
-    /// \param[in]     A_stride   element stride of A (external mode)
-    /// \param[out]    piv        interchanges
-    /// \param[in]     piv_stride element stride of piv (external mode)
-    /// \param[in]     j          column
-    /// \param[in]     u          bound of the check (check only)
-    /// \param[in,out] singular   set when the column has no candidate above
-    ///                           singular_floor
-    /// \param[in,out] weak       incremented when the best candidate of the
-    ///                           column falls below oot_pivot_threshold (the
-    ///                           out-of-tile count of Logical over one tile)
+    /// pivot. Branch-free over the steps: a column without a candidate that
+    /// reaches singular_floor sets `singular` and the elimination goes on
+    /// with a zero reciprocal, so that the unrolled steps run as
+    /// straight-line code.
+    /// \tparam check bound the multipliers by 1 / u
+    /// \param[in,out] A           caller-local tile, factored up to column j
+    /// \param[out]    interchange caller-local array: entry j receives the
+    ///                            row exchanged with row j
+    /// \param[in]     j           column
+    /// \param[in]     u           bound of the check (check only)
+    /// \param[in,out] singular    set when the column has no candidate that
+    ///                            reaches singular_floor
+    /// \param[in,out] weak        incremented when the best candidate of the
+    ///                            column falls below oot_pivot_threshold
+    ///                            (the out-of-tile count of a single tile)
     /// \return false when a multiplier of the column exceeds 1 / u (check)
-    template<bool internal_piv, bool internal_matrix, bool check>
+    template<bool check>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
-    physical_step(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
-                  const int piv_stride, const int j, [[maybe_unused]] const T u, bool& singular,
-                  int& weak) noexcept {
-        T best = detail::abs(TDLS_LUPP_A(j, j));
+    one_tile_step(T* TDLS_RESTRICT A, int* TDLS_RESTRICT interchange, const int j,
+                  [[maybe_unused]] const T u, bool& singular, int& weak) noexcept {
+        T best = detail::abs(A[j * N + j]);
         int r  = j;
         TDLS_LUPP_FOR(
-            i, 0, N, const T a = detail::abs(TDLS_LUPP_A(i, j)); if (i > j && a > best) {
+            i, 0, N, const T a = detail::abs(A[i * N + j]); if (i > j && a > best) {
                 best = a;
                 r    = i;
             })
         if constexpr (relative_pivot_threshold < T(1)) {
-            const T in_place = detail::abs(TDLS_LUPP_A(j, j));
+            const T in_place = detail::abs(A[j * N + j]);
             if (in_place >= relative_pivot_threshold * best && in_place >= oot_pivot_threshold)
                 r = j;
         }
         const bool pivot_ok = best >= singular_floor;
         singular            = singular || !pivot_ok;
         weak += best < oot_pivot_threshold ? 1 : 0;
-        TDLS_LUPP_PIV(j) = r;
+        interchange[j] = r;
         // Rarely taken on matrices that keep their rows: uniform across a warp.
         if (r != j) {
             TDLS_LUPP_FOR(
                 i, 0, N, if (i > j && i == r) {
-                    TDLS_LUPP_FOR(c, 0, N, const T t = TDLS_LUPP_A(j, c);
-                                  TDLS_LUPP_A(j, c) = TDLS_LUPP_A(i, c); TDLS_LUPP_A(i, c) = t;)
+                    TDLS_LUPP_FOR(c, 0, N, const T t = A[j * N + c]; A[j * N + c] = A[i * N + c];
+                                  A[i * N + c] = t;)
                 })
         }
-        const T inv       = pivot_ok ? T(1) / TDLS_LUPP_A(j, j) : T(0);
-        TDLS_LUPP_A(j, j) = inv;
-        bool ok           = true;
+        const T inv  = pivot_ok ? T(1) / A[j * N + j] : T(0);
+        A[j * N + j] = inv;
+        bool ok      = true;
         TDLS_LUPP_FOR(
             i, 0, N, if (i > j) {
-                const T l         = TDLS_LUPP_A(i, j) * inv;
-                TDLS_LUPP_A(i, j) = l;
+                const T l    = A[i * N + j] * inv;
+                A[i * N + j] = l;
                 if constexpr (check) ok = ok && u * detail::abs(l) <= T(1);
-                TDLS_LUPP_FOR(c, 0, N, if (c > j) TDLS_LUPP_A(i, c) -= l * TDLS_LUPP_A(j, c);)
+                TDLS_LUPP_FOR(c, 0, N, if (c > j) A[i * N + c] -= l * A[j * N + c];)
             })
         return ok;
     }
 
-    /// \brief Physical factorization: P S = L U in place, L below the
-    /// diagonal and U above it in the pivoted row order, 1 / pivot on the
-    /// diagonal; piv[j] the row exchanged with row j at step j.
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \param[in,out] A          matrix on entry, its factors on exit
-    /// \param[in]     A_stride   element stride of A (external mode)
-    /// \param[out]    piv        interchanges
-    /// \param[in]     piv_stride element stride of piv (external mode)
-    /// \param[out]    weak       number of columns whose best candidate fell
-    ///                           below oot_pivot_threshold
+    /// \brief Factorization of a single tile: P S = L U in place, L below
+    /// the diagonal and U above it in the pivoted row order, 1 / pivot on
+    /// the diagonal; interchange[j] the row exchanged with row j at step j.
+    /// \param[in,out] A           caller-local tile on entry, its factors on
+    ///                            exit
+    /// \param[out]    interchange caller-local interchanges
+    /// \param[out]    weak        number of columns whose best candidate
+    ///                            fell below oot_pivot_threshold
     /// \return false on a singular matrix
-    template<bool internal_piv, bool internal_matrix>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
-    physical_factorize(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
-                       const int piv_stride, int& weak) noexcept {
+    one_tile_factorize(T* TDLS_RESTRICT A, int* TDLS_RESTRICT interchange, int& weak) noexcept {
         bool singular = false;
         weak          = 0;
-        TDLS_LUPP_FOR(j, 0, N,
-                      (void)physical_step<internal_piv, internal_matrix, false>(
-                          A, A_stride, piv, piv_stride, j, T(0), singular, weak);)
+        TDLS_LUPP_FOR(j, 0, N, (void)one_tile_step<false>(A, interchange, j, T(0), singular, weak);)
         return !singular;
     }
 
-    /// \brief Physical factorization with its multipliers bounded, the check
-    /// fused into the elimination (the condensation of ArrowheadLUpp under
-    /// RowInterchange::Physical): as physical_factorize, and
-    /// every multiplier of L checked against 1 / u.
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \param[in,out] A          matrix on entry, its factors on exit
-    /// \param[in]     A_stride   element stride of A (external mode)
-    /// \param[out]    piv        interchanges
-    /// \param[in]     piv_stride element stride of piv (external mode)
-    /// \param[in]     u          the multipliers must not exceed 1 / u
+    /// \brief Factorization of a single tile with its multipliers bounded,
+    /// the check fused into the elimination (the condensation of
+    /// ArrowheadLUpp on a block eliminated in registers): as
+    /// one_tile_factorize, and every multiplier of L checked against 1 / u.
+    /// \param[in,out] A           caller-local tile on entry, its factors on
+    ///                            exit
+    /// \param[out]    interchange caller-local interchanges
+    /// \param[in]     u           the multipliers must not exceed 1 / u
     /// \return 0 when every multiplier passes the check, 1 when one fails
     ///         it, 2 on a singular matrix
-    template<bool internal_piv, bool internal_matrix>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr int
-    physical_factorize_checked(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
-                               const int piv_stride, const T u) noexcept {
+    one_tile_factorize_checked(T* TDLS_RESTRICT A, int* TDLS_RESTRICT interchange,
+                               const T u) noexcept {
         bool ok = true, singular = false;
         int weak = 0;
         TDLS_LUPP_FOR(j, 0, N,
-                      ok = physical_step<internal_piv, internal_matrix, true>(
-                               A, A_stride, piv, piv_stride, j, u, singular, weak) &&
-                           ok;)
+                      ok = one_tile_step<true>(A, interchange, j, u, singular, weak) && ok;)
         return singular ? 2 : ok ? 0 : 1;
     }
 
-    /// \brief First stage of the physical substitution of w columns:
-    /// x := L^-1 P x under the row-major layout (the interchanges in their
-    /// order, then the columns of L), x := U^-T x under the column-major one.
-    /// \tparam w               number of columns
-    /// \tparam internal_rhs    residency of x
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \param[in]     A           factors of physical_factorize
-    /// \param[in]     A_stride    element stride of A (external mode)
-    /// \param[in]     piv         interchanges
-    /// \param[in]     piv_stride  element stride of piv (external mode)
-    /// \param[in,out] x           the columns
-    /// \param[in]     rhs_stride  element stride of x (external mode)
-    /// \param[in]     xcol_stride element stride between columns of x
-    template<int w, bool internal_rhs, bool internal_piv, bool internal_matrix>
+    /// \brief First stage of the substitution of w columns on a single
+    /// tile: x := L^-1 P x under the row-major layout (the interchanges in
+    /// their order, then the columns of L), x := U^-T x under the
+    /// column-major one.
+    /// \tparam w       number of columns
+    /// \tparam permute whether the stage applies the interchanges: false
+    ///         for columns that go through the stored permutation
+    ///         (one_tile_pass)
+    /// \param[in]     A           caller-local factors of one_tile_factorize
+    /// \param[in]     interchange caller-local interchanges
+    /// \param[in,out] x           caller-local columns, entry i of column c
+    ///                            at c * N + i
+    template<int w, bool permute>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
-    physical_forward(const T* TDLS_RESTRICT A, const int A_stride,
-                     [[maybe_unused]] const int* TDLS_RESTRICT piv,
-                     [[maybe_unused]] const int piv_stride, T* TDLS_RESTRICT x,
-                     const int rhs_stride, const std::size_t xcol_stride) noexcept {
+    one_tile_forward(const T* TDLS_RESTRICT A,
+                     [[maybe_unused]] const int* TDLS_RESTRICT interchange,
+                     T* TDLS_RESTRICT x) noexcept {
         if constexpr (!transposed) {
-            physical_permute<w, internal_rhs, internal_piv, false>(piv, piv_stride, x, rhs_stride,
-                                                                   xcol_stride);
+            if constexpr (permute) physical_permute<w, true, true, false>(interchange, 1, x, 1, N);
             TDLS_LUPP_FOR(j, 0, N,
                           TDLS_LUPP_FOR(
                               i, 0, N, if (i > j) {
-                                  const T l = TDLS_LUPP_A(i, j);
-                                  TDLS_LUPP_FOR(c, 0, w,
-                                                TDLS_LUPP_XW(c, i) -= l * TDLS_LUPP_XW(c, j);)
+                                  const T l = A[i * N + j];
+                                  TDLS_LUPP_FOR(c, 0, w, x[c * N + i] -= l * x[c * N + j];)
                               }))
         } else {
-            TDLS_LUPP_FOR(
-                j, 0, N,
-                TDLS_LUPP_FOR(c, 0, w, TDLS_LUPP_XW(c, j) *= TDLS_LUPP_A(j, j);) TDLS_LUPP_FOR(
-                    q, 0, N, if (q > j) {
-                        const T uq = TDLS_LUPP_A(j, q);
-                        TDLS_LUPP_FOR(c, 0, w, TDLS_LUPP_XW(c, q) -= uq * TDLS_LUPP_XW(c, j);)
-                    }))
+            TDLS_LUPP_FOR(j, 0, N,
+                          TDLS_LUPP_FOR(c, 0, w, x[c * N + j] *= A[j * N + j];) TDLS_LUPP_FOR(
+                              q, 0, N, if (q > j) {
+                                  const T uq = A[j * N + q];
+                                  TDLS_LUPP_FOR(c, 0, w, x[c * N + q] -= uq * x[c * N + j];)
+                              }))
         }
     }
 
-    /// \brief Second stage of the physical substitution of w columns:
-    /// x := U^-1 x under the row-major layout, x := P^T L^-T x under the
-    /// column-major one (the rows of L^T, then the interchanges in reverse
-    /// order).
-    /// \tparam w               number of columns
-    /// \tparam internal_rhs    residency of x
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \param[in]     A           factors of physical_factorize
-    /// \param[in]     A_stride    element stride of A (external mode)
-    /// \param[in]     piv         interchanges
-    /// \param[in]     piv_stride  element stride of piv (external mode)
-    /// \param[in,out] x           the columns
-    /// \param[in]     rhs_stride  element stride of x (external mode)
-    /// \param[in]     xcol_stride element stride between columns of x
-    template<int w, bool internal_rhs, bool internal_piv, bool internal_matrix>
+    /// \brief Second stage of the substitution of w columns on a single
+    /// tile: x := U^-1 x under the row-major layout, x := P^T L^-T x under
+    /// the column-major one (the rows of L^T, then the interchanges in
+    /// reverse order). Each solved entry is shed from the entries above it
+    /// in turn, in descending order, as the tiled elimination does: the
+    /// rounding is that of a matrix cut in tiles.
+    /// \tparam w       number of columns
+    /// \tparam permute whether the stage applies the interchanges: false
+    ///         for columns that go through the stored permutation
+    ///         (one_tile_pass)
+    /// \param[in]     A           caller-local factors of one_tile_factorize
+    /// \param[in]     interchange caller-local interchanges
+    /// \param[in,out] x           caller-local columns, entry i of column c
+    ///                            at c * N + i
+    template<int w, bool permute>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
-    physical_backward(const T* TDLS_RESTRICT A, const int A_stride,
-                      [[maybe_unused]] const int* TDLS_RESTRICT piv,
-                      [[maybe_unused]] const int piv_stride, T* TDLS_RESTRICT x,
-                      const int rhs_stride, const std::size_t xcol_stride) noexcept {
+    one_tile_backward(const T* TDLS_RESTRICT A,
+                      [[maybe_unused]] const int* TDLS_RESTRICT interchange,
+                      T* TDLS_RESTRICT x) noexcept {
         if constexpr (!transposed) {
-            TDLS_LUPP_FOR(
-                t, 0, N, const int j = N - 1 - t; TDLS_LUPP_FOR(
-                    c, 0, w, T v = TDLS_LUPP_XW(c, j);
-                    TDLS_LUPP_FOR(q, 0, N, if (q > j) v -= TDLS_LUPP_A(j, q) * TDLS_LUPP_XW(c, q);)
-                        TDLS_LUPP_XW(c, j) = v * TDLS_LUPP_A(j, j);))
+            TDLS_LUPP_FOR(t, 0, N, const int j = N - 1 - t;
+                          TDLS_LUPP_FOR(c, 0, w, x[c * N + j] *= A[j * N + j];) TDLS_LUPP_FOR(
+                              q, 0, N, if (q < j) {
+                                  const T uq = A[q * N + j];
+                                  TDLS_LUPP_FOR(c, 0, w, x[c * N + q] -= uq * x[c * N + j];)
+                              }))
         } else {
             TDLS_LUPP_FOR(t, 0, N, const int j = N - 1 - t; TDLS_LUPP_FOR(
-                              q, 0, N, if (q > j) {
-                                  const T l = TDLS_LUPP_A(q, j);
-                                  TDLS_LUPP_FOR(c, 0, w,
-                                                TDLS_LUPP_XW(c, j) -= l * TDLS_LUPP_XW(c, q);)
+                              q, 0, N, if (q < j) {
+                                  const T l = A[j * N + q];
+                                  TDLS_LUPP_FOR(c, 0, w, x[c * N + q] -= l * x[c * N + j];)
                               }))
-            physical_permute<w, internal_rhs, internal_piv, true>(piv, piv_stride, x, rhs_stride,
-                                                                  xcol_stride);
+            if constexpr (permute) physical_permute<w, true, true, true>(interchange, 1, x, 1, N);
         }
     }
 
-    /// \brief Physical substitution of nrhs columns in passes of
-    /// pass_width columns: the first stage, the second, or both.
-    /// \tparam nrhs            number of columns
-    /// \tparam pass_width      columns per pass (0: one pass)
-    /// \tparam stages          1 the first stage, 2 the second, 3 both
-    /// \tparam internal_rhs    residency of x
-    /// \tparam internal_piv    residency of piv
-    /// \tparam internal_matrix residency of A
-    /// \param[in]     A           factors of physical_factorize
-    /// \param[in]     A_stride    element stride of A (external mode)
-    /// \param[in]     piv         interchanges
-    /// \param[in]     piv_stride  element stride of piv (external mode)
+    /// \brief One pass of the substitution on a single tile: w columns
+    /// through the first stage, the second, or both. Columns in memory are
+    /// loaded into a local array, substituted there and stored: one pass
+    /// holds w columns in registers, whatever their number. Caller-local
+    /// columns are substituted where they are.
+    ///
+    /// Under the logical row interchanges, columns in memory go through
+    /// the stored permutation, as the matrix does: they are read through
+    /// it under the row-major layout, written through it under the
+    /// column-major one, and the stage that holds L applies no
+    /// interchange. Caller-local columns are interchanged where they are.
+    /// \tparam w            number of columns of the pass
+    /// \tparam stages       1 the first stage, 2 the second, 3 both
+    /// \tparam source       what the columns hold on entry: 0 the columns
+    ///         of x, 1 those of b, 2 the canonical columns from col0
+    /// \tparam internal_rhs residency of b and x
+    /// \param[in]     A           caller-local factors of one_tile_factorize
+    /// \param[in]     interchange caller-local interchanges
+    /// \param[in]     rows        caller-local permutation (logical row
+    ///                            interchanges, columns in memory)
+    /// \param[in]     b           right-hand sides (source 1)
     /// \param[in,out] x           the columns
-    /// \param[in]     rhs_stride  element stride of x (external mode)
-    /// \param[in]     xcol_stride element stride between columns of x
-    template<int nrhs, int pass_width, int stages, bool internal_rhs, bool internal_piv,
-             bool internal_matrix>
+    /// \param[in]     rhs_stride  element stride of b and x (external mode)
+    /// \param[in]     xcol_stride element stride between columns of b and x
+    /// \param[in]     c0          first column of the pass
+    /// \param[in]     col0        canonical index of column 0 (source 2)
+    template<int w, int stages, int source, bool internal_rhs>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
-    physical_multirhs(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
-                      const int piv_stride, T* TDLS_RESTRICT x, const int rhs_stride,
-                      const std::size_t xcol_stride) noexcept {
+    one_tile_pass(const T* TDLS_RESTRICT A, const int* TDLS_RESTRICT interchange,
+                  [[maybe_unused]] const int* TDLS_RESTRICT rows,
+                  [[maybe_unused]] const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
+                  [[maybe_unused]] const int rhs_stride,
+                  [[maybe_unused]] const std::size_t xcol_stride, const int c0,
+                  [[maybe_unused]] const int col0) noexcept {
+        if constexpr (internal_rhs) {
+            T* const cols = x + c0 * N;
+            if constexpr (source == 1) {
+                TDLS_LUPP_FOR(c, 0, w,
+                              TDLS_LUPP_FOR(i, 0, N, cols[c * N + i] = TDLS_LUPP_BW(c0 + c, i);))
+            } else if constexpr (source == 2) {
+                TDLS_LUPP_FOR(
+                    c, 0, w,
+                    TDLS_LUPP_FOR(i, 0, N, cols[c * N + i] = i == col0 + c0 + c ? T(1) : T(0);))
+            }
+            if constexpr ((stages & 1) != 0) one_tile_forward<w, true>(A, interchange, cols);
+            if constexpr ((stages & 2) != 0) one_tile_backward<w, true>(A, interchange, cols);
+        } else {
+            // L goes with the interchanges: the first stage under the
+            // row-major layout, the second under the column-major one.
+            constexpr bool gather  = !physical && !transposed && (stages & 1) != 0;
+            constexpr bool scatter = !physical && transposed && (stages & 2) != 0;
+            T cols[N * w];
+            if constexpr (source == 1) {
+                TDLS_LUPP_FOR(
+                    c, 0, w,
+                    TDLS_LUPP_FOR(i, 0, N,
+                                  cols[c * N + i] = TDLS_LUPP_BW(c0 + c, gather ? rows[i] : i);))
+            } else if constexpr (source == 2) {
+                TDLS_LUPP_FOR(
+                    c, 0, w,
+                    TDLS_LUPP_FOR(i, 0, N,
+                                  cols[c * N + i] =
+                                      (gather ? rows[i] : i) == col0 + c0 + c ? T(1) : T(0);))
+            } else {
+                TDLS_LUPP_FOR(
+                    c, 0, w,
+                    TDLS_LUPP_FOR(i, 0, N,
+                                  cols[c * N + i] = TDLS_LUPP_XW(c0 + c, gather ? rows[i] : i);))
+            }
+            if constexpr ((stages & 1) != 0) one_tile_forward<w, physical>(A, interchange, cols);
+            if constexpr ((stages & 2) != 0) one_tile_backward<w, physical>(A, interchange, cols);
+            TDLS_LUPP_FOR(
+                c, 0, w,
+                TDLS_LUPP_FOR(i, 0, N,
+                              TDLS_LUPP_XW(c0 + c, scatter ? rows[i] : i) = cols[c * N + i];))
+        }
+    }
+
+    /// \brief Substitution of nrhs columns on a single tile, in passes of
+    /// pass_width columns (one_tile_pass). The loop over the passes is
+    /// unrolled as the others: each pass then starts at a column known at
+    /// compile time.
+    /// \tparam nrhs         number of columns
+    /// \tparam pass_width   columns per pass (0: one pass)
+    /// \tparam stages       1 the first stage, 2 the second, 3 both
+    /// \tparam source       what the columns hold on entry (one_tile_pass)
+    /// \tparam internal_rhs residency of b and x
+    /// \param[in]     A           caller-local factors of one_tile_factorize
+    /// \param[in]     interchange caller-local interchanges
+    /// \param[in]     rows        caller-local permutation (one_tile_pass)
+    /// \param[in]     b           right-hand sides (source 1)
+    /// \param[in,out] x           the columns
+    /// \param[in]     rhs_stride  element stride of b and x (external mode)
+    /// \param[in]     xcol_stride element stride between columns of b and x
+    /// \param[in]     col0        canonical index of column 0 (source 2)
+    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    one_tile_multirhs(const T* TDLS_RESTRICT A, const int* TDLS_RESTRICT interchange,
+                      const int* TDLS_RESTRICT rows, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
+                      const int rhs_stride, const std::size_t xcol_stride,
+                      const int col0) noexcept {
+        static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
+        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         constexpr int cpp    = (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
         constexpr int passes = nrhs / cpp;
         constexpr int tail   = nrhs % cpp;
-        for (int p = 0; p < passes; ++p) {
-            const int c0 = p * cpp;
-            const std::size_t off =
-                internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
-            if constexpr ((stages & 1) != 0)
-                physical_forward<cpp, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x + off, rhs_stride, xcol_stride);
-            if constexpr ((stages & 2) != 0)
-                physical_backward<cpp, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x + off, rhs_stride, xcol_stride);
+        TDLS_LUPP_FOR(p, 0, passes,
+                      one_tile_pass<cpp, stages, source, internal_rhs>(
+                          A, interchange, rows, b, x, rhs_stride, xcol_stride, p * cpp, col0);)
+        if constexpr (tail > 0)
+            one_tile_pass<tail, stages, source, internal_rhs>(
+                A, interchange, rows, b, x, rhs_stride, xcol_stride, nrhs - tail, col0);
+    }
+
+    /// \brief Loads the factors of a single tile as the kernel reads them:
+    /// the rows in the pivoted order and the interchanges, in caller-local
+    /// arrays.
+    ///
+    /// The physical row interchanges store them so. The logical ones store
+    /// the rows in their places with the permutation, which is returned
+    /// too: a matrix in memory is read through it, a caller-local one is
+    /// copied and its rows are interchanged. The interchanges are those
+    /// that build the permutation from the identity, each found by a test
+    /// of every unrolled row index. They are computed for a caller-local
+    /// matrix, and for caller-local right-hand sides when the stages read
+    /// L: columns in memory go through the permutation (one_tile_pass).
+    /// From memory, only the triangles that the stages read are loaded,
+    /// and the stored interchanges only with the triangle of L.
+    /// \tparam stages          1 the first stage, 2 the second, 3 both
+    /// \tparam internal_rhs    residency of the right-hand sides
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \param[in]  A           factors produced by factorize
+    /// \param[in]  A_stride    element stride of A (external mode)
+    /// \param[in]  piv         pivot array produced by factorize
+    /// \param[in]  piv_stride  element stride of piv (external mode)
+    /// \param[out] tile        caller-local factors, the rows in the pivoted
+    ///                         order; untouched when A is used as it stands
+    ///                         (one_tile_substitute)
+    /// \param[out] interchange caller-local interchanges; untouched when piv
+    ///                         is used as it stands or when no operand
+    ///                         needs them
+    /// \param[out] row         caller-local permutation (logical row
+    ///                         interchanges)
+    template<int stages, bool internal_rhs, bool internal_piv, bool internal_matrix>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    one_tile_load(const T* TDLS_RESTRICT A, [[maybe_unused]] const int A_stride,
+                  const int* TDLS_RESTRICT piv, [[maybe_unused]] const int piv_stride,
+                  [[maybe_unused]] T* TDLS_RESTRICT tile,
+                  [[maybe_unused]] int* TDLS_RESTRICT interchange,
+                  [[maybe_unused]] int* TDLS_RESTRICT row) noexcept {
+        // L goes with the interchanges: the first stage under the row-major
+        // layout, the second under the column-major one.
+        constexpr bool lower = (stages & (transposed ? 2 : 1)) != 0;
+        constexpr bool upper = (stages & (transposed ? 1 : 2)) != 0;
+        if constexpr (physical) {
+            if constexpr (lower && !internal_piv) {
+                TDLS_LUPP_FOR(j, 0, N, interchange[j] = TDLS_LUPP_PIV(j);)
+            }
+            if constexpr (!internal_matrix) {
+                TDLS_LUPP_FOR(
+                    i, 0, N,
+                    TDLS_LUPP_FOR(c, 0, N,
+                                  if (c < i ? lower : upper) tile[i * N + c] = TDLS_LUPP_A(i, c);))
+            }
+        } else {
+            TDLS_LUPP_FOR(i, 0, N, row[i] = TDLS_LUPP_PIV(i);)
+            if constexpr ((lower && internal_rhs) || internal_matrix) {
+                // at[i]: the row that position i holds once the first
+                // interchanges are applied to the identity.
+                int at[N];
+                TDLS_LUPP_FOR(i, 0, N, at[i] = i;)
+                TDLS_LUPP_FOR(
+                    j, 0, N, interchange[j] = j; if (at[j] != row[j]) {
+                        TDLS_LUPP_FOR(
+                            i, 0, N, if (i > j && at[i] == row[j]) {
+                                interchange[j] = i;
+                                at[i]          = at[j];
+                            })
+                    })
+            }
+            if constexpr (internal_matrix) {
+                TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_FOR(c, 0, N, tile[i * N + c] = TDLS_LUPP_A(i, c);))
+                TDLS_LUPP_FOR(j, 0, N, const int r = interchange[j];
+                              if (r != j) physical_interchange_local<N>(tile, j, r, 1, N);)
+            } else {
+                TDLS_LUPP_FOR(i, 0, N,
+                              TDLS_LUPP_FOR(c, 0, N,
+                                            if (c < i ? lower : upper) tile[i * N + c] =
+                                                TDLS_LUPP_A(row[i], c);))
+            }
         }
-        if constexpr (tail > 0) {
-            constexpr int c0 = nrhs - tail;
-            const std::size_t off =
-                internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
-            if constexpr ((stages & 1) != 0)
-                physical_forward<tail, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x + off, rhs_stride, xcol_stride);
-            if constexpr ((stages & 2) != 0)
-                physical_backward<tail, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x + off, rhs_stride, xcol_stride);
+    }
+
+    /// \brief Permutation that the logical row interchanges store: the
+    /// identity after the interchanges of the kernel, each applied by a
+    /// test of every unrolled row index.
+    /// \param[in]  interchange caller-local interchanges
+    /// \param[out] row         caller-local permutation: row[i] is the row
+    ///                         that position i of the pivoted order holds
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    one_tile_rows(const int* TDLS_RESTRICT interchange, int* TDLS_RESTRICT row) noexcept {
+        TDLS_LUPP_FOR(i, 0, N, row[i] = i;)
+        TDLS_LUPP_FOR(
+            j, 0, N, const int r = interchange[j]; if (r != j) {
+                TDLS_LUPP_FOR(
+                    i, 0, N, if (i > j && i == r) {
+                        const int t = row[j];
+                        row[j]      = row[i];
+                        row[i]      = t;
+                    })
+            })
+    }
+
+    /// \brief Stores the factors of a single tile as the row interchanges
+    /// keep them.
+    ///
+    /// The physical ones keep what the kernel leaves: the rows in the
+    /// pivoted order and the interchanges. The logical ones store the
+    /// permutation (one_tile_rows) and every row in its place: a matrix in
+    /// memory is written through the permutation, a caller-local one has
+    /// its interchanges undone in reverse order.
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \param[in]     tile        caller-local factors, the rows in the
+    ///                            pivoted order (A itself when it is
+    ///                            caller-local)
+    /// \param[in]     interchange caller-local interchanges (piv itself
+    ///                            when it is caller-local and holds them)
+    /// \param[in]     row         caller-local permutation of one_tile_rows
+    ///                            (logical row interchanges)
+    /// \param[in,out] A           factors, as factorize returns them
+    /// \param[in]     A_stride    element stride of A (external mode)
+    /// \param[out]    piv         pivot array, as factorize returns it
+    /// \param[in]     piv_stride  element stride of piv (external mode)
+    template<bool internal_piv, bool internal_matrix>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    one_tile_store([[maybe_unused]] const T* tile, const int* interchange,
+                   [[maybe_unused]] const int* row, T* A, [[maybe_unused]] const int A_stride,
+                   int* piv, [[maybe_unused]] const int piv_stride) noexcept {
+        if constexpr (physical) {
+            if constexpr (!internal_piv) {
+                TDLS_LUPP_FOR(j, 0, N, TDLS_LUPP_PIV(j) = interchange[j];)
+            }
+            if constexpr (!internal_matrix) {
+                TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_FOR(c, 0, N, TDLS_LUPP_A(i, c) = tile[i * N + c];))
+            }
+        } else {
+            TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_PIV(i) = row[i];)
+            if constexpr (internal_matrix) {
+                TDLS_LUPP_FOR(s, 0, N, const int j = N - 1 - s; const int r = interchange[j];
+                              if (r != j) physical_interchange_local<N>(A, j, r, 1, N);)
+            } else {
+                TDLS_LUPP_FOR(i, 0, N,
+                              TDLS_LUPP_FOR(c, 0, N, TDLS_LUPP_A(row[i], c) = tile[i * N + c];))
+            }
         }
+    }
+
+    /// \brief A single tile from the matrix to its factors, then the
+    /// substitution of nrhs columns when asked: the body of factorize and
+    /// of the solve entry points.
+    ///
+    /// A matrix in memory is loaded into a local array, eliminated there
+    /// (one_tile_factorize), and its factors are stored once
+    /// (one_tile_store). A caller-local matrix is eliminated where it is.
+    /// The substitution runs on the rows in the pivoted order, before the
+    /// factors are stored. Under the logical row interchanges the
+    /// permutation is built right after the elimination: columns in memory
+    /// go through it (one_tile_pass).
+    /// \tparam nrhs            number of columns of x
+    /// \tparam pass_width      columns per substitution pass (0: one pass)
+    /// \tparam stages          substitution: 0 none, 1 its first stage, 3
+    ///         both stages
+    /// \tparam source          what the columns hold on entry: 0 the
+    ///         columns of x, 1 those of b
+    /// \tparam internal_rhs    residency of b and x
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \param[in,out] A           matrix on entry, its factors on exit
+    /// \param[in]     A_stride    element stride of A (external mode)
+    /// \param[out]    piv         pivot array
+    /// \param[in]     piv_stride  element stride of piv (external mode)
+    /// \param[out]    weak        number of columns whose best candidate
+    ///                            fell below oot_pivot_threshold
+    /// \param[in]     b           right-hand sides (source 1)
+    /// \param[in,out] x           the columns (stages other than 0)
+    /// \param[in]     rhs_stride  element stride of b and x (external mode)
+    /// \param[in]     xcol_stride element stride between columns of b and x
+    /// \return false on a singular matrix; x then keeps its values
+    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs, bool internal_piv,
+             bool internal_matrix>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
+    one_tile_solve(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                   const int piv_stride, int& weak, [[maybe_unused]] const T* TDLS_RESTRICT b,
+                   [[maybe_unused]] T* TDLS_RESTRICT x, [[maybe_unused]] const int rhs_stride,
+                   [[maybe_unused]] const std::size_t xcol_stride) noexcept {
+        // A caller-local operand that the kernel can use as it stands takes
+        // no copy: its local array is then unused.
+        T tile_copy[N * N];
+        int interchange_copy[N];
+        T* const tile          = internal_matrix ? A : tile_copy;
+        int* const interchange = physical && internal_piv ? piv : interchange_copy;
+        if constexpr (!internal_matrix) {
+            TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_FOR(c, 0, N, tile[i * N + c] = TDLS_LUPP_A(i, c);))
+        }
+        const bool ok = one_tile_factorize(tile, interchange, weak);
+        int row[N];
+        if constexpr (!physical) one_tile_rows(interchange, row);
+        if constexpr (stages != 0) {
+            if (ok)
+                one_tile_multirhs<nrhs, pass_width, stages, source, internal_rhs>(
+                    tile, interchange, row, b, x, rhs_stride, xcol_stride, 0);
+        }
+        one_tile_store<internal_piv, internal_matrix>(tile, interchange, row, A, A_stride, piv,
+                                                      piv_stride);
+        return ok;
+    }
+
+    /// \brief Substitution of nrhs columns on the stored factors of a
+    /// single tile: the body of the substitute entry points. The factors
+    /// are loaded as the kernel reads them (one_tile_load), then the
+    /// columns are substituted pass by pass (one_tile_multirhs).
+    /// \tparam nrhs            number of columns
+    /// \tparam pass_width      columns per pass (0: one pass)
+    /// \tparam stages          1 the first stage, 2 the second, 3 both
+    /// \tparam source          what the columns hold on entry (one_tile_pass)
+    /// \tparam internal_rhs    residency of b and x
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \param[in]     A           factors produced by factorize
+    /// \param[in]     A_stride    element stride of A (external mode)
+    /// \param[in]     piv         pivot array produced by factorize
+    /// \param[in]     piv_stride  element stride of piv (external mode)
+    /// \param[in]     b           right-hand sides (source 1)
+    /// \param[in,out] x           the columns
+    /// \param[in]     rhs_stride  element stride of b and x (external mode)
+    /// \param[in]     xcol_stride element stride between columns of b and x
+    /// \param[in]     col0        canonical index of column 0 (source 2)
+    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs, bool internal_piv,
+             bool internal_matrix>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    one_tile_substitute(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
+                        const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
+                        const int rhs_stride, const std::size_t xcol_stride,
+                        const int col0) noexcept {
+        // The physical row interchanges store what the kernel reads: a
+        // caller-local operand is then used as it stands, its local array
+        // unused.
+        T tile_copy[N * N];
+        int interchange_copy[N];
+        int row[N];
+        one_tile_load<stages, internal_rhs, internal_piv, internal_matrix>(
+            A, A_stride, piv, piv_stride, tile_copy, interchange_copy, row);
+        const T* const tile          = physical && internal_matrix ? A : tile_copy;
+        const int* const interchange = physical && internal_piv ? piv : interchange_copy;
+        one_tile_multirhs<nrhs, pass_width, stages, source, internal_rhs>(
+            tile, interchange, row, b, x, rhs_stride, xcol_stride, col0);
     }
 
     /* =====================================================================
@@ -1690,16 +1971,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                                            oot_count, y,
                                            detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
-            if constexpr (physical_one_tile) {
+            if constexpr (one_tile) {
                 int weak      = 0;
-                const bool ok = physical_factorize<internal_piv, internal_matrix>(A, A_stride, piv,
-                                                                                  piv_stride, weak);
+                const bool ok = one_tile_solve<1, 0, fuse_rhs ? 1 : 0, 0, internal_rhs,
+                                               internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, 0);
                 if constexpr (oot_diagnostics) oot_count = weak;
-                if (!ok) return false;
-                if constexpr (fuse_rhs)
-                    physical_forward<1, internal_rhs, internal_piv, internal_matrix>(
-                        A, A_stride, piv, piv_stride, y, rhs_stride, 0);
-                return true;
+                return ok;
             }
 
             if constexpr (oot_diagnostics) oot_count = 0;
@@ -2717,10 +2995,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
-            if constexpr (physical_one_tile) {
-                TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_X(i) = TDLS_LUPP_B(i);)
-                physical_multirhs<1, 0, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+            if constexpr (one_tile) {
+                one_tile_substitute<1, 0, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, b, x, rhs_stride, 0, 0);
                 return;
             }
             if constexpr (transposed) {
@@ -2838,10 +3115,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), col, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
-            if constexpr (physical_one_tile) {
-                TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_X(i) = i == col ? T(1) : T(0);)
-                physical_multirhs<1, 0, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+            if constexpr (one_tile) {
+                one_tile_substitute<1, 0, 3, 2, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, 0, col);
                 return;
             }
             substitute_canonical_multirhs_pass<1, internal_rhs, internal_piv, internal_matrix>(
@@ -2989,12 +3265,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), col0, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
-            if constexpr (physical_one_tile) {
-                TDLS_LUPP_FOR(
-                    c, 0, nrhs,
-                    TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_XW(c, i) = i == col0 + c ? T(1) : T(0);))
-                physical_multirhs<nrhs, pass_width, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
+            if constexpr (one_tile) {
+                one_tile_substitute<nrhs, pass_width, 3, 2, internal_rhs, internal_piv,
+                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
+                                                     rhs_stride, xcol_stride, col0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
@@ -3203,11 +3477,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
-            if constexpr (physical_one_tile) {
-                TDLS_LUPP_FOR(c, 0, nrhs,
-                              TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_XW(c, i) = TDLS_LUPP_BW(c, i);))
-                physical_multirhs<nrhs, pass_width, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
+            if constexpr (one_tile) {
+                one_tile_substitute<nrhs, pass_width, 3, 1, internal_rhs, internal_piv,
+                                    internal_matrix>(A, A_stride, piv, piv_stride, b, x, rhs_stride,
+                                                     xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
@@ -3270,9 +3543,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
-            if constexpr (physical_one_tile) {
-                physical_multirhs<1, 0, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, 0);
+            if constexpr (one_tile) {
+                one_tile_substitute<1, 0, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, 0, 0);
                 return;
             }
             if constexpr (transposed) {
@@ -3668,9 +3941,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
-            if constexpr (physical_one_tile) {
-                physical_multirhs<nrhs, pass_width, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
+            if constexpr (one_tile) {
+                one_tile_substitute<nrhs, pass_width, 3, 0, internal_rhs, internal_piv,
+                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
+                                                     rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
@@ -3736,9 +4010,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
-            if constexpr (physical_one_tile) {
-                physical_multirhs<nrhs, pass_width, 1, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
+            if constexpr (one_tile) {
+                one_tile_substitute<nrhs, pass_width, 1, 0, internal_rhs, internal_piv,
+                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
+                                                     rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
@@ -3802,9 +4077,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
-            if constexpr (physical_one_tile) {
-                physical_multirhs<nrhs, pass_width, 2, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, x, rhs_stride, xcol_stride);
+            if constexpr (one_tile) {
+                one_tile_substitute<nrhs, pass_width, 2, 0, internal_rhs, internal_piv,
+                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
+                                                     rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
@@ -3870,6 +4146,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), oot_count);
         } else {
+            if constexpr (one_tile) {
+                int weak = 0;
+                const bool ok =
+                    one_tile_solve<1, 0, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                        A, A_stride, piv, piv_stride, weak, b, x, rhs_stride, 0);
+                if constexpr (oot_diagnostics) oot_count = weak;
+                return ok;
+            }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics>(A, A_stride, piv,
                                                                            piv_stride, oot_count))
                 return false;
@@ -3957,6 +4241,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride, oot_count);
         } else {
+            if constexpr (one_tile) {
+                int weak      = 0;
+                const bool ok = one_tile_solve<nrhs, pass_width, 3, 1, internal_rhs, internal_piv,
+                                               internal_matrix>(A, A_stride, piv, piv_stride, weak,
+                                                                b, x, rhs_stride, xcol_stride);
+                if constexpr (oot_diagnostics) oot_count = weak;
+                return ok;
+            }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics>(A, A_stride, piv,
                                                                            piv_stride, oot_count))
                 return false;
@@ -4042,7 +4334,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride element stride of y (external mode)
     /// \param[out]    oot_count  number of columns whose best in-tile
     ///                pivot fell below oot_pivot_threshold
-    /// \return false on a singular matrix (y left partially updated).
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
     template<bool internal_rhs, bool internal_piv, bool internal_matrix,
              bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
              int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
@@ -4057,15 +4350,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), y,
                 detail::stride_or<rhs_static_stride>(rhs_stride), oot_count);
         } else {
-            if constexpr (physical_one_tile) {
-                int weak      = 0;
-                const bool ok = physical_factorize<internal_piv, internal_matrix>(A, A_stride, piv,
-                                                                                  piv_stride, weak);
+            if constexpr (one_tile) {
+                int weak = 0;
+                const bool ok =
+                    one_tile_solve<1, 0, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                        A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, 0);
                 if constexpr (oot_diagnostics) oot_count = weak;
-                if (!ok) return false;
-                physical_multirhs<1, 0, 3, internal_rhs, internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, y, rhs_stride, 0);
-                return true;
+                return ok;
             }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics, true, internal_rhs>(
                     A, A_stride, piv, piv_stride, oot_count, y, rhs_stride))
@@ -4103,7 +4394,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     piv_stride element stride of piv (external mode)
     /// \param[in,out] y          right-hand side on entry, solution on exit
     /// \param[in]     rhs_stride element stride of y (external mode)
-    /// \return false on a singular matrix (y left partially updated).
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
     template<bool internal_rhs, bool internal_piv, bool internal_matrix,
              int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
              int rhs_static_stride = dynamic_stride>
@@ -4166,6 +4458,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<piv_static_stride>(piv_stride), y,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride, oot_count);
         } else {
+            if constexpr (one_tile) {
+                int weak      = 0;
+                const bool ok = one_tile_solve<nrhs, pass_width, 3, 0, internal_rhs, internal_piv,
+                                               internal_matrix>(
+                    A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, xcol_stride);
+                if constexpr (oot_diagnostics) oot_count = weak;
+                return ok;
+            }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics>(A, A_stride, piv,
                                                                            piv_stride, oot_count))
                 return false;

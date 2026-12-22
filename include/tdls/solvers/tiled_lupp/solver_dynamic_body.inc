@@ -75,7 +75,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
 
     /// \brief Whether a matrix of n unknowns is a single tile. Under the
     /// physical row interchanges it is then eliminated in place (the
-    /// physical_ routines), as TiledLUppSolverStatic does. The dispatch is
+    /// physical_ routines), with the operations of the single-tile kernel
+    /// of TiledLUppSolverStatic; under the logical ones the tiled
+    /// elimination gives the same values. The dispatch is
     /// warp-uniform on GPU: n is the same for every lane. The entry points
     /// that test it carry TDLS_NO_ICF: the code they run for a single tile
     /// is the same whatever the tile size.
@@ -962,10 +964,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /* =====================================================================
        Physical row interchanges, the matrix a single tile (single_tile):
        eliminated in place, the rows exchanged as in LAPACK; the operations
-       of TiledLUppSolverStatic in the same order, so that both solvers
-       agree bit for bit. The diagonal blocks of ArrowheadLUpp call these
-       routines directly. The tiled elimination shares the interchanges of
-       the right-hand sides (physical_permute).
+       of the single-tile kernel of TiledLUppSolverStatic in the same
+       order, so that both solvers agree bit for bit. Under the logical
+       row interchanges a single tile takes the tiled elimination, which
+       gives the same values. The diagonal blocks of ArrowheadLUpp call
+       these routines directly. The tiled elimination shares the
+       interchanges of the right-hand sides (physical_permute).
        ===================================================================== */
 
     /// \brief Physical factorization: P S = L U in place, L below the
@@ -1129,7 +1133,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
 
     /// \brief Second stage of the physical substitution of w columns:
     /// x := U^-1 x under the row-major layout, x := P^T L^-T x under the
-    /// column-major one.
+    /// column-major one. Each entry loses the solved entries below it in
+    /// descending order, as in the tiled elimination: the rounding is that
+    /// of a matrix cut in tiles. The entry is accumulated on its own:
+    /// shedding each solved entry from the entries above it gives the same
+    /// values, and is up to 17 % slower in the blocks of ArrowheadLUpp
+    /// (gcc 14).
     /// \param[in]     n           system dimension
     /// \param[in]     w           number of columns
     /// \param[in]     A           factors of physical_factorize
@@ -1147,13 +1156,13 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
             for (int j = n - 1; j >= 0; --j)
                 for (int c = 0; c < w; ++c) {
                     T v = TDLS_LUPP_DYN_XW(c, j);
-                    for (int q = j + 1; q < n; ++q)
+                    for (int q = n - 1; q > j; --q)
                         v -= TDLS_LUPP_DYN_A(j, q) * TDLS_LUPP_DYN_XW(c, q);
                     TDLS_LUPP_DYN_XW(c, j) = v * TDLS_LUPP_DYN_A(j, j);
                 }
         } else {
             for (int j = n - 1; j >= 0; --j)
-                for (int q = j + 1; q < n; ++q) {
+                for (int q = n - 1; q > j; --q) {
                     const T l = TDLS_LUPP_DYN_A(q, j);
                     for (int c = 0; c < w; ++c)
                         TDLS_LUPP_DYN_XW(c, j) -= l * TDLS_LUPP_DYN_XW(c, q);
@@ -2505,7 +2514,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride element stride of y
     /// \param[out]    oot_count  number of columns whose best in-tile
     ///                pivot fell below oot_pivot_threshold
-    /// \return false on a singular matrix (y left partially updated).
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
     template<bool oot_diagnostics = true>
     [[nodiscard]] TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
@@ -2547,7 +2557,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     piv_stride element stride of piv
     /// \param[in,out] y          right-hand side on entry, solution on exit
     /// \param[in]     rhs_stride element stride of y
-    /// \return false on a singular matrix (y left partially updated).
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                   const int piv_stride, T* TDLS_RESTRICT y, const int rhs_stride) noexcept {

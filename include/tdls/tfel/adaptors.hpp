@@ -951,8 +951,9 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot
 /// \param[in,out] y   right-hand side on entry, solution on exit:
 ///                vector-like, or matrix-like holding one right-hand
 ///                side per column
-/// \return false on a singular matrix (y left partially updated with a
-///         vector-like y, untouched with a matrix-like y).
+/// \return false on a singular matrix (a vector-like y is then
+///         unspecified, partially updated or untouched depending on the
+///         path; a matrix-like y is untouched).
 template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
          typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
@@ -969,8 +970,9 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
 /// \param[in,out] y   right-hand side on entry, solution on exit:
 ///                vector-like, or matrix-like holding one right-hand
 ///                side per column
-/// \return false on a singular matrix (y left partially updated with a
-///         vector-like y, untouched with a matrix-like y).
+/// \return false on a singular matrix (a vector-like y is then
+///         unspecified, partially updated or untouched depending on the
+///         path; a matrix-like y is untouched).
 template<int pass_width = 0, typename MatrixType, typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
@@ -989,8 +991,9 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
 /// \param[in,out] y         right-hand side on entry, solution on exit
 /// \param[out]    oot_count number of columns whose best in-tile
 ///                pivot fell below oot_pivot_threshold
-/// \return false on a singular matrix (y left partially updated with a
-///         vector-like y, untouched with a matrix-like y).
+/// \return false on a singular matrix (a vector-like y is then
+///         unspecified, partially updated or untouched depending on the
+///         path; a matrix-like y is untouched).
 template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
          typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
@@ -1006,8 +1009,9 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
 /// \param[in,out] y         right-hand side on entry, solution on exit
 /// \param[out]    oot_count number of columns whose best in-tile
 ///                pivot fell below oot_pivot_threshold
-/// \return false on a singular matrix (y left partially updated with a
-///         vector-like y, untouched with a matrix-like y).
+/// \return false on a singular matrix (a vector-like y is then
+///         unspecified, partially updated or untouched depending on the
+///         path; a matrix-like y is untouched).
 template<int pass_width = 0, typename MatrixType, typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {

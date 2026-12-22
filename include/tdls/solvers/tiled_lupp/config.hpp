@@ -87,20 +87,29 @@ struct TiledLUppConfig {
     /// values, through the pivot array or by the rows of an interchange: it
     /// lives in the local memory of the thread.
     ///
-    /// A single tile under Physical (a tile_size of at least N) keeps it in
-    /// registers. The matrix is eliminated in place, without a copy of the
-    /// tile, and the rows are interchanged through a test of every row
-    /// index against the pivot row, so that once the loops are unrolled
-    /// every index is known at compile time: a caller-local matrix, its
-    /// pivots and its right-hand sides stay in registers. On a solvable
-    /// matrix, the pivots and the factors are still those of Logical over
-    /// that tile; the substitutions sum in another order, the solutions
-    /// agree within rounding errors. For small systems only: the
-    /// elimination is unrolled over the whole matrix, N^3 operations in the
-    /// code, and it pays only while the matrix fits in the registers of a
-    /// thread, about N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the
-    /// caller keeps alive. Beyond it, the compiler spills the matrix, and
-    /// smaller tiles keep only the working tiles in registers.
+    /// A single tile (a tile_size of at least N) keeps it in registers
+    /// under both values. The compile-time solver eliminates it with one
+    /// kernel, on caller-local arrays: the rows are exchanged as in LAPACK,
+    /// each through a test of every row index against the pivot row, so
+    /// that once the loops are unrolled every index is known at compile
+    /// time. A caller-local matrix, its pivots and its right-hand sides
+    /// stay in registers (Clang 18 as CUDA compiler needs
+    /// inline_functions = Forced for that, Clang 22 does not); an
+    /// operand in memory is loaded into a local array before and
+    /// stored after, the right-hand sides one pass at a time. The
+    /// two values then differ in what is stored only: Physical
+    /// keeps the rows in the pivoted order with the interchanges, Logical
+    /// puts every row back in its place and stores the permutation. On a
+    /// solvable matrix, the pivots, the factors and the solutions are
+    /// those of the tiled elimination over that tile, bit for bit, under
+    /// both values. For small systems only: the elimination is unrolled
+    /// over the whole matrix, N^3 operations in the code, and it pays only
+    /// while the matrix fits in the registers of a thread, about
+    /// N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs, less what the caller keeps
+    /// alive. Beyond it, the compiler spills the matrix, and smaller tiles
+    /// keep only the working tiles in registers. The run-time solver
+    /// eliminates a single tile in place under Physical and by the tiled
+    /// elimination under Logical, with the same values.
     ///
     /// Auto is rejected at compile time: it is the default of the blocks of
     /// ArrowheadLUpp only (ArrowheadLUppConfig::block_row_interchange),
@@ -180,10 +189,10 @@ struct TiledLUppConfig {
     /// rolled loop indexes them dynamically and demotes them to slow local
     /// memory. A caller-local matrix stays in local memory anyway: its
     /// rows are indexed at run time, by the pivots or by the rows of an
-    /// interchange (a single tile under the physical row interchanges
-    /// excepted, see row_interchange). Caller-local pivots and
-    /// right-hand sides may too, depending on the dimension and the
-    /// compiler. Inside implicit behaviours, CompilerChoice was 10 to 23 %
+    /// interchange (a single tile excepted, see row_interchange).
+    /// Caller-local pivots and right-hand sides may too, depending on the
+    /// dimension and the compiler. Inside implicit behaviours,
+    /// CompilerChoice was 10 to 23 %
     /// slower (RTX 5080, double). CompilerChoice: no unroll pragma
     /// anywhere, for faster compiles, GPU performance not guaranteed.
     /// Forbidden: they carry a pragma that forbids the unrolling, where

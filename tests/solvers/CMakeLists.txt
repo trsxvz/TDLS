@@ -130,6 +130,7 @@ tdls_add_solver_suites(
         wide_offsets
         constexpr
         physical
+        single_tile
         static_strides)
 
 tdls_add_reject_cases(

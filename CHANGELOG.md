@@ -64,13 +64,16 @@ the API may change between minor versions.
   fixed rows, and the pivot array holds the interchanges. The factors
   (rows reordered) and the solutions are those of `Logical` bit for bit.
   A single tile, a `tile_size` of at least the dimension, is eliminated
-  in place through a test of every row index, so that every index is
-  known at compile time once the loops are unrolled: on GPU a
-  caller-local matrix, its pivots and its right-hand sides stay in
-  registers. On a solvable matrix its factors are those of `Logical`
-  over that tile, its solutions agree within rounding errors. For small
-  systems: the matrix must fit in the registers of a thread. Both
-  solvers, bitwise identical to each other.
+  by one kernel of the compile-time solver under both values, in
+  caller-local arrays, the rows reached through a test of every row
+  index, so that every index is known at compile time once the loops
+  are unrolled: on GPU a caller-local matrix, its pivots and its
+  right-hand sides stay in registers, and an operand in memory is
+  loaded before and stored after. The two values then differ in what is
+  stored only, and the factors and the solutions are those of the tiled
+  elimination over that tile, bit for bit. For small systems: the
+  matrix must fit in the registers of a thread. Both solvers, bitwise
+  identical to each other.
 - `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
   one of another instantiation. The entry points of
   TiledLUppSolverDynamic that test the dimension against the tile size
@@ -179,6 +182,32 @@ the API may change between minor versions.
 - ArrowheadLUpp: `rhs_pass_width` defaults to -1, a width chosen for the
   target: passes of 2 on GPU with the blocks in registers, one pass
   otherwise (0, the former default, still forces one pass).
+- TiledLUpp, compile-time solver: under the logical row interchanges, a
+  single tile (a `tile_size` of at least the dimension) is eliminated by
+  the single-tile kernel (see `row_interchange` above), on every entry
+  point and wherever the operands live; it went through the tiled
+  elimination before. On a solvable matrix the values do not change:
+  verdict, out-of-tile count, permutation, factors and solutions are the
+  same bits. After a singular verdict the matrix, the pivot array (still
+  a permutation) and the count may differ from before, and the
+  right-hand sides are left untouched. Measured, float and double, N = 3
+  to 12 on CPU and 3 to 8 on an RTX 5080: with every operand
+  caller-local, 1.35 times faster on average with GCC 14, 1.6 to 1.7
+  times with Clang 22 and 1.2 to 1.35 times with nvcc 13.0; with every
+  operand in memory, the solve is 1.07 times faster with GCC 14 and 1.7
+  times with Clang 22, and within 10 % on GPU. Slower cases: with
+  GCC 14, the factorization of a matrix in memory, by 10 to 13 % on
+  average and by 15 to 33 % from N = 6 (59 % at N = 12 in float under
+  `inline_functions = Forced`); the substitution from stored factors
+  with a caller-local matrix from N = 6, by 12 to 48 % with GCC 14 and
+  up to 4 times with Clang 22 at N = 12; on GPU, the substitution in
+  device memory in double, by 8 % at N = 6 and 19 % at N = 8, and the
+  factorization of a caller-local matrix at N = 3 in float, by 17 %.
+  This path is also that of the border systems of ArrowheadLUpp that
+  fit in one tile, of its blocks under
+  `block_row_interchange = Logical` that fit in one tile, and of the
+  TFEL adaptors on matrices of at most `tile_size` unknowns. The
+  runtime solver keeps the tiled elimination, with the same values.
 - Breaking: by default (`block_row_interchange = Auto`), the blocks of
   ArrowheadLUpp that fit in registers are eliminated there, with the
   pivots of one tile of the size of the block: the solutions of small

@@ -23,11 +23,10 @@
 /// pivot arrays that stay valid, so that a substitution run after an
 /// ignored verdict stays inside its right-hand side.
 ///
-/// A single tile (a tile_size of at least N): the matrix is eliminated in
-/// place. On solvable matrices the factors agree bitwise with the logical
-/// scheme over that tile, the rows of the physical factors in the pivoted
-/// order; the substitutions sum in another order than the logical ones, so
-/// that the solutions agree within rounding errors.
+/// A single tile (a tile_size of at least N): one kernel eliminates the
+/// matrix under both schemes. On solvable matrices the factors agree
+/// bitwise with the logical scheme, the rows of the physical factors in
+/// the pivoted order, and so do the solutions.
 ///
 /// Every solution has a small backward error. The runtime solver
 /// reproduces the static one bitwise in both cases: factors, interchanges,
@@ -152,9 +151,8 @@ void physical_case(const int family, std::mt19937_64& g) {
     Dyn::substitute(N, Fd.data(), 1, pd, 1, b.data(), xd.data(), 1);
     TDLS_CHECK_LE(backward_error(N, A, col, xp.data(), b.data()), tol);
     TDLS_CHECK_BITWISE(xp.data(), xd.data(), static_cast<std::size_t>(N));
-    // The substitutions sum in another order than the logical ones: the
-    // solutions agree within rounding errors.
-    TDLS_CHECK_LE(backward_error(N, A, col, xl.data(), b.data()), tol);
+    // One kernel under both schemes: the solutions agree bit for bit.
+    TDLS_CHECK_BITWISE(xl.data(), xp.data(), static_cast<std::size_t>(N));
     std::vector<T> yp = b;
     Phy::template substitute_inplace<true, true, true>(Fp.data(), 1, pp, 1, yp.data(), 1);
     TDLS_CHECK_BITWISE(yp.data(), xp.data(), static_cast<std::size_t>(N));
@@ -544,9 +542,8 @@ void singular_case(const int zero, std::mt19937_64& g, Tally& tally) {
 }
 
 /// \brief Checks one matrix of n unknowns on the runtime solver alone:
-/// physical against logical. Bitwise when the matrix is cut in tiles, the
-/// factors alone when it is a single tile (n <= tile_size), whose
-/// substitutions sum in another order.
+/// physical against logical, bitwise, the matrix cut in tiles or a single
+/// tile (n <= tile_size), which the physical scheme eliminates in place.
 /// \tparam T  scalar type
 /// \tparam lc logical configuration
 /// \param[in]     n      dimension
@@ -597,11 +594,9 @@ void runtime_case(const int n, const int family, std::mt19937_64& g, Tally& tall
     TDLS_CHECK_BITWISE(Yp.data(), Xp.data(), n2);
     TDLS_CHECK_BITWISE(sp.data(), Xp.data(), n1);
     TDLS_CHECK_BITWISE(Gp.data(), Fp.data(), n1 * n1);
-    if (tiles) {
-        TDLS_CHECK_BITWISE(Xp.data(), Xl.data(), n2);
-        TDLS_CHECK_BITWISE(Yp.data(), Yl.data(), n2);
-        TDLS_CHECK_BITWISE(sp.data(), sl.data(), n1);
-    }
+    TDLS_CHECK_BITWISE(Xp.data(), Xl.data(), n2);
+    TDLS_CHECK_BITWISE(Yp.data(), Yl.data(), n2);
+    TDLS_CHECK_BITWISE(sp.data(), sl.data(), n1);
     ++tally.solved;
 }
 
