@@ -9,7 +9,8 @@
 ///
 /// The performance knobs keep the arithmetic: every rhs_pass_width from 0
 /// to border + 1, gather_rhs, unroll_loops at CompilerChoice and at
-/// Forbidden, and schur_in_place give
+/// Forbidden, inline_functions at Forced and at Forbidden, and
+/// schur_in_place give
 /// the solutions and the counts of refused blocks of the default
 /// configuration, bit for bit, under both layouts and both couplings, on
 /// systems whose pivot checks stay clear of the threshold (under the
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -80,6 +82,25 @@ Run run(const tdls_tests::ArrowProblem<double>& p) {
     return r;
 }
 
+/// \brief Solves a problem with the runtime solver under a configuration.
+/// \tparam Shape  shape
+/// \tparam Config configuration
+/// \param[in] p problem
+/// \return the result
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Config>
+Run run_runtime(const tdls_tests::ArrowProblem<double>& p) {
+    using Static = tdls::ArrowheadLUppSolverStatic<double, Shape, Config>;
+    using Solver = tdls::ArrowheadLUppSolverDynamic<double, Config>;
+    auto M       = tdls_tests::store_arrow<typename Static::storage_map>(p);
+    std::vector<double> w(static_cast<std::size_t>(Solver::workspace_size(Shape)));
+    std::vector<int> piv(static_cast<std::size_t>(Solver::pivot_size(Shape)));
+    Run r;
+    r.x  = p.b;
+    r.ok = Solver::solve_inplace(Shape, M.data(), 1, piv.data(), 1, w.data(), 1, r.x.data(), 1,
+                                 r.refused);
+    return r;
+}
+
 /// \brief Bitwise comparison of a variant with the base configuration on
 /// a standard batch.
 /// \tparam Shape   shape
@@ -99,6 +120,41 @@ void same_case(const int count, const std::uint64_t seed) {
         TDLS_CHECK(tdls_tests::same_bits(a.x, b.x));
     }
 }
+
+/// \brief same_case with the runtime solver.
+/// \tparam Shape   shape
+/// \tparam Base    base configuration
+/// \tparam Variant configuration differing by a performance knob
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Base,
+         ArrowheadLUppConfig<double> Variant>
+void same_runtime_case(const int count, const std::uint64_t seed) {
+    constexpr bool diag = Base.coupling == tdls::ArrowheadCoupling::Diagonal;
+    for (int s = 0; s < count; ++s) {
+        const auto p = tdls_tests::batch_problem<double>(Shape, diag, s, seed);
+        const Run a = run_runtime<Shape, Base>(p), b = run_runtime<Shape, Variant>(p);
+        TDLS_CHECK(a.ok && b.ok);
+        TDLS_CHECK(a.refused == b.refused);
+        TDLS_CHECK(tdls_tests::same_bits(a.x, b.x));
+    }
+}
+
+/// \brief Whether both solvers of a configuration inherit the copy of
+/// their body that its inline_functions names, and pass the knob on to
+/// the configurations of their TiledLUpp solvers.
+/// \tparam Shape  shape
+/// \tparam Config configuration
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Config>
+constexpr bool follows_inlining =
+    std::is_base_of_v<
+        tdls::detail::ArrowheadLUppSolverStaticImpl<double, Shape, Config, Config.inline_functions>,
+        tdls::ArrowheadLUppSolverStatic<double, Shape, Config>> &&
+    std::is_base_of_v<
+        tdls::detail::ArrowheadLUppSolverDynamicImpl<double, Config, Config.inline_functions>,
+        tdls::ArrowheadLUppSolverDynamic<double, Config>> &&
+    tdls::detail::arrowhead_block_config(Config).inline_functions == Config.inline_functions &&
+    tdls::detail::arrowhead_border_config(Config).inline_functions == Config.inline_functions;
 
 /// \brief A configuration with one knob changed.
 /// \param[in] c     configuration
@@ -141,6 +197,15 @@ constexpr ArrowheadLUppConfig<double> forbidden_unroll(ArrowheadLUppConfig<doubl
 /// \return the configuration
 constexpr ArrowheadLUppConfig<double> min_traffic(ArrowheadLUppConfig<double> c) {
     c.condensation = tdls::ArrowheadCondensation::MinTraffic;
+    return c;
+}
+/// \brief The configuration with an inlining policy.
+/// \param[in] c      configuration
+/// \param[in] policy inline_functions
+/// \return the configuration
+constexpr ArrowheadLUppConfig<double> with_inlining(ArrowheadLUppConfig<double> c,
+                                                    const tdls::CodegenPolicy policy) {
+    c.inline_functions = policy;
     return c;
 }
 /// \brief The configuration with the blocks eliminated in registers.
@@ -304,6 +369,30 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/unroll_loops") {
     same_case<dense_shape, base(false, true), without_unroll(base(false, true))>(9, 903200);
     same_case<polycrystal, base(true, false), forbidden_unroll(base(true, false))>(9, 903300);
     same_case<dense_shape, base(false, true), forbidden_unroll(base(false, true))>(9, 903400);
+}
+
+TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/inline_functions") {
+    using tdls::CodegenPolicy;
+    same_case<polycrystal, base(true, false),
+              with_inlining(base(true, false), CodegenPolicy::Forced)>(9, 903500);
+    same_case<dense_shape, base(false, true),
+              with_inlining(base(false, true), CodegenPolicy::Forced)>(9, 903600);
+    same_case<polycrystal, base(true, false),
+              with_inlining(base(true, false), CodegenPolicy::Forbidden)>(9, 903700);
+    same_case<dense_shape, registers(base(false, true)),
+              with_inlining(registers(base(false, true)), CodegenPolicy::Forbidden)>(9, 903800);
+    // The runtime solver follows the knob in the same way.
+    same_runtime_case<polycrystal, base(true, false),
+                      with_inlining(base(true, false), CodegenPolicy::Forced)>(9, 903900);
+    same_runtime_case<dense_shape, base(false, true),
+                      with_inlining(base(false, true), CodegenPolicy::Forbidden)>(9, 904000);
+    // Each value selects its own copy of the two bodies and reaches the
+    // TiledLUpp solvers of the blocks and of the border.
+    static_assert(follows_inlining<polycrystal, base(true, false)>);
+    static_assert(
+        follows_inlining<polycrystal, with_inlining(base(true, false), CodegenPolicy::Forced)>);
+    static_assert(
+        follows_inlining<polycrystal, with_inlining(base(true, false), CodegenPolicy::Forbidden)>);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/condensation") {

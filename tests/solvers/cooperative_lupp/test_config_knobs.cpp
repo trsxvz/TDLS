@@ -7,9 +7,10 @@
 /// licensing conditions.
 ///
 /// Each compile-time knob is checked through its observable contract:
-/// unroll_loops never changes any value (bitwise equivalence of
-/// both settings, on the sequential path of a small system and on a group
-/// of threads, fused and split, under both row interchanges); a relative
+/// unroll_loops and inline_functions never change any value (bitwise
+/// equivalence of their three settings, on the sequential path of a small
+/// system and on a group of threads, fused and split, under both row
+/// interchanges); a relative
 /// pivot threshold keeps the row in place exactly when it reaches its
 /// fraction of the column maximum and the singularity floor; a raised
 /// singular_floor turns tiny-pivot batches into singular verdicts, which
@@ -20,15 +21,68 @@
 
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
+
+// Under inline_functions = Forced the whole solve is inlined into the
+// functions of the group runner, and clang reports there, through
+// -Wpass-failed, a forced unrolling that it could not perform: a failed
+// performance hint, out of reach of the suppression scoped to the TDLS
+// headers.
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wpass-failed"
+#endif
 
 #include "generators.hpp"
 #include "group_runner.hpp"
 #include "harness.hpp"
 
 namespace {
+
+/// \brief Compares three configurations on one reproducible batch: the
+/// three values of a code generation knob, which never change any value.
+/// \tparam N      system dimension
+/// \tparam First  reference configuration
+/// \tparam Second configuration compared with the first
+/// \tparam Third  configuration compared with the first
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<int N, tdls::CooperativeLUppConfig<double> First,
+         tdls::CooperativeLUppConfig<double> Second, tdls::CooperativeLUppConfig<double> Third>
+void same_values_case(const int count, const std::uint64_t seed) {
+    using RunnerA    = tdls_tests::GroupRunner<double, N, First, false, true, false>;
+    using RunnerB    = tdls_tests::GroupRunner<double, N, Second, false, true, false>;
+    using RunnerC    = tdls_tests::GroupRunner<double, N, Third, false, true, false>;
+    const auto batch = tdls_tests::make_batch<double>(N, count, seed, 0.5);
+    std::vector<double> A_a(N * N), A_b(N * N), A_c(N * N);
+    int piv_a[N], piv_b[N], piv_c[N];
+    double x_a[N], x_b[N], x_c[N];
+    int compared = 0;
+    for (int s = 0; s < count; ++s) {
+        tdls_tests::for_paths<tdls_tests::Path::fused, tdls_tests::Path::split>([&](auto tag) {
+            constexpr auto path = decltype(tag)::value;
+            bool uniform_a = false, uniform_b = false, uniform_c = false;
+            const bool ok_a = RunnerA::template run<path>(batch.matrix(s), batch.rhs(s), A_a.data(),
+                                                          piv_a, x_a, uniform_a);
+            const bool ok_b = RunnerB::template run<path>(batch.matrix(s), batch.rhs(s), A_b.data(),
+                                                          piv_b, x_b, uniform_b);
+            const bool ok_c = RunnerC::template run<path>(batch.matrix(s), batch.rhs(s), A_c.data(),
+                                                          piv_c, x_c, uniform_c);
+            TDLS_CHECK(ok_a && ok_b && ok_c && uniform_a && uniform_b && uniform_c);
+            TDLS_CHECK_BITWISE(A_a.data(), A_b.data(), static_cast<std::size_t>(N) * N);
+            TDLS_CHECK_BITWISE(piv_a, piv_b, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(x_a, x_b, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(A_a.data(), A_c.data(), static_cast<std::size_t>(N) * N);
+            TDLS_CHECK_BITWISE(piv_a, piv_c, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(x_a, x_c, static_cast<std::size_t>(N));
+            ++compared;
+        });
+    }
+    // Floor: both paths compared on every system.
+    TDLS_CHECK(compared == 2 * count);
+}
 
 /// \brief Compares the three unroll settings on one reproducible batch.
 /// \tparam N               system dimension
@@ -51,36 +105,74 @@ void unroll_case(const int count, const std::uint64_t seed) {
         tdls::CooperativeLUppConfig<double>{.rows_per_thread = rows_per_thread,
                                             .row_interchange = interchange,
                                             .unroll_loops    = tdls::CodegenPolicy::Forbidden};
-    using Unrolled   = tdls_tests::GroupRunner<double, N, unrolled, false, true, false>;
-    using Rolled     = tdls_tests::GroupRunner<double, N, rolled, false, true, false>;
-    using Forbidden  = tdls_tests::GroupRunner<double, N, forbidden, false, true, false>;
+    same_values_case<N, unrolled, rolled, forbidden>(count, seed);
+}
+
+/// \brief Compares the three inlining settings on one reproducible batch,
+/// with the compile-time solver then with the runtime one.
+/// \tparam N               system dimension
+/// \tparam rows_per_thread rows held by each thread
+/// \tparam interchange     row interchanges
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<int N, int rows_per_thread,
+         tdls::RowInterchange interchange = tdls::RowInterchange::Logical>
+void inline_case(const int count, const std::uint64_t seed) {
+    constexpr auto left_to_compiler = tdls::CooperativeLUppConfig<double>{
+        .rows_per_thread  = rows_per_thread,
+        .row_interchange  = interchange,
+        .inline_functions = tdls::CodegenPolicy::CompilerChoice};
+    constexpr auto forced =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread  = rows_per_thread,
+                                            .row_interchange  = interchange,
+                                            .inline_functions = tdls::CodegenPolicy::Forced};
+    constexpr auto forbidden =
+        tdls::CooperativeLUppConfig<double>{.rows_per_thread  = rows_per_thread,
+                                            .row_interchange  = interchange,
+                                            .inline_functions = tdls::CodegenPolicy::Forbidden};
+    same_values_case<N, left_to_compiler, forced, forbidden>(count, seed);
+    // Each solver inherits the copy of its body that the knob names.
+    static_assert(std::is_base_of_v<tdls::detail::CooperativeLUppSolverStaticImpl<
+                                        double, N, forced, tdls::CodegenPolicy::Forced>,
+                                    tdls::CooperativeLUppSolverStatic<double, N, forced>>);
+    static_assert(std::is_base_of_v<tdls::detail::CooperativeLUppSolverStaticImpl<
+                                        double, N, forbidden, tdls::CodegenPolicy::Forbidden>,
+                                    tdls::CooperativeLUppSolverStatic<double, N, forbidden>>);
+    static_assert(std::is_base_of_v<tdls::detail::CooperativeLUppSolverDynamicImpl<
+                                        double, forced, tdls::CodegenPolicy::Forced>,
+                                    tdls::CooperativeLUppSolverDynamic<double, forced>>);
+    static_assert(std::is_base_of_v<tdls::detail::CooperativeLUppSolverDynamicImpl<
+                                        double, forbidden, tdls::CodegenPolicy::Forbidden>,
+                                    tdls::CooperativeLUppSolverDynamic<double, forbidden>>);
+
+    // The runtime solver follows the knob in the same way.
+    using RuntimeA   = tdls_tests::DynamicGroupRunner<double, left_to_compiler>;
+    using RuntimeB   = tdls_tests::DynamicGroupRunner<double, forced>;
+    using RuntimeC   = tdls_tests::DynamicGroupRunner<double, forbidden>;
     const auto batch = tdls_tests::make_batch<double>(N, count, seed, 0.5);
-    std::vector<double> A_u(N * N), A_r(N * N), A_f(N * N);
-    int piv_u[N], piv_r[N], piv_f[N];
-    double x_u[N], x_r[N], x_f[N];
+    std::vector<double> A_a(N * N), A_b(N * N), A_c(N * N);
+    int piv_a[N], piv_b[N], piv_c[N];
+    double x_a[N], x_b[N], x_c[N];
     int compared = 0;
     for (int s = 0; s < count; ++s) {
-        tdls_tests::for_paths<tdls_tests::Path::fused, tdls_tests::Path::split>([&](auto tag) {
-            constexpr auto path = decltype(tag)::value;
-            bool uniform_u = false, uniform_r = false, uniform_f = false;
-            const bool ok_u = Unrolled::template run<path>(batch.matrix(s), batch.rhs(s),
-                                                           A_u.data(), piv_u, x_u, uniform_u);
-            const bool ok_r = Rolled::template run<path>(batch.matrix(s), batch.rhs(s), A_r.data(),
-                                                         piv_r, x_r, uniform_r);
-            const bool ok_f = Forbidden::template run<path>(batch.matrix(s), batch.rhs(s),
-                                                            A_f.data(), piv_f, x_f, uniform_f);
-            TDLS_CHECK(ok_u && ok_r && ok_f && uniform_u && uniform_r && uniform_f);
-            TDLS_CHECK_BITWISE(A_u.data(), A_r.data(), static_cast<std::size_t>(N) * N);
-            TDLS_CHECK_BITWISE(piv_u, piv_r, static_cast<std::size_t>(N));
-            TDLS_CHECK_BITWISE(x_u, x_r, static_cast<std::size_t>(N));
-            TDLS_CHECK_BITWISE(A_u.data(), A_f.data(), static_cast<std::size_t>(N) * N);
-            TDLS_CHECK_BITWISE(piv_u, piv_f, static_cast<std::size_t>(N));
-            TDLS_CHECK_BITWISE(x_u, x_f, static_cast<std::size_t>(N));
-            ++compared;
-        });
+        bool uniform_a = false, uniform_b = false, uniform_c = false;
+        const bool ok_a = RuntimeA::template run<tdls_tests::Path::fused>(
+            N, batch.matrix(s), batch.rhs(s), A_a.data(), piv_a, x_a, uniform_a);
+        const bool ok_b = RuntimeB::template run<tdls_tests::Path::fused>(
+            N, batch.matrix(s), batch.rhs(s), A_b.data(), piv_b, x_b, uniform_b);
+        const bool ok_c = RuntimeC::template run<tdls_tests::Path::fused>(
+            N, batch.matrix(s), batch.rhs(s), A_c.data(), piv_c, x_c, uniform_c);
+        TDLS_CHECK(ok_a && ok_b && ok_c && uniform_a && uniform_b && uniform_c);
+        TDLS_CHECK_BITWISE(A_a.data(), A_b.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv_a, piv_b, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x_a, x_b, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(A_a.data(), A_c.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv_a, piv_c, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x_a, x_c, static_cast<std::size_t>(N));
+        ++compared;
     }
-    // Floor: both paths compared on every system.
-    TDLS_CHECK(compared == 2 * count);
+    // Floor: every system compared with the runtime solver too.
+    TDLS_CHECK(compared == count);
 }
 
 /// \brief Solves one 4 x 4 system on a group of two threads through the
@@ -196,6 +288,15 @@ TDLS_TEST_CASE("cooperativelupp/knobs/unroll/double/N=7,rows_per_thread=7,physic
 TDLS_TEST_CASE("cooperativelupp/knobs/unroll/double/N=8,rows_per_thread=3,physical") {
     unroll_case<8, 3, tdls::RowInterchange::Physical>(30, 670813);
 }
+TDLS_TEST_CASE("cooperativelupp/knobs/inline/double/N=7,rows_per_thread=7") {
+    inline_case<7, 7>(100, 680707);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/inline/double/N=8,rows_per_thread=3") {
+    inline_case<8, 3>(30, 680803);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/inline/double/N=8,rows_per_thread=3,physical") {
+    inline_case<8, 3, tdls::RowInterchange::Physical>(30, 680813);
+}
 
 TDLS_TEST_CASE("cooperativelupp/knobs/relative-pivot-threshold") {
     // Column 0 of S: the row in place holds 0.5, row 1 the maximum 1. The
@@ -250,6 +351,7 @@ TDLS_TEST_CASE("cooperativelupp/knobs/defaults") {
     TDLS_CHECK(static_cast<double>(config.relative_pivot_threshold) == 0.1);
     TDLS_CHECK(static_cast<double>(config.singular_floor) == std::numeric_limits<double>::min());
     TDLS_CHECK(config.unroll_loops == tdls::CodegenPolicy::Forced);
+    TDLS_CHECK(config.inline_functions == tdls::CodegenPolicy::CompilerChoice);
     TDLS_CHECK(config.layout == tdls::MatrixLayout::RowMajor);
     using Solver = tdls::CooperativeLUppSolverStatic<double, 12>;
     TDLS_CHECK(Solver::rows_per_thread == 1 && Solver::threads_per_system == 12);

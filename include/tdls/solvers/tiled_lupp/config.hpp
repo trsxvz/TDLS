@@ -187,6 +187,24 @@ struct TiledLUppConfig {
     /// family names this knob unroll_loops.
     CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
+    /// Inlining policy of the functions of both solvers, their entry
+    /// points and their tile kernels included. CompilerChoice, the
+    /// default: plain `inline`, the heuristics of the compiler decide.
+    /// Forced: every function is inlined into its caller, on every
+    /// target. Whether Forced pays depends on the compiler: nvcc already
+    /// inlines the whole solve by itself, the compilers built on Clang
+    /// keep calls that Forced removes, on CPU and on GPU. To measure.
+    /// Under Forced, each call of an entry point holds a full copy of the
+    /// solve: a program that calls one from many places grows
+    /// accordingly, and so does its build time. Forbidden: no function is
+    /// inlined, where the compiler has an attribute for it, for tests and
+    /// measurements. An attribute cannot depend on a template parameter,
+    /// so the body of each solver is compiled once per value and the knob
+    /// names the copy used (see solvers/foreach_inlining_policy.inc). A
+    /// few helpers stay inlined under every value (TDLS_FORCE_INLINE in
+    /// the body). Every TDLS family names this knob inline_functions.
+    CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
+
     /// Memory layout of the matrix, in both solvers and both residency
     /// modes. The solver adapts its design to it, at compile time. It
     /// factors S, the stored matrix read row-major, so that the tiles are

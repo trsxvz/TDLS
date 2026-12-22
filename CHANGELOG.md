@@ -9,6 +9,25 @@ the API may change between minor versions.
 
 ### Added
 
+- `inline_functions`, a `tdls::CodegenPolicy` in every family: the
+  inlining policy of the functions of a solver, its entry points
+  included. `CompilerChoice` (the default) leaves them to the heuristics
+  of the compiler, `Forced` inlines every one into its caller on every
+  target, `Forbidden` inlines none, for tests and measurements. Under
+  `Forced`, each call of an entry point holds a full copy of the solve:
+  a program that calls one from many places grows, and its build time
+  with it. The three values give the same bits. The compile-time and the
+  runtime solvers of the three families follow the knob; ArrowheadLUpp
+  also passes it on to its TiledLUpp solvers. A few functions keep
+  their attribute under every value: those that a solver keeps out of
+  line on purpose (the second pass of ArrowheadLUpp, the functions of
+  `streamed_out_of_line`) and the small helpers that are always
+  inlined. An attribute cannot depend on a template parameter: the body
+  of each solver now lives in a `_body.inc` file next to its header,
+  compiled once per value, and the solver inherits the copy its
+  configuration names (`solvers/foreach_inlining_policy.inc`).
+  `TDLS_NO_INLINE` and `TDLS_FORCE_INLINE` are the attributes of
+  `Forbidden` and `Forced`.
 - ArrowheadLUpp: `condensation`, `MinFlops` (the default, unchanged
   behaviour) or `MinTraffic` (`ArrowheadCondensation`), the condensation of
   an accepted block under the row-major layout with the dense coupling.
@@ -114,6 +133,24 @@ the API may change between minor versions.
   No behaviour changes: `unroll_loops = true` becomes
   `tdls::CodegenPolicy::Forced`, `unroll_loops = false` becomes
   `tdls::CodegenPolicy::CompilerChoice`.
+- Breaking: on GPU, the functions of the solvers are no longer inlined
+  by force unless asked: `inline_functions = tdls::CodegenPolicy::Forced`
+  gives the previous code. nvcc inlines the whole solve by itself and
+  generates the same code either way (checked on TiledLUpp with nvcc
+  12.3, 12.4 and 13.0); hipcc, Clang as CUDA compiler and the SYCL
+  compilers may keep calls (measured with Clang 18 as CUDA compiler on
+  an RTX 5080: 14 to 52 % slower without `Forced`). On CPU nothing
+  changes, except that the functions of ArrowheadLUpp that carried no
+  `inline` now do: a hint for Clang, without effect on the run times
+  measured.
+- Breaking: the attribute macro `TDLS_FORCE_INLINE_ALL` is renamed
+  `TDLS_FORCE_INLINE`. A build that defines the former must follow.
+- Breaking: `TileOperations` and `TiledLUppTileOperations` take the
+  inlining policy as a fourth template argument.
+- Breaking: the constants and the functions of a solver are those of
+  its base class, `tdls::detail::<solver>Impl`, whose name appears in
+  the symbols and in the diagnostics. An explicit instantiation of a
+  solver no longer instantiates its functions.
 - Breaking: the pragma macro `TDLS_UNROLL_FORCE` is renamed
   `TDLS_FORCE_UNROLL`. `TDLS_NO_UNROLL` is its pair, the pragma of the
   `Forbidden` value. A build that defines the former must follow.

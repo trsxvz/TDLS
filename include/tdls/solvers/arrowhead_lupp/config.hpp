@@ -300,6 +300,24 @@ struct ArrowheadLUppConfig {
     /// solvers of the blocks and of the border. Ignored by the runtime
     /// solver.
     CodegenPolicy unroll_loops = CodegenPolicy::Forced;
+    /// Inlining policy of the functions of both solvers, their entry
+    /// points included. CompilerChoice, the default: plain `inline`, the
+    /// heuristics of the compiler decide. Forced: every function is
+    /// inlined into its caller, on every target. Whether Forced pays
+    /// depends on the compiler: to measure. Under Forced, each call of an
+    /// entry point holds a full copy of the solve: a program that calls
+    /// one from many places grows accordingly, and so does its build
+    /// time. Forbidden: no function is inlined, where the compiler has an
+    /// attribute for it, for tests and measurements. Passed on to the
+    /// TiledLUpp solvers of the blocks and of the border. Three kinds of
+    /// functions keep their attribute under every value: the second pass
+    /// and the functions of streamed_out_of_line, out of line on purpose;
+    /// the cores of the entry points and the accessors of a streamed
+    /// block, always inlined; the index functions of ArrowheadStorageMap.
+    /// The body of each solver is compiled once per value and the knob
+    /// names the copy used (see solvers/foreach_inlining_policy.inc).
+    /// Every TDLS family names this knob inline_functions.
+    CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
 
     /// Streamed entry points of the compile-time solver kept out of line on
     /// GPU (CUDA, HIP, SYCL device code; ignored elsewhere and by the
@@ -321,8 +339,9 @@ namespace detail {
 /// ArrowheadLUpp solver.
 /// \tparam T scalar type
 /// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return the block tile size, the two block thresholds, the layout and
-///         the unroll policy of config, the other knobs at their default
+/// \return the block tile size, the two block thresholds, the layout, the
+///         unroll policy and the inlining policy of config, the other knobs
+///         at their default
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
 arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
@@ -331,6 +350,7 @@ arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
     c.relative_pivot_threshold = config.block_relative_pivot_threshold;
     c.oot_pivot_threshold      = config.block_oot_pivot_threshold;
     c.unroll_loops             = config.unroll_loops;
+    c.inline_functions         = config.inline_functions;
     c.layout                   = config.layout;
     return c;
 }
@@ -448,14 +468,15 @@ arrowhead_resolved_config(ArrowheadLUppConfig<T> config, const int S) noexcept {
 /// ArrowheadLUpp solver, a local row-major array whatever the layout.
 /// \tparam T scalar type
 /// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return the border tile size and the unroll policy of config, the
-///         other knobs at their default
+/// \return the border tile size, the unroll policy and the inlining policy
+///         of config, the other knobs at their default
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
 arrowhead_border_config(const ArrowheadLUppConfig<T>& config) noexcept {
     TiledLUppConfig<T> c;
-    c.tile_size    = config.border_tile_size;
-    c.unroll_loops = config.unroll_loops;
+    c.tile_size        = config.border_tile_size;
+    c.unroll_loops     = config.unroll_loops;
+    c.inline_functions = config.inline_functions;
     return c;
 }
 

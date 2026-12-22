@@ -46,9 +46,11 @@ constexpr double lcg(unsigned& state) {
 /// \tparam T         scalar type
 /// \tparam tile_size tile size
 /// \tparam Unroll    value of unroll_loops
-template<typename T, int tile_size, tdls::CodegenPolicy Unroll>
-constexpr auto no_unroll_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .unroll_loops = Unroll};
+/// \tparam Inline    value of inline_functions, which names the copy of
+///         the solver body
+template<typename T, int tile_size, tdls::CodegenPolicy Unroll, tdls::CodegenPolicy Inline>
+constexpr auto no_unroll_config = tdls::TiledLUppConfig<T>{
+    .tile_size = tile_size, .unroll_loops = Unroll, .inline_functions = Inline};
 
 /// \brief Normwise backward error |A0 x - b| / (|A0| |x| + |b|),
 /// accumulated in double and computable during constant evaluation.
@@ -89,15 +91,17 @@ constexpr double backward_error(const T* A0, const T* x, const T* b) {
 /// \param[in] tolerance backward-error bound
 /// \return true when the solve succeeded within the tolerance
 template<typename T, int N, int tile_size,
-         tdls::CodegenPolicy Unroll = tdls::CodegenPolicy::CompilerChoice>
+         tdls::CodegenPolicy Unroll = tdls::CodegenPolicy::CompilerChoice,
+         tdls::CodegenPolicy Inline = tdls::CodegenPolicy::CompilerChoice>
 constexpr bool no_unroll_certificate(const unsigned seed, const double tolerance) {
-    using Solver = tdls::TiledLUppSolverStatic<T, N, no_unroll_config<T, tile_size, Unroll>>;
-    T A[N * N]   = {};
-    T A0[N * N]  = {};
-    T b[N]       = {};
-    T x[N]       = {};
-    int piv[N]   = {};
-    unsigned s   = seed;
+    using Solver =
+        tdls::TiledLUppSolverStatic<T, N, no_unroll_config<T, tile_size, Unroll, Inline>>;
+    T A[N * N]  = {};
+    T A0[N * N] = {};
+    T b[N]      = {};
+    T x[N]      = {};
+    int piv[N]  = {};
+    unsigned s  = seed;
     for (int e = 0; e < N * N; ++e) {
         A[e]  = static_cast<T>(lcg(s));
         A0[e] = A[e];
@@ -642,6 +646,12 @@ static_assert(canonical_certificate<double, 4, 2>(113, 1e-9));
 // branches of the forbidding pragma (unroll_loops = Forbidden).
 static_assert(no_unroll_certificate<double, 5, 3>(114, 1e-9));
 static_assert(no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forbidden>(115, 1e-9));
+// The two other copies of the solver body (inline_functions = Forced, then
+// Forbidden).
+static_assert(no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forced,
+                                    tdls::CodegenPolicy::Forced>(116, 1e-9));
+static_assert(no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forced,
+                                    tdls::CodegenPolicy::Forbidden>(117, 1e-9));
 // Singular verdict.
 static_assert(singular_rejected_certificate<double, 4, 2>());
 // The runtime TiledLUpp solver: divisible, trailing, tile_size > n, scalar corner.
@@ -696,6 +706,10 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((canonical_certificate<double, 4, 2>(113, 1e-9)));
     TDLS_CHECK((no_unroll_certificate<double, 5, 3>(114, 1e-9)));
     TDLS_CHECK((no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forbidden>(115, 1e-9)));
+    TDLS_CHECK((no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forced,
+                                      tdls::CodegenPolicy::Forced>(116, 1e-9)));
+    TDLS_CHECK((no_unroll_certificate<double, 5, 3, tdls::CodegenPolicy::Forced,
+                                      tdls::CodegenPolicy::Forbidden>(117, 1e-9)));
     TDLS_CHECK((singular_rejected_certificate<double, 4, 2>()));
     TDLS_CHECK((dynamic_solve_certificate<double, 6, 3>(120, 1e-9)));
     TDLS_CHECK((dynamic_solve_certificate<double, 5, 3>(121, 1e-9)));

@@ -8,6 +8,17 @@ PROJECT_NUMBER         = 0.4.0
 PROJECT_BRIEF          = "Tiny Device-callable Linear Solvers"
 INPUT                  = ../include
 RECURSIVE              = YES
+# The body of a solver lives in a .inc file, compiled once per
+# value of its inline_functions knob (solvers/foreach_inlining_policy.inc).
+# Doxygen reads these files as C++ and reads the copy as the one that the
+# knob of the configuration names, which is the base class of the solver:
+# the functions then appear on the page of the solver itself.
+FILE_PATTERNS          = *.hpp *.inc
+EXTENSION_MAPPING      = inc=C++
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = TDLS_DETAIL_INLINING_VALUE=Config.inline_functions
+INLINE_INHERITED_MEMB  = YES
 STRIP_FROM_PATH        = ..
 OUTPUT_DIRECTORY       = _build/doxygen
 GENERATE_LATEX         = NO

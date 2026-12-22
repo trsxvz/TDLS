@@ -41,12 +41,14 @@ constexpr double lcg(unsigned& state) {
 /// \brief Configuration of the sequential path, with the given knobs.
 /// \tparam T      scalar type
 /// \tparam N      system dimension
-/// \tparam unroll unroll policy
-/// \tparam layout matrix layout
+/// \tparam unroll   unroll policy
+/// \tparam layout   matrix layout
+/// \tparam inlining inlining policy, which names the copy of the solver body
 template<typename T, int N, tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced,
-         tdls::MatrixLayout layout = tdls::MatrixLayout::RowMajor>
-constexpr auto sequential_config =
-    tdls::CooperativeLUppConfig<T>{.rows_per_thread = N, .unroll_loops = unroll, .layout = layout};
+         tdls::MatrixLayout layout    = tdls::MatrixLayout::RowMajor,
+         tdls::CodegenPolicy inlining = tdls::CodegenPolicy::CompilerChoice>
+constexpr auto sequential_config = tdls::CooperativeLUppConfig<T>{
+    .rows_per_thread = N, .unroll_loops = unroll, .inline_functions = inlining, .layout = layout};
 
 /// \brief Configuration of the sequential path under physical row
 /// interchanges.
@@ -541,6 +543,14 @@ static_assert(solve_inplace_internal_certificate<
               double, 5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(246, 1e-9));
 static_assert(
     entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(247));
+// The two other copies of the solver body (inline_functions = Forced, then
+// Forbidden).
+static_assert(entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                                            tdls::MatrixLayout::RowMajor,
+                                                            tdls::CodegenPolicy::Forced>>(248));
+static_assert(entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                                            tdls::MatrixLayout::RowMajor,
+                                                            tdls::CodegenPolicy::Forbidden>>(249));
 // External residency on a strided arena.
 static_assert(solve_external_certificate<5>(207, 1e-9));
 // Entry-point equivalences and the tangent-operator path.
@@ -605,6 +615,14 @@ TDLS_TEST_CASE("cooperativelupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK(
         (entry_points_certificate<5, sequential_config<double, 5, tdls::CodegenPolicy::Forbidden>>(
             247)));
+    TDLS_CHECK(
+        (entry_points_certificate<
+            5, sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                 tdls::MatrixLayout::RowMajor, tdls::CodegenPolicy::Forced>>(248)));
+    TDLS_CHECK((entry_points_certificate<
+                5, sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                     tdls::MatrixLayout::RowMajor, tdls::CodegenPolicy::Forbidden>>(
+        249)));
     TDLS_CHECK((solve_external_certificate<5>(207, 1e-9)));
     TDLS_CHECK((entry_points_certificate<5>(208)));
     TDLS_CHECK((canonical_certificate<4>(209, 1e-9)));

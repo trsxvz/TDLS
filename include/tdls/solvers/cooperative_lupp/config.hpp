@@ -138,6 +138,20 @@ struct CooperativeLUppConfig {
     /// unroll_loops.
     CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
+    /// Inlining policy of the functions of both solvers, their entry
+    /// points included. CompilerChoice, the default: plain `inline`, the
+    /// heuristics of the compiler decide. Forced: every function is
+    /// inlined into its caller, on every target. Whether Forced pays
+    /// depends on the compiler: to measure. Under Forced, each call of an
+    /// entry point holds a full copy of the solve: a program that calls
+    /// one from many places grows accordingly, and so does its build
+    /// time. Forbidden: no function is inlined, where the compiler has an
+    /// attribute for it, for tests and measurements. The body of each
+    /// solver is compiled once per value and the knob names the copy used
+    /// (see solvers/foreach_inlining_policy.inc). Every TDLS family names
+    /// this knob inline_functions.
+    CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
+
     /// Memory layout of the matrix, in both residency modes. The solver
     /// adapts its design to it, at compile time: it factors S, the stored
     /// matrix read column-major, and each thread holds rows of S, so that

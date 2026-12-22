@@ -64,7 +64,7 @@
 /// CPU a register spill to the stack is cheap and the heuristic inliner
 /// makes better calls than a blanket `always_inline` (which also bloats
 /// debug builds and compile times), so a plain `inline` hint is kept there.
-/// Its pair TDLS_FORCE_INLINE_ALL forces the inlining on CPU too.
+/// Its pair TDLS_FORCE_INLINE forces the inlining on CPU too.
 
 #ifndef TDLS_FORCE_INLINE_GPU
 #if defined(TDLS_DETAIL_LANG_HIP)
@@ -80,25 +80,28 @@
 
 
 
-/// \def TDLS_FORCE_INLINE_ALL
+/// \def TDLS_FORCE_INLINE
 /// \brief Inlining forced on every backend, CPU included:
 /// TDLS_FORCE_INLINE_GPU on GPU, `__forceinline` under MSVC,
 /// `always_inline` under the GNU dialect, plain `inline` elsewhere.
 ///
-/// Reserved for the few helpers whose body was factored out of a solver
+/// The attribute of the functions of a solver under
+/// `inline_functions = CodegenPolicy::Forced` (see
+/// solvers/foreach_inlining_policy.inc). Under every value of that knob, it
+/// also marks the few helpers whose body was factored out of a solver
 /// routine: inlined, they leave its generated code as it was, while a call
 /// the CPU inliner may decline costs time (see
 /// TiledLUppSolverStatic::permute_cycles).
 
-#ifndef TDLS_FORCE_INLINE_ALL
+#ifndef TDLS_FORCE_INLINE
 #if defined(TDLS_DETAIL_LANG_HIP) || defined(TDLS_DETAIL_FRONTEND_CUDA)
-#define TDLS_FORCE_INLINE_ALL TDLS_FORCE_INLINE_GPU
+#define TDLS_FORCE_INLINE TDLS_FORCE_INLINE_GPU
 #elif defined(TDLS_DETAIL_COMPILER_MSVC)
-#define TDLS_FORCE_INLINE_ALL __forceinline
+#define TDLS_FORCE_INLINE __forceinline
 #elif defined(TDLS_DETAIL_COMPILER_GNU_ATTRIBUTES)
-#define TDLS_FORCE_INLINE_ALL inline __attribute__((always_inline))
+#define TDLS_FORCE_INLINE inline __attribute__((always_inline))
 #else
-#define TDLS_FORCE_INLINE_ALL inline
+#define TDLS_FORCE_INLINE inline
 #endif
 #endif
 
@@ -131,9 +134,12 @@
 /// \def TDLS_NO_INLINE
 /// \brief Keeps a function out of line on every backend.
 ///
-/// For the rare paths of a solver: an inlined rare path would share the
-/// registers of the common one and could push it to local memory on GPU
-/// (see the second pass of ArrowheadLUppSolverStatic).
+/// The attribute of the functions of a solver under
+/// `inline_functions = CodegenPolicy::Forbidden` (see
+/// solvers/foreach_inlining_policy.inc). Under every value of that knob,
+/// it also marks the rare paths of a solver: an inlined rare path would
+/// share the registers of the common one and could push it to local
+/// memory on GPU (see the second pass of ArrowheadLUppSolverStatic).
 
 #ifndef TDLS_NO_INLINE
 #if defined(TDLS_DETAIL_FRONTEND_CUDA)

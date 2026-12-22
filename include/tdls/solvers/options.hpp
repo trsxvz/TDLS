@@ -188,7 +188,7 @@ namespace detail {
 /// \param[in] runtime the stride given as a function argument
 /// \return s, or runtime when s is dynamic_stride
 template<int s>
-[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_ALL constexpr int
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE constexpr int
 stride_or(const int runtime) noexcept {
     static_assert(s == dynamic_stride || s >= 1,
                   "tdls: a compile-time stride must be tdls::dynamic_stride or positive");

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -32,10 +33,13 @@
 
 namespace {
 
-/// \brief Configuration changing only unroll_loops.
-template<typename T, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll>
-constexpr auto unroll_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule, .unroll_loops = Unroll};
+/// \brief Configuration changing only unroll_loops and inline_functions.
+template<typename T, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll,
+         tdls::CodegenPolicy Inline>
+constexpr auto codegen_config = tdls::TiledLUppConfig<T>{.tile_size        = tile_size,
+                                                         .schedule         = Schedule,
+                                                         .unroll_loops     = Unroll,
+                                                         .inline_functions = Inline};
 
 /// \brief Configuration restoring the full-panel out-of-tile scan.
 template<typename T, int tile_size>
@@ -56,40 +60,68 @@ template<typename T, int tile_size>
 constexpr auto strict_floor_config = tdls::TiledLUppConfig<T>{
     .tile_size = tile_size, .oot_pivot_threshold = T(1e-3), .singular_floor = T(1e-3)};
 
-/// \brief Checks that another value of unroll_loops reproduces the default
-/// bitwise: the knob moves pragmas, never values.
+/// \brief Checks that other values of unroll_loops and inline_functions
+/// reproduce the default bitwise, in the compile-time solver and in the
+/// runtime one: the knobs move pragmas and attributes, never values.
 /// \tparam T         scalar type
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
 /// \tparam Unroll    value of unroll_loops compared with the default
+/// \tparam Inline    value of inline_functions compared with the default
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll>
-void unroll_case(const int count, const double bound, const std::uint64_t seed) {
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll,
+         tdls::CodegenPolicy Inline = tdls::CodegenPolicy::CompilerChoice>
+void codegen_case(const int count, const double bound, const std::uint64_t seed) {
     constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule};
     using Default         = tdls::TiledLUppSolverStatic<T, N, config>;
-    using NoUnroll =
-        tdls::TiledLUppSolverStatic<T, N, unroll_config<T, tile_size, Schedule, Unroll>>;
+    using Other =
+        tdls::TiledLUppSolverStatic<T, N, codegen_config<T, tile_size, Schedule, Unroll, Inline>>;
+    using RuntimeDefault = tdls::TiledLUppSolverDynamic<T, config>;
+    // Each solver inherits the copy of its body that the knob names.
+    static_assert(
+        std::is_base_of_v<tdls::detail::TiledLUppSolverStaticImpl<
+                              T, N, codegen_config<T, tile_size, Schedule, Unroll, Inline>, Inline>,
+                          Other>);
+    static_assert(
+        std::is_base_of_v<tdls::detail::TiledLUppSolverDynamicImpl<
+                              T, codegen_config<T, tile_size, Schedule, Unroll, Inline>, Inline>,
+                          tdls::TiledLUppSolverDynamic<
+                              T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>>);
+    using RuntimeOther =
+        tdls::TiledLUppSolverDynamic<T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>;
     const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
 
     std::vector<T> A_def(N * N), A_alt(N * N), x_def(N), x_alt(N);
-    int piv_def[N], piv_alt[N];
+    std::vector<T> A_run_def(N * N), A_run_alt(N * N), x_run_def(N), x_run_alt(N);
+    int piv_def[N], piv_alt[N], piv_run_def[N], piv_run_alt[N];
     int solved = 0;
     for (int s = 0; s < count; ++s) {
         std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_def.begin());
         std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_alt.begin());
         const bool ok_def = Default::template solve<false, true, false>(
             A_def.data(), 1, piv_def, 1, batch.rhs(s), x_def.data(), 1);
-        const bool ok_alt = NoUnroll::template solve<false, true, false>(
+        const bool ok_alt = Other::template solve<false, true, false>(
             A_alt.data(), 1, piv_alt, 1, batch.rhs(s), x_alt.data(), 1);
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_run_def.begin());
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_run_alt.begin());
+        const bool ok_run_def = RuntimeDefault::solve(N, A_run_def.data(), 1, piv_run_def, 1,
+                                                      batch.rhs(s), x_run_def.data(), 1);
+        const bool ok_run_alt = RuntimeOther::solve(N, A_run_alt.data(), 1, piv_run_alt, 1,
+                                                    batch.rhs(s), x_run_alt.data(), 1);
         TDLS_CHECK(ok_def == ok_alt);
+        TDLS_CHECK(ok_def == ok_run_def);
+        TDLS_CHECK(ok_def == ok_run_alt);
         if (!ok_def) continue;
         ++solved;
         TDLS_CHECK_BITWISE(A_def.data(), A_alt.data(), static_cast<std::size_t>(N) * N);
         TDLS_CHECK_BITWISE(piv_def, piv_alt, static_cast<std::size_t>(N));
         TDLS_CHECK_BITWISE(x_def.data(), x_alt.data(), static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(A_run_def.data(), A_run_alt.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv_run_def, piv_run_alt, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x_run_def.data(), x_run_alt.data(), static_cast<std::size_t>(N));
     }
     // Floor: every generated system must have been solved.
     TDLS_CHECK(solved == count);
@@ -99,21 +131,43 @@ void unroll_case(const int count, const double bound, const std::uint64_t seed) 
 
 TDLS_TEST_CASE(
     "tiledlupp/config/unroll_loops-compiler-choice-is-bitwise/N=12,tile_size=3,RL,default") {
-    unroll_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::CompilerChoice>(
+    codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::CompilerChoice>(
         200, 0.5, 190100);
 }
 TDLS_TEST_CASE(
     "tiledlupp/config/unroll_loops-compiler-choice-is-bitwise/N=13,tile_size=6,LL,stress") {
-    unroll_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::CompilerChoice>(
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::CompilerChoice>(
         200, 5e-10, 190200);
 }
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=12,tile_size=3,RL,default") {
-    unroll_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden>(
+    codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden>(
         200, 0.5, 190300);
 }
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=13,tile_size=6,LL,stress") {
-    unroll_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forbidden>(
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forbidden>(
         200, 5e-10, 190400);
+}
+TDLS_TEST_CASE("tiledlupp/config/inline_functions-forced-is-bitwise/N=12,tile_size=3,RL,default") {
+    codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forced,
+                 tdls::CodegenPolicy::Forced>(200, 0.5, 190500);
+}
+TDLS_TEST_CASE("tiledlupp/config/inline_functions-forced-is-bitwise/N=13,tile_size=6,LL,stress") {
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forced,
+                 tdls::CodegenPolicy::Forced>(200, 5e-10, 190600);
+}
+TDLS_TEST_CASE(
+    "tiledlupp/config/inline_functions-forbidden-is-bitwise/N=12,tile_size=3,RL,default") {
+    codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forced,
+                 tdls::CodegenPolicy::Forbidden>(200, 0.5, 190700);
+}
+TDLS_TEST_CASE(
+    "tiledlupp/config/inline_functions-forbidden-is-bitwise/N=13,tile_size=6,LL,stress") {
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forced,
+                 tdls::CodegenPolicy::Forbidden>(200, 5e-10, 190800);
+}
+TDLS_TEST_CASE("tiledlupp/config/unroll_loops-and-inline_functions-forbidden-is-bitwise/N=12") {
+    codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden,
+                 tdls::CodegenPolicy::Forbidden>(200, 0.5, 190900);
 }
 
 TDLS_TEST_CASE("tiledlupp/config/oot_first_acceptable-both-anchored/N=25,tile_size=5,stress") {
