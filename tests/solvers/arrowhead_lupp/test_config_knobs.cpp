@@ -154,6 +154,8 @@ constexpr bool follows_inlining =
         tdls::detail::ArrowheadLUppSolverDynamicImpl<double, Config, Config.inline_functions>,
         tdls::ArrowheadLUppSolverDynamic<double, Config>> &&
     tdls::detail::arrowhead_block_config(Config).inline_functions == Config.inline_functions &&
+    tdls::detail::arrowhead_physical_block_config(Config, Shape.block).inline_functions ==
+        Config.inline_functions &&
     tdls::detail::arrowhead_border_config(Config).inline_functions == Config.inline_functions;
 
 /// \brief A configuration with one knob changed.

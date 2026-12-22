@@ -19,10 +19,10 @@ the API may change between minor versions.
   with it. The three values give the same bits. The compile-time and the
   runtime solvers of the three families follow the knob; ArrowheadLUpp
   also passes it on to its TiledLUpp solvers. A few functions keep
-  their attribute under every value: those that a solver keeps out of
-  line on purpose (the second pass of ArrowheadLUpp, the functions of
-  `streamed_out_of_line`) and the small helpers that are always
-  inlined. An attribute cannot depend on a template parameter: the body
+  their attribute under every value: the second pass of ArrowheadLUpp,
+  out of line on purpose, the functions of `streamed_out_of_line`, out
+  of line on GPU and plain `inline` elsewhere, and the small helpers
+  that are always inlined. An attribute cannot depend on a template parameter: the body
   of each solver now lives in a `_body.inc` file next to its header,
   compiled once per value, and the solver inherits the copy its
   configuration names (`solvers/foreach_inlining_policy.inc`).
@@ -140,9 +140,10 @@ the API may change between minor versions.
   12.3, 12.4 and 13.0); hipcc, Clang as CUDA compiler and the SYCL
   compilers may keep calls (measured with Clang 18 as CUDA compiler on
   an RTX 5080: 14 to 52 % slower without `Forced`). On CPU nothing
-  changes, except that the functions of ArrowheadLUpp that carried no
-  `inline` now do: a hint for Clang, without effect on the run times
-  measured.
+  changes. One exception, on every target: the functions of
+  ArrowheadLUpp that carried no attribute now follow the knob, plain
+  `inline` by default. The code of nvcc stays the same and the run
+  times measured on CPU do not move.
 - Breaking: the attribute macro `TDLS_FORCE_INLINE_ALL` is renamed
   `TDLS_FORCE_INLINE`. A build that defines the former must follow.
 - Breaking: `TileOperations` and `TiledLUppTileOperations` take the

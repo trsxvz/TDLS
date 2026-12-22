@@ -90,6 +90,9 @@ void codegen_case(const int count, const double bound, const std::uint64_t seed)
                               T, codegen_config<T, tile_size, Schedule, Unroll, Inline>, Inline>,
                           tdls::TiledLUppSolverDynamic<
                               T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>>);
+    // The tile kernels of the compile-time solver get both knobs.
+    static_assert(std::is_same_v<typename Other::Operations,
+                                 tdls::TiledLUppTileOperations<T, tile_size, Unroll, Inline>>);
     using RuntimeOther =
         tdls::TiledLUppSolverDynamic<T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>;
     const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);

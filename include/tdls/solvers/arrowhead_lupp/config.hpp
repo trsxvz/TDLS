@@ -310,10 +310,12 @@ struct ArrowheadLUppConfig {
     /// time. Forbidden: no function is inlined, where the compiler has an
     /// attribute for it, for tests and measurements. Passed on to the
     /// TiledLUpp solvers of the blocks and of the border. Three kinds of
-    /// functions keep their attribute under every value: the second pass
-    /// and the functions of streamed_out_of_line, out of line on purpose;
-    /// the cores of the entry points and the accessors of a streamed
-    /// block, always inlined; the index functions of ArrowheadStorageMap.
+    /// functions keep their attribute under every value: the second
+    /// pass, out of line on purpose, and the functions of
+    /// streamed_out_of_line, out of line on GPU and plain `inline`
+    /// elsewhere; the cores of the entry points and the accessors of a
+    /// streamed block, always inlined; the index functions of
+    /// ArrowheadStorageMap.
     /// The body of each solver is compiled once per value and the knob
     /// names the copy used (see solvers/foreach_inlining_policy.inc).
     /// Every TDLS family names this knob inline_functions.
