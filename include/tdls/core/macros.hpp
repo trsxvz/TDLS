@@ -185,8 +185,8 @@
 
 
 /// \def TDLS_RESTRICT
-/// \brief Non-aliasing pointer qualifier (`__restrict__`; `__restrict` on MSVC;
-/// nothing in the code that nvc++ generates).
+/// \brief Non-aliasing pointer qualifier (`__restrict__`; nothing under MSVC
+/// and in the code that nvc++ generates).
 ///
 /// From -O2 on, nvc++ 25.11 fuses loops that depend on each other. It draws
 /// that right from the qualifier of the pointers that the solvers pass to
@@ -198,12 +198,18 @@
 /// the stored solve of ArrowheadLUpp: the same speed through -stdpar=gpu on
 /// an RTX 5080 and through -stdpar=multicore on 12 CPU threads, 0 to 5 %
 /// slower on one CPU core. The device pass of nvcc keeps the qualifier,
-/// whatever its host compiler.
+/// whatever its host compiler, MSVC apart.
+///
+/// At /O2, MSVC 19.52 (Visual Studio 18) loses the stores made through a
+/// pointer that a conditional expression chooses between a `__restrict`
+/// parameter and a local array, depending on the size of the calling
+/// function. The compile-time factorize of TiledLUpp then leaves a
+/// caller-local matrix of one unknown and its pivot array unwritten.
+/// Without the qualifier, its code is right. The speed that MSVC loses
+/// without it was not measured.
 
 #ifndef TDLS_RESTRICT
-#if defined(TDLS_DETAIL_COMPILER_MSVC)
-#define TDLS_RESTRICT __restrict
-#elif defined(TDLS_DETAIL_CODEGEN_NVCXX)
+#if defined(TDLS_DETAIL_COMPILER_MSVC) || defined(TDLS_DETAIL_CODEGEN_NVCXX)
 #define TDLS_RESTRICT
 #else
 #define TDLS_RESTRICT __restrict__

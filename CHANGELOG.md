@@ -241,6 +241,12 @@ the API may change between minor versions.
 
 ### Fixed
 
+- MSVC 19.52 (Visual Studio 18) at /O2: `TDLS_RESTRICT` is now empty
+  under MSVC. Its optimizer lost the stores made through a pointer that
+  a conditional expression chooses between a `__restrict` parameter and
+  a local array: the compile-time factorize of TiledLUpp left a
+  caller-local matrix of one unknown and its pivot array unwritten. The
+  other compilers see the same code as before.
 - A NaN pivot is refused by every solver. The tiled elimination of
   TiledLUpp and both row interchanges of CooperativeLUpp tested
   `pivot < singular_floor`, false for a NaN: they accepted the pivot and
