@@ -74,7 +74,7 @@ later takes the next number, wherever it stands.
 | dimension N | every value from 1 to 32; optional list: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128 | compile time; a cell of the Dynamic solver hands it to the solver at run time (N88) |
 | precision | `float`, `double` | compile time |
 | solver | Static (compile-time dimension), Dynamic (run-time dimension) | compile time |
-| `tile_size` | 3, 4, 5, 6; one single tile up to N = 12 in `float` and N = 8 in `double` (N97) | compile time |
+| `tile_size` | 3, 4, 5, 6; one single tile up to N = 16 in `float` and N = 12 in `double` (N97) | compile time |
 | `schedule` | `RightLooking`, `LeftLooking` | compile time |
 | `row_interchange` | `Logical`, `Physical` | compile time |
 | `unroll_loops` | `Forced`, `CompilerChoice` | compile time |
@@ -165,7 +165,7 @@ later takes the next number, wherever it stands.
   - A tile size at or above N is a single tile. In the Static solver
     a single tile ignores `tile_size` and `schedule`, under both row
     interchanges: the same code (checked 2026-12-24 on three entry
-    points, N from 3 to 12, GCC 15 and Clang 22). One cell stands for
+    points, N from 3 to 16, GCC 15 and Clang 22). One cell stands for
     all of them.
   - On several tiles, `runtime_indices` governs the right-hand sides
     and the solutions local to the thread, and nothing else. A cell of
@@ -195,7 +195,7 @@ later takes the next number, wherever it stands.
   another code.
 - N97. The tile sizes 3 to 6 are swept on every dimension. Where none
   of them reaches N, a single tile is one more value of the axis,
-  `tile_size = N`, up to N = 12 in `float` and N = 8 in `double`. The
+  `tile_size = N`, up to N = 16 in `float` and N = 12 in `double`. The
   two bounds are values of the declaration of the space.
 
 Size of the space for one case with right-hand sides, Static solver.
@@ -205,11 +205,11 @@ adds 2, one per row interchange (N15, N97). The 2 values of
 `unroll_loops`, of `inline_functions` and of `runtime_indices` and the
 2 layouts make 16 cells of each combination, or 8 on several tiles
 with remote vectors, where `runtime_indices` changes nothing (N15).
-Over the dimensions 1 to 32 and both precisions, that is 14 720 cells
-for a placement with local vectors and 7680 for one with remote
+Over the dimensions 1 to 32 and both precisions, that is 14 976 cells
+for a placement with local vectors and 7936 for one with remote
 vectors. The ten larger dimensions add 5120 and 2560. With the forms
-of N11, the dimensions 1 to 32 are 60 800 cells for each CPU compiler
-and 464 000 cells for each GPU backend. The Dynamic solver has 64
+of N11, the dimensions 1 to 32 are 62 592 cells for each CPU compiler
+and 475 008 cells for each GPU backend. The Dynamic solver has 64
 combinations for each dimension and precision, 80 where a single tile
 is swept: every tile size and schedule is another code, and it ignores
 `unroll_loops` and `runtime_indices`.
@@ -217,7 +217,7 @@ is swept: every tile size and schedule is another code, and it ignores
 The cases multiply these numbers. The 6 entry points with one
 right-hand side, the 7 with several under their 20 pairs, and the
 sequences are about 150 cases: about 9 million cells for a CPU build
-tree and 70 million for a GPU backend. The space is declared whole and
+tree and 71 million for a GPU backend. The space is declared whole and
 never built whole: a campaign selects (N10).
 
 Why a single tile is swept above N = 6. No listed size reaches N
@@ -239,8 +239,10 @@ beyond. Time per system in nanoseconds, a single tile against tiles of
 | | 12 | 160.0 | 98.9 |
 
 The size where a single tile stops winning moves with the target, the
-precision and the systems. The bounds of N97 are a choice of
-2026-12-24, to move with the data.
+precision and the systems. The bounds of N97 sit one step beyond the
+sizes where it stopped winning in these measures, so that a campaign
+sees both sides. They are a choice of 2026-12-24, to move with the
+data.
 
 Why `runtime_indices` is an axis. The knob chooses how an array local
 to the thread is reached where the index is known at run time only:
@@ -1178,7 +1180,7 @@ Decided on 2026-12-20 and 2026-12-21:
 Decided on 2026-12-24:
 
 - The tile sizes 3 to 6 are swept on every dimension. A single tile
-  is swept too, up to N = 12 in `float` and N = 8 in `double` (N97).
+  is swept too, up to N = 16 in `float` and N = 12 in `double` (N97).
 - `unroll_loops` and `inline_functions` are swept over `Forced` and
   `CompilerChoice` (N8).
 - `runtime_indices` is swept over its two values by the Static
