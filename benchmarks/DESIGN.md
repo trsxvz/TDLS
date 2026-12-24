@@ -1,6 +1,6 @@
 # Benchmark harness: needs and structure
 
-Status: draft, 2026-12-21. Nothing of the harness exists yet. This
+Status: draft, 2026-12-24. Nothing of the harness exists yet. This
 document states what the harness must do and proposes how to split it,
 before any code is written. Section 7 lists what is decided and what is
 still open.
@@ -74,11 +74,12 @@ later takes the next number, wherever it stands.
 | dimension N | every value from 1 to 32; optional list: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128 | compile time; a cell of the Dynamic solver hands it to the solver at run time (N88) |
 | precision | `float`, `double` | compile time |
 | solver | Static (compile-time dimension), Dynamic (run-time dimension) | compile time |
-| `tile_size` | 3, 4, 5, 6 | compile time |
+| `tile_size` | 3, 4, 5, 6; one single tile up to N = 12 in `float` and N = 8 in `double` (N97) | compile time |
 | `schedule` | `RightLooking`, `LeftLooking` | compile time |
 | `row_interchange` | `Logical`, `Physical` | compile time |
-| `unroll_loops` | `true`, `false` | compile time |
-| inlining | forced, left to the compiler; a knob that the library does not have yet (#26) | compile time |
+| `unroll_loops` | `Forced`, `CompilerChoice` | compile time |
+| `inline_functions` | `Forced`, `CompilerChoice` | compile time |
+| `runtime_indices` | `Tested`, `Indexed` | compile time |
 | `layout` | `RowMajor`, `ColMajor` | compile time |
 | placement of the matrix, the right-hand side and the pivots | on GPU: local to the thread, block shared memory, global memory; on CPU: in the batch, or local to the thread | compile time |
 | batch layout of the operands that are not local | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU, 32 with CUDA, 64 with HIP | compile time |
@@ -92,12 +93,14 @@ later takes the next number, wherever it stands.
 
 - N7. Every dimension from 1 to 32 is covered, none skipped. The
   larger dimensions are a separate list, off by default.
-- N8. Every combination of the performance knobs is covered:
-  `tile_size`, `schedule`, `row_interchange`, `unroll_loops`,
-  `layout`. The inlining knob of #26 joins them once the library has
-  it, on CPU and on GPU. That knob has a third value, forbidden, and
-  `unroll_loops` gets the same one: a convenience for tests, not
-  swept.
+- N8. Every combination of the performance knobs is covered, on CPU
+  and on GPU: `tile_size`, `schedule`, `row_interchange`,
+  `unroll_loops`, `inline_functions`, `runtime_indices`, `layout`.
+  The three code generation knobs are of type `tdls::CodegenPolicy`.
+  `unroll_loops` and `inline_functions` are swept over `Forced` and
+  `CompilerChoice`: their third value, `Forbidden`, is a convenience
+  for tests, not swept. `runtime_indices` is swept over its two
+  values, `Tested` and `Indexed`.
 - N9. The stability knobs keep their defaults:
   `relative_pivot_threshold`, `oot_pivot_threshold`,
   `oot_first_acceptable`, `singular_floor`. They belong to #18. A
@@ -158,19 +161,20 @@ later takes the next number, wherever it stands.
   - A pass width at or above the number of right-hand sides is one
     pass: the same machine code (checked 2026-12-20). 20 pairs of a
     number of right-hand sides and a pass width, instead of 30.
-  - The Dynamic solver ignores `unroll_loops`.
-  - A tile size at or above N is a single tile. `Physical` on a
-    single tile ignores `tile_size` and `schedule`: the same code
-    (checked on `solve_inplace`, 2026-12-21, N from 1 to 6, GCC 14,
-    Clang 22 and nvcc 13.0). One cell stands for all of them.
-  - `Logical` on a single tile is not an equivalence. The factors, the
-    pivots and the solutions are bitwise identical (checked on 400
-    systems per pair, 2026-12-20), but each tile size and each
-    schedule is another code: the tile buffer has the configured size,
-    and a matrix smaller than its tile takes the path of a partial
-    tile. These cells are all measured. The issue #25 of the library
-    asks for a single-tile path under `Logical`: the equivalence of
-    `Physical` then holds for both values.
+  - The Dynamic solver ignores `unroll_loops` and `runtime_indices`.
+  - A tile size at or above N is a single tile. In the Static solver
+    a single tile ignores `tile_size` and `schedule`, under both row
+    interchanges: the same code (checked 2026-12-24 on three entry
+    points, N from 3 to 12, GCC 15 and Clang 22). One cell stands for
+    all of them.
+  - On several tiles, `runtime_indices` governs the right-hand sides
+    and the solutions local to the thread, and nothing else. A cell of
+    the Static solver whose vectors are all remote, or that has none,
+    is the same code under both values (checked 2026-12-24 on N = 7,
+    8 and 12, with the operands in the batch, then with the matrix
+    local and the vectors in the batch, GCC 15 and Clang 22). One cell
+    stands for both. On a single tile both values are measured in
+    every placement.
 - N16. The space of a family is declared once, in one file. The build,
   the binaries and the analysis derive from it, so that a missing cell
   is detected and not silently absent.
@@ -181,30 +185,79 @@ later takes the next number, wherever it stands.
   measured.
 - N88. The Dynamic solver is covered exactly as the Static one: the
   same axes, the same 13 entry points (N13), the same placements and
-  batch layouts. It has one knob less: it ignores `unroll_loops`
-  (N15). One of its cells is generated for one dimension, as a cell
-  of the Static solver, and hands that dimension to the solver as a
-  value that the compiler cannot see. Otherwise the compiler
-  specialises the code, and the cell no longer measures the Dynamic
-  solver.
+  batch layouts. It has two knobs less: it ignores `unroll_loops` and
+  `runtime_indices` (N15). One of its cells is generated for one
+  dimension, as a cell of the Static solver, and hands that dimension
+  to the solver as a value that the compiler cannot see. Otherwise the
+  compiler specialises the code, and the cell no longer measures the
+  Dynamic solver. The equivalence of the single tile does not hold for
+  it: the tile size and the schedule are compiled in, and each pair is
+  another code.
+- N97. The tile sizes 3 to 6 are swept on every dimension. Where none
+  of them reaches N, a single tile is one more value of the axis,
+  `tile_size = N`, up to N = 12 in `float` and N = 8 in `double`. The
+  two bounds are values of the declaration of the space.
 
-Size of the space for one case. The 4 tile sizes, the 2 schedules and
-the 2 row interchanges are 16 algorithm combinations. With the 2 values
-of `unroll_loops` and the 2 layouts, that is 64 combinations for each
-dimension and precision: 4096 for the Static solver over the dimensions
-1 to 32. The equivalence of `Physical` on a single tile (N15) removes
-240 of them, in the dimensions 1 to 6: 3856 remain. The ten larger
-dimensions add 1280. With the forms of N11, the dimensions 1 to 32 are
-26 992 cells for each CPU compiler, and 165 808 cells for each GPU
-backend. The Dynamic solver ignores `unroll_loops`: 32 combinations
-for each dimension and precision. The inlining knob of #26 will double
-all these numbers.
+Size of the space for one case with right-hand sides, Static solver.
+On several tiles, the tile sizes below N, the 2 schedules and the
+2 row interchanges are up to 16 algorithm combinations. A single tile
+adds 2, one per row interchange (N15, N97). The 2 values of
+`unroll_loops`, of `inline_functions` and of `runtime_indices` and the
+2 layouts make 16 cells of each combination, or 8 on several tiles
+with remote vectors, where `runtime_indices` changes nothing (N15).
+Over the dimensions 1 to 32 and both precisions, that is 14 720 cells
+for a placement with local vectors and 7680 for one with remote
+vectors. The ten larger dimensions add 5120 and 2560. With the forms
+of N11, the dimensions 1 to 32 are 60 800 cells for each CPU compiler
+and 464 000 cells for each GPU backend. The Dynamic solver has 64
+combinations for each dimension and precision, 80 where a single tile
+is swept: every tile size and schedule is another code, and it ignores
+`unroll_loops` and `runtime_indices`.
 
 The cases multiply these numbers. The 6 entry points with one
 right-hand side, the 7 with several under their 20 pairs, and the
-sequences are about 150 cases: 4.0 million cells for a CPU build tree
-and 25 million for a GPU backend. The space is declared whole and never
-built whole: a campaign selects (N10).
+sequences are about 150 cases: about 9 million cells for a CPU build
+tree and 70 million for a GPU backend. The space is declared whole and
+never built whole: a campaign selects (N10).
+
+Why a single tile is swept above N = 6. No listed size reaches N
+there, and a single tile stays the fastest form on some targets well
+beyond. Time per system in nanoseconds, a single tile against tiles of
+4 (one workstation, 2026-12-24; on GPU the factorization under
+`Logical`, systems generated in the kernel; on CPU `solve` under
+`Physical`, local operands):
+
+| | N | single tile | tiles of 4 |
+|---|---|---|---|
+| RTX 5080, nvcc 13.0, `float` | 8 | 0.156 | 0.294 |
+| | 12 | 1.479 | 0.796 |
+| same card, device code generated for `sm_90` | 8 | 0.083 | 0.328 |
+| | 12 | 0.287 | 0.841 |
+| | 16 | 3.668 | 2.111 |
+| | 16, no row moves | 0.476 | 1.756 |
+| Ryzen 7 9800X3D, GCC 15.3, `double` | 8 | 56.4 | 54.5 |
+| | 12 | 160.0 | 98.9 |
+
+The size where a single tile stops winning moves with the target, the
+precision and the systems. The bounds of N97 are a choice of
+2026-12-24, to move with the data.
+
+Why `runtime_indices` is an axis. The knob chooses how an array local
+to the thread is reached where the index is known at run time only:
+by the index (`Indexed`), or by a test of every index of an unrolled
+range (`Tested`, the default), which keeps the array in registers on a
+GPU. `Indexed` against `Tested`, geometric means (same workstation,
+2026-12-24):
+
+- Single tile on GPU, device code generated for `sm_90`, N = 4 to 12:
+  1.1 to 1.8 times slower in `float`, 1.3 to 1.7 in `double`.
+- Single tile on CPU: 13 % slower with GCC 15; with Clang 22, 4 %
+  faster under `Logical` and up to 1.6 times slower under `Physical`.
+- Several tiles on GPU, matrix in global memory and vectors local,
+  substitution from stored factors: 28 to 40 % faster at N = 12 and 16
+  in `float`.
+
+Neither value wins everywhere.
 
 Why the shared memory is sized at launch:
 
@@ -548,12 +601,11 @@ with Clang 16 to 20, 22 and 23:
 - Forcing does not grow the code with N, up to N = 128.
 
 Neither choice wins everywhere: it has to be measured. The library
-gets a knob in its configuration, with three values: forced, left to
-the compiler, forbidden (#26). Forced is the default on every target.
-No value follows the target: choosing per machine is the role of the
+has a knob in its configuration, `inline_functions`, with three
+values: `Forced`, `CompilerChoice`, the default, and `Forbidden`. No
+value follows the target: choosing per machine is the role of the
 autotuner. The harness sweeps the first two values as any other knob
-and passes no macro. Until the knob exists, the cells use the inlining
-that the library declares.
+and passes no macro.
 
 What the rules N92 to N96 rest on. Out of the caches, with every core
 or the whole device busy, the time of a small system is the time of
@@ -834,6 +886,12 @@ busy hardware threads per core cost 56 %.
 - N71. The records are written in `benchmarks/results/`, which Git
   ignores. They exist on the machine that ran the campaign and are
   never pushed.
+- N98. A record of a GPU cell holds a hash of the device code of the
+  cell. nvcc 13.0 does not generate the same device code at each build
+  of one source: 15 builds of one cell gave four variants of one
+  kernel, one of them 15 % slower (2026-12-24). Two measurements of a
+  cell are thus known to be of the same code or not. A gap between
+  two GPU cells built once each means nothing below that spread.
 - N72. Records merge across shards, build trees and machines by
   concatenation: no state outside a row and its run.
 - N73. The whole measured space is kept. A tuning strategy is then
@@ -902,9 +960,11 @@ What the table says:
 
 A rough estimate from these times, on the 16 threads of the
 workstation, for one case of the Static solver over the dimensions 1
-to 32: about 17 minutes for a CPU build tree and 7 hours for a GPU
-backend, if a `Physical` cell in tiles compiles as fast as a `Logical`
-one.
+to 32: about 40 minutes for a CPU build tree and 20 hours for a GPU
+backend, if every cell compiles as fast as a `Logical` cell of the
+table. The cells with the inlining forced are not timed: forcing it
+doubled the build of the tests of the library with GCC 14 and
+Clang 22.
 A server has more cores, each slower: its times are not measured.
 
 The two ways to give each cell its unit, compared on 2304 cells (CMake
@@ -1063,9 +1123,8 @@ Decided on 2026-12-20 and 2026-12-21:
 - The records are CSV files in `benchmarks/results/`, ignored by Git
   and kept on the machine that ran the campaign (N70, N71).
 - No other solver is compared for now (N4).
-- The cells are compiled with the inlining that the library declares.
-  No build forces it (3.5). The inlining becomes an axis through a
-  knob of the library (#26), not through a build option.
+- The inlining is an axis through the knob `inline_functions` of the
+  library, not through a build option (3.5).
 - Only `-O3` is measured. The suggested reference compilers are GCC 15
   and Clang 22 on CPU, and on GPU the latest CUDA or ROCm version that
   the driver of the machine accepts (N44).
@@ -1094,8 +1153,8 @@ Decided on 2026-12-20 and 2026-12-21:
   measurement (N43).
 - The CPU reference is built for the architecture of the machine that
   runs (N44).
-- `Physical` on a single tile is one cell. `Logical` on a single tile
-  is not: its cells are all measured (N15).
+- A single tile of the Static solver is one cell under each row
+  interchange, whatever the tile size and the schedule (N15).
 - A cell is timed inside the program, with the idiom of its backend.
   On GPU the reference is the host clock after a synchronisation, and
   the events of the runtime are a control (N89).
@@ -1115,6 +1174,17 @@ Decided on 2026-12-20 and 2026-12-21:
   with 32 short samples is accepted.
 - The harness measures on any set that it is given. Which set decides
   for the autotuner is left to #7.
+
+Decided on 2026-12-24:
+
+- The tile sizes 3 to 6 are swept on every dimension. A single tile
+  is swept too, up to N = 12 in `float` and N = 8 in `double` (N97).
+- `unroll_loops` and `inline_functions` are swept over `Forced` and
+  `CompilerChoice` (N8).
+- `runtime_indices` is swept over its two values by the Static
+  solver. On several tiles with remote vectors both values are one
+  cell (N8, N15).
+- A record of a GPU cell holds a hash of its device code (N98).
 
 Still open, each with a recommendation where there is one. A closed
 question keeps its number: Q1, the default batch on GPU, is closed by
