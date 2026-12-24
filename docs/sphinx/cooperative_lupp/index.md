@@ -69,7 +69,9 @@ the same knob, applied to the candidates of its diagonal tile only.
 The diagonal of the factored matrix holds the pivots themselves. The
 factors are consumed by the substitutions of the family, under the
 same configuration. A pivot that does not reach `singular_floor`
-declares the matrix singular, and the entry point returns `false`. A
+declares the matrix singular, and the entry point returns `false`. As in
+LAPACK, this tests the pivots, not the conditioning: after rounding, a
+singular matrix can pass. A
 NaN never reaches the floor: a matrix that holds a NaN is declared
 singular, under every configuration. Infinite entries are not looked
 for: one is refused only when the elimination makes a NaN pivot of it,

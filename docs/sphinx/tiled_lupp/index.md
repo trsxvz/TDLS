@@ -48,7 +48,9 @@ extends to the rows under the tile: out-of-tile pivoting. Each candidate is
 corrected on the fly for the eliminations it has not received yet.
 With `oot_first_acceptable`, the scan stops at the first candidate
 reaching the threshold. A pivot that does not reach `singular_floor`
-declares the matrix singular, and the entry point returns `false`. A
+declares the matrix singular, and the entry point returns `false`. As in
+LAPACK, this tests the pivots, not the conditioning: after rounding, a
+singular matrix can pass. A
 NaN never reaches the floor: a matrix that holds a NaN is declared
 singular, under every configuration. Infinite entries are not looked
 for: one is refused only when the elimination makes a NaN pivot of it,

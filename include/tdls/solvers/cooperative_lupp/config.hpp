@@ -116,8 +116,9 @@ struct CooperativeLUppConfig {
     /// only when the elimination makes a NaN pivot of it. The verdict on a
     /// NaN needs IEEE comparisons: -ffast-math and -ffinite-math-only void
     /// it. Among the pivots that are numbers, `numeric_limits<T>::min()`
-    /// rejects only a zero or subnormal one, a genuine structural
-    /// singularity, with the same criterion as the TiledLUpp solvers. It
+    /// rejects only a zero or subnormal one, with the same criterion as the
+    /// TiledLUpp solvers. As in LAPACK, this tests the pivots, not the
+    /// conditioning: after rounding, a singular matrix can pass. The floor
     /// must be finite and positive, a zero floor letting a zero pivot
     /// through; the solver enforces both contracts at compile time.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();

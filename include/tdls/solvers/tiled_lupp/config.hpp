@@ -173,8 +173,9 @@ struct TiledLUppConfig {
     /// it must not exceed oot_pivot_threshold, and it must be positive, a
     /// zero floor letting a zero pivot through; the solvers enforce both
     /// contracts at compile time. Among the pivots that are numbers,
-    /// `numeric_limits<T>::min()` rejects only a zero or subnormal one, a
-    /// genuine structural singularity. A merely
+    /// `numeric_limits<T>::min()` rejects only a zero or subnormal one. As
+    /// in LAPACK, this tests the pivots, not the conditioning: after
+    /// rounding, a singular matrix can pass. A merely
     /// small pivot is kept on purpose: the loss of stability is surfaced
     /// by the backward error and overflow is caught downstream by the
     /// caller, whereas an absolute floor wrongly flags well-conditioned
