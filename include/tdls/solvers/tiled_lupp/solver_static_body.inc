@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::TiledLUppSolverStatic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -50,11 +50,21 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// matrix (see TiledLUppConfig::row_interchange).
     static constexpr bool physical = Config.row_interchange == RowInterchange::Physical;
     /// \brief Whether the matrix is a single tile. It is then eliminated in
-    /// caller-local arrays by one kernel, every index known at compile time
-    /// (the one_tile_ routines), under both row interchanges.
+    /// caller-local arrays by one kernel (the one_tile_ routines), under
+    /// both row interchanges, every index known at compile time under
+    /// runtime_indices = Tested.
     static constexpr bool one_tile = tile_size >= N;
+    /// \brief Whether a caller-local array is reached by a test of every
+    /// unrolled index where the index is known at run time only, and by
+    /// that index otherwise (see TiledLUppConfig::runtime_indices).
+    static constexpr bool tested = Config.runtime_indices == CodegenPolicy::Tested;
 
     static_assert(N >= 1, "TiledLUppSolverStatic: N must be >= 1");
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "TiledLUppSolverStatic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "TiledLUppSolverStatic: runtime_indices must be Indexed or Tested");
     static_assert(Config.row_interchange != RowInterchange::Auto,
                   "TiledLUppSolverStatic: row_interchange must be Logical or Physical (Auto is "
                   "the default of the blocks of ArrowheadLUpp only)");
@@ -537,12 +547,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             }
 
             if constexpr (fuse_rhs && !transposed) {
-                // The fused RHS follows the rows through pivoting. For an
-                // internal y the swap is predicated over the unrolled index
-                // range: y must never be dynamically indexed or it is
-                // demoted to local memory. Under the column-major layout y
-                // is indexed by the columns of S, which pivoting never moves.
-                if constexpr (internal_rhs) {
+                // The fused RHS follows the rows through pivoting. Under
+                // runtime_indices = Tested the swap of an internal y is
+                // predicated over the unrolled index range: indexed at run
+                // time, y is demoted to local memory on GPU. Under the
+                // column-major layout y is indexed by the columns of S,
+                // which pivoting never moves.
+                if constexpr (internal_rhs && tested) {
                     if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
                         TDLS_FORCE_UNROLL
                         for (int r = 0; r < N; ++r) {
@@ -1297,17 +1308,22 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
        interchanges decide what the solver stores. The physical ones keep
        the rows in the pivoted order and store the interchanges. The
        logical ones put every row back in its place and store the
-       permutation: an operand in memory is read and written through it,
-       a caller-local one has its rows interchanged.
+       permutation: an operand in memory is read and written through it.
 
-       Three rules keep a caller-local array in registers on a GPU. Every
-       loop runs over a full range with the triangle selected inside: nvcc
-       does not unroll a loop whose trip count depends on an outer index.
-       A row known at run time only is reached by a test of every unrolled
-       row index against it: a run-time index would send the array to the
-       stack. The passes over the right-hand sides are unrolled as the
-       other loops: a pass that starts at a run-time column would do the
-       same.
+       In a caller-local array, a row known at run time only is reached as
+       runtime_indices asks. Under Tested every unrolled row index is
+       compared with it: the array stays in registers on a GPU, where a
+       run-time index would send it to the stack. Under Indexed the row is
+       the index: an interchange touches two rows instead of testing every
+       one. An operand in memory is reached by index under both values: no
+       register holds it.
+
+       Two more rules keep a caller-local array in registers on a GPU,
+       under both values. Every loop runs over a full range with the
+       triangle selected inside: nvcc does not unroll a loop whose trip
+       count depends on an outer index. The passes over the right-hand
+       sides are unrolled as the other loops: a pass that starts at a
+       run-time column would send the columns to the stack.
 
        The diagonal blocks that ArrowheadLUpp eliminates in registers are
        single tiles. The tiled elimination shares the interchanges of the
@@ -1315,12 +1331,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
        (physical_permute).
        ===================================================================== */
 
-    /// \brief Interchanges rows j and r of the w columns of x, remote columns
-    /// (physical scheme, the tiled elimination). The two rows are indexed
-    /// at run time, as physical_interchange_rows indexes those of the
-    /// matrix: a test of every row index would cost N tests for each of the
-    /// N interchanges. A caller-local array takes
-    /// physical_interchange_local, which keeps it in registers.
+    /// \brief Interchanges rows j and r of the w columns of x, the two rows
+    /// indexed at run time, as physical_interchange_rows indexes those of
+    /// the matrix: the form of columns in memory, and of caller-local ones
+    /// under runtime_indices = Indexed. Under Tested a caller-local array
+    /// takes physical_interchange_tested, which keeps it in registers.
     /// \tparam w            number of columns
     /// \tparam internal_rhs residency of x
     /// \param[in,out] x           the columns
@@ -1339,7 +1354,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
 
     /// \brief Interchanges rows j and r > j of the n columns of X, entry
     /// (i, c) at i * rs + c * cs, X a caller-local array: a test of every
-    /// unrolled row index against r. Written with the strides as
+    /// unrolled row index against r, the form of runtime_indices = Tested.
+    /// Written with the strides as
     /// arguments, as the former register path of ArrowheadLUpp wrote it:
     /// through the addressing macros, nvcc dispatches the interchanges of
     /// several passes through more jump tables, 4 % slower on average on an
@@ -1352,8 +1368,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rs row stride of X
     template<int n>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
-    physical_interchange_local(T* TDLS_RESTRICT X, const int j, const int r, const int cs,
-                               const int rs) noexcept {
+    physical_interchange_tested(T* TDLS_RESTRICT X, const int j, const int r, const int cs,
+                                const int rs) noexcept {
         TDLS_LUPP_FOR(
             i, 0, N, if (i > j && i == r) {
                 TDLS_LUPP_FOR(c, 0, n, const T t = X[j * rs + c * cs];
@@ -1365,6 +1381,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// (P x), or in reverse order (P^T x). The single tile applies them to
     /// caller-local columns under both row interchanges, the tiled
     /// elimination to the right-hand sides under the physical ones.
+    /// Caller-local columns are reached as runtime_indices asks.
     /// \tparam w            number of columns
     /// \tparam internal_rhs residency of x
     /// \tparam internal_piv residency of piv
@@ -1381,8 +1398,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                      const std::size_t xcol_stride) noexcept {
         TDLS_LUPP_FOR(
             t, 0, N, const int j = reverse ? N - 1 - t : t; if (TDLS_LUPP_PIV(j) != j) {
-                if constexpr (internal_rhs)
-                    physical_interchange_local<w>(x, j, TDLS_LUPP_PIV(j), N, 1);
+                if constexpr (internal_rhs && tested)
+                    physical_interchange_tested<w>(x, j, TDLS_LUPP_PIV(j), N, 1);
                 else
                     physical_interchange_indexed<w, internal_rhs>(x, rhs_stride, xcol_stride, j,
                                                                   TDLS_LUPP_PIV(j));
@@ -1395,7 +1412,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// pivot. Branch-free over the steps: a column without a candidate that
     /// reaches singular_floor sets `singular` and the elimination goes on
     /// with a zero reciprocal, so that the unrolled steps run as
-    /// straight-line code.
+    /// straight-line code. The pivot row is reached as runtime_indices
+    /// asks.
     /// \tparam check bound the multipliers by 1 / u
     /// \param[in,out] A           caller-local tile, factored up to column j
     /// \param[out]    interchange caller-local array: entry j receives the
@@ -1430,11 +1448,16 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         interchange[j] = r;
         // Rarely taken on matrices that keep their rows: uniform across a warp.
         if (r != j) {
-            TDLS_LUPP_FOR(
-                i, 0, N, if (i > j && i == r) {
-                    TDLS_LUPP_FOR(c, 0, N, const T t = A[j * N + c]; A[j * N + c] = A[i * N + c];
-                                  A[i * N + c] = t;)
-                })
+            if constexpr (tested) {
+                TDLS_LUPP_FOR(
+                    i, 0, N, if (i > j && i == r) {
+                        TDLS_LUPP_FOR(c, 0, N, const T t = A[j * N + c];
+                                      A[j * N + c] = A[i * N + c]; A[i * N + c] = t;)
+                    })
+            } else {
+                TDLS_LUPP_FOR(c, 0, N, const T t = A[j * N + c]; A[j * N + c] = A[r * N + c];
+                              A[r * N + c] = t;)
+            }
         }
         const T inv  = pivot_ok ? T(1) / A[j * N + j] : T(0);
         A[j * N + j] = inv;
@@ -1570,7 +1593,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// the stored permutation, as the matrix does: they are read through
     /// it under the row-major layout, written through it under the
     /// column-major one, and the stage that holds L applies no
-    /// interchange. Caller-local columns are interchanged where they are.
+    /// interchange. Caller-local columns are interchanged where they are,
+    /// as runtime_indices asks.
     /// \tparam w            number of columns of the pass
     /// \tparam stages       1 the first stage, 2 the second, 3 both
     /// \tparam source       what the columns hold on entry: 0 the columns
@@ -1680,14 +1704,17 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///
     /// The physical row interchanges store them so. The logical ones store
     /// the rows in their places with the permutation, which is returned
-    /// too: a matrix in memory is read through it, a caller-local one is
-    /// copied and its rows are interchanged. The interchanges are those
-    /// that build the permutation from the identity, each found by a test
-    /// of every unrolled row index. They are computed for a caller-local
-    /// matrix, and for caller-local right-hand sides when the stages read
-    /// L: columns in memory go through the permutation (one_tile_pass).
-    /// From memory, only the triangles that the stages read are loaded,
-    /// and the stored interchanges only with the triangle of L.
+    /// too: a matrix in memory is read through it. A caller-local one
+    /// follows runtime_indices: under Tested it is copied and its rows are
+    /// interchanged, under Indexed it is read through the permutation
+    /// too. The interchanges are those that build the permutation from
+    /// the identity, each found as runtime_indices asks: by a test of
+    /// every unrolled row index, or by index. They are computed for a
+    /// matrix that is copied, and for caller-local right-hand sides when
+    /// the stages read L: columns in memory go through the permutation
+    /// (one_tile_pass). A matrix that is copied is loaded whole. Of any
+    /// other, only the triangles that the stages read are loaded, and the
+    /// stored interchanges only with the triangle of L.
     /// \tparam stages          1 the first stage, 2 the second, 3 both
     /// \tparam internal_rhs    residency of the right-hand sides
     /// \tparam internal_piv    residency of piv
@@ -1727,24 +1754,35 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             }
         } else {
             TDLS_LUPP_FOR(i, 0, N, row[i] = TDLS_LUPP_PIV(i);)
-            if constexpr ((lower && internal_rhs) || internal_matrix) {
+            // A matrix in memory is read through the permutation under both
+            // values of runtime_indices: no register holds it.
+            constexpr bool interchanged = internal_matrix && tested;
+            if constexpr (interchanged || (lower && internal_rhs)) {
                 // at[i]: the row that position i holds once the first
                 // interchanges are applied to the identity.
                 int at[N];
                 TDLS_LUPP_FOR(i, 0, N, at[i] = i;)
-                TDLS_LUPP_FOR(
-                    j, 0, N, interchange[j] = j; if (at[j] != row[j]) {
-                        TDLS_LUPP_FOR(
-                            i, 0, N, if (i > j && at[i] == row[j]) {
-                                interchange[j] = i;
-                                at[i]          = at[j];
-                            })
-                    })
+                if constexpr (tested) {
+                    TDLS_LUPP_FOR(
+                        j, 0, N, interchange[j] = j; if (at[j] != row[j]) {
+                            TDLS_LUPP_FOR(
+                                i, 0, N, if (i > j && at[i] == row[j]) {
+                                    interchange[j] = i;
+                                    at[i]          = at[j];
+                                })
+                        })
+                } else {
+                    // where[r]: the position that holds row r.
+                    int where[N];
+                    TDLS_LUPP_FOR(i, 0, N, where[i] = i;)
+                    TDLS_LUPP_FOR(j, 0, N, const int i = where[row[j]]; interchange[j] = i;
+                                  at[i] = at[j]; where[at[j]] = i;)
+                }
             }
-            if constexpr (internal_matrix) {
+            if constexpr (interchanged) {
                 TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_FOR(c, 0, N, tile[i * N + c] = TDLS_LUPP_A(i, c);))
                 TDLS_LUPP_FOR(j, 0, N, const int r = interchange[j];
-                              if (r != j) physical_interchange_local<N>(tile, j, r, 1, N);)
+                              if (r != j) physical_interchange_tested<N>(tile, j, r, 1, N);)
             } else {
                 TDLS_LUPP_FOR(i, 0, N,
                               TDLS_LUPP_FOR(c, 0, N,
@@ -1755,23 +1793,32 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Permutation that the logical row interchanges store: the
-    /// identity after the interchanges of the kernel, each applied by a
-    /// test of every unrolled row index.
+    /// identity after the interchanges of the kernel, each applied as
+    /// runtime_indices asks.
     /// \param[in]  interchange caller-local interchanges
     /// \param[out] row         caller-local permutation: row[i] is the row
     ///                         that position i of the pivoted order holds
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     one_tile_rows(const int* TDLS_RESTRICT interchange, int* TDLS_RESTRICT row) noexcept {
         TDLS_LUPP_FOR(i, 0, N, row[i] = i;)
-        TDLS_LUPP_FOR(
-            j, 0, N, const int r = interchange[j]; if (r != j) {
-                TDLS_LUPP_FOR(
-                    i, 0, N, if (i > j && i == r) {
-                        const int t = row[j];
-                        row[j]      = row[i];
-                        row[i]      = t;
-                    })
-            })
+        if constexpr (tested) {
+            TDLS_LUPP_FOR(
+                j, 0, N, const int r = interchange[j]; if (r != j) {
+                    TDLS_LUPP_FOR(
+                        i, 0, N, if (i > j && i == r) {
+                            const int t = row[j];
+                            row[j]      = row[i];
+                            row[i]      = t;
+                        })
+                })
+        } else {
+            TDLS_LUPP_FOR(
+                j, 0, N, const int r = interchange[j]; if (r != j) {
+                    const int t = row[j];
+                    row[j]      = row[r];
+                    row[r]      = t;
+                })
+        }
     }
 
     /// \brief Stores the factors of a single tile as the row interchanges
@@ -1781,7 +1828,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// pivoted order and the interchanges. The logical ones store the
     /// permutation (one_tile_rows) and every row in its place: a matrix in
     /// memory is written through the permutation, a caller-local one has
-    /// its interchanges undone in reverse order.
+    /// its interchanges undone in reverse order, as runtime_indices asks.
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
     /// \param[in]     tile        caller-local factors, the rows in the
@@ -1809,9 +1856,12 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             }
         } else {
             TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_PIV(i) = row[i];)
-            if constexpr (internal_matrix) {
+            if constexpr (internal_matrix && tested) {
                 TDLS_LUPP_FOR(s, 0, N, const int j = N - 1 - s; const int r = interchange[j];
-                              if (r != j) physical_interchange_local<N>(A, j, r, 1, N);)
+                              if (r != j) physical_interchange_tested<N>(A, j, r, 1, N);)
+            } else if constexpr (internal_matrix) {
+                TDLS_LUPP_FOR(s, 0, N, const int j = N - 1 - s; const int r = interchange[j];
+                              if (r != j) physical_interchange_rows<true>(A, 1, j, r);)
             } else {
                 TDLS_LUPP_FOR(i, 0, N,
                               TDLS_LUPP_FOR(c, 0, N, TDLS_LUPP_A(row[i], c) = tile[i * N + c];))
@@ -2934,9 +2984,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         }
     }
 
-    /// \brief x := P^T x: under the logical row interchanges, predicated for
-    /// an internal x, by cycles for a remote one; under the physical ones,
-    /// the interchanges in reverse order.
+    /// \brief x := P^T x: under the logical row interchanges, by tests for
+    /// an internal x under runtime_indices = Tested, by cycles otherwise;
+    /// under the physical ones, the interchanges in reverse order.
     /// \tparam pass_width   number of columns of x
     /// \tparam internal_rhs residency of x
     /// \tparam internal_piv residency of piv
@@ -2952,7 +3002,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         if constexpr (physical)
             physical_permute<pass_width, internal_rhs, internal_piv, true>(piv, piv_stride, x,
                                                                            rhs_stride, xcol_stride);
-        else if constexpr (internal_rhs)
+        else if constexpr (internal_rhs && tested)
             unpermute_predicated<pass_width, internal_piv>(piv, piv_stride, x);
         else
             unpermute_cycles<pass_width, internal_rhs, internal_piv>(piv, piv_stride, x, rhs_stride,
@@ -3028,10 +3078,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                     TDLS_LUPP_FOR(i, 0, N, TDLS_LUPP_X(i) = TDLS_LUPP_B(i);)
                     physical_permute<1, internal_rhs, internal_piv, false>(piv, piv_stride, x,
                                                                            rhs_stride, 0);
-                } else if constexpr (internal_rhs) {
-                    // Predicated gather: b[piv[i]] would index the internal b with
-                    // a runtime value and demote it to local memory. The equality
-                    // sweep keeps every index compile-time (measured: local memory
+                } else if constexpr (internal_rhs && tested) {
+                    // Predicated gather (runtime_indices = Tested): b[piv[i]]
+                    // would index the internal b with a runtime value and
+                    // demote it to local memory. The equality sweep keeps
+                    // every index compile-time (measured: local memory
                     // eliminated, identical values).
                     if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
                         TDLS_FORCE_UNROLL
@@ -3356,7 +3407,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                     TDLS_LUPP_FOR(w, 0, pass_width, TDLS_LUPP_XW(w, i) = TDLS_LUPP_BW(w, i);))
                 physical_permute<pass_width, internal_rhs, internal_piv, false>(
                     piv, piv_stride, x, rhs_stride, xcol_stride);
-            } else if constexpr (internal_rhs) {
+            } else if constexpr (internal_rhs && tested) {
                 // Predicated gather, exactly as in substitute: b[piv[i]] would
                 // index the internal block with a runtime value and demote it
                 // to local memory.

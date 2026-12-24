@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::TiledLUppSolverDynamic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -47,6 +47,11 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// matrix (see TiledLUppConfig::row_interchange).
     static constexpr bool physical = Config.row_interchange == RowInterchange::Physical;
 
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "TiledLUppSolverDynamic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "TiledLUppSolverDynamic: runtime_indices must be Indexed or Tested");
     static_assert(Config.row_interchange != RowInterchange::Auto,
                   "TiledLUppSolverDynamic: row_interchange must be Logical or Physical (Auto is "
                   "the default of the blocks of ArrowheadLUpp only)");

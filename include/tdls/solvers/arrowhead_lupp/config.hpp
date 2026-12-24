@@ -208,7 +208,8 @@ struct ArrowheadLUppConfig {
     /// (TiledLUppConfig::row_interchange). Physical eliminates each block
     /// in registers: the whole block one tile, the rows interchanged as in
     /// LAPACK, every index known at compile time once the loops are
-    /// unrolled, the right-hand sides [A_kb | y_k] solved the same way;
+    /// unrolled and under runtime_indices = Tested, the right-hand sides
+    /// [A_kb | y_k] solved the same way;
     /// the pivots of one tile of the size of the block
     /// (block_relative_pivot_threshold, block_oot_pivot_threshold;
     /// block_tile_size and gather_rhs ignored). Logical eliminates it in
@@ -320,6 +321,19 @@ struct ArrowheadLUppConfig {
     /// names the copy used (see solvers/foreach_inlining_policy.inc).
     /// Every TDLS family names this knob inline_functions.
     CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
+    /// How a caller-local array is reached where the index is known at run
+    /// time only, as in the other families (see
+    /// TiledLUppConfig::runtime_indices): Tested, the default, by a test of
+    /// every unrolled index, which keeps the array in registers on GPU;
+    /// Indexed, by that index. Both values give the same results, bit for
+    /// bit. Passed on to the TiledLUpp solvers of the blocks and of the
+    /// border, where it acts: a block eliminated in registers is a single
+    /// tile. The code of ArrowheadLUpp itself reads the factors of a block
+    /// eliminated under the logical row interchanges through their
+    /// permutation, by index under both values, as the tiled elimination
+    /// does. Ignored by the
+    /// runtime solver. Every TDLS family names this knob runtime_indices.
+    CodegenPolicy runtime_indices = CodegenPolicy::Tested;
 
     /// Streamed entry points of the compile-time solver kept out of line on
     /// GPU (CUDA, HIP, SYCL device code; ignored elsewhere and by the
@@ -341,9 +355,9 @@ namespace detail {
 /// ArrowheadLUpp solver.
 /// \tparam T scalar type
 /// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return the block tile size, the two block thresholds, the layout, the
-///         unroll policy and the inlining policy of config, the other knobs
-///         at their default
+/// \return the block tile size, the two block thresholds, the layout and
+///         the three code generation knobs of config, the other knobs at
+///         their default
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
 arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
@@ -353,6 +367,7 @@ arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
     c.oot_pivot_threshold      = config.block_oot_pivot_threshold;
     c.unroll_loops             = config.unroll_loops;
     c.inline_functions         = config.inline_functions;
+    c.runtime_indices          = config.runtime_indices;
     c.layout                   = config.layout;
     return c;
 }
@@ -361,7 +376,7 @@ arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
 /// registers: that of arrowhead_block_config with physical row
 /// interchanges. The whole block is one tile, whatever block_tile_size:
 /// TiledLUpp eliminates a single tile in place, every index known at
-/// compile time.
+/// compile time under runtime_indices = Tested.
 /// \tparam T scalar type
 /// \param[in] config    configuration of the ArrowheadLUpp solver
 /// \param[in] tile_size tile size of the result. The compile-time solver
@@ -470,8 +485,8 @@ arrowhead_resolved_config(ArrowheadLUppConfig<T> config, const int S) noexcept {
 /// ArrowheadLUpp solver, a local row-major array whatever the layout.
 /// \tparam T scalar type
 /// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return the border tile size, the unroll policy and the inlining policy
-///         of config, the other knobs at their default
+/// \return the border tile size and the three code generation knobs of
+///         config, the other knobs at their default
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
 arrowhead_border_config(const ArrowheadLUppConfig<T>& config) noexcept {
@@ -479,6 +494,7 @@ arrowhead_border_config(const ArrowheadLUppConfig<T>& config) noexcept {
     c.tile_size        = config.border_tile_size;
     c.unroll_loops     = config.unroll_loops;
     c.inline_functions = config.inline_functions;
+    c.runtime_indices  = config.runtime_indices;
     return c;
 }
 

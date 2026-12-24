@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::ArrowheadLUppSolverStatic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -142,6 +142,11 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     /// (ArrowheadLUppConfig::schur_in_place).
     static constexpr bool in_place = Config.schur_in_place;
 
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "ArrowheadLUppSolverStatic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "ArrowheadLUppSolverStatic: runtime_indices must be Indexed or Tested");
     static_assert(Shape.border >= 1 && Shape.block >= 1 && Shape.blocks >= 1,
                   "ArrowheadLUppSolverStatic: border, block and blocks must be >= 1");
     static_assert(diag || Shape.coupling_row == 0,
@@ -2236,8 +2241,8 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     /// diagonal (the format of TiledLUpp, row by row), and p[j] is the row
     /// interchanged with row j at step j. The multipliers of L are checked
     /// as lower_pass checks them, inside the elimination. Once the loops are
-    /// unrolled,
-    /// every index is known at compile time and F stays in registers.
+    /// unrolled and under runtime_indices = Tested, every index is known at
+    /// compile time and F stays in registers.
     /// \param[in,out] F the block on entry, its factors on exit
     /// \param[out]    p the interchanges
     /// \return 0 when L passes the check, 1 when it fails it, 2 when no

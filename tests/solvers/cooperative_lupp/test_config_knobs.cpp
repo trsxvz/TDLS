@@ -10,7 +10,8 @@
 /// unroll_loops and inline_functions never change any value (bitwise
 /// equivalence of their three settings, on the sequential path of a small
 /// system and on a group of threads, fused and split, under both row
-/// interchanges); a relative
+/// interchanges), and neither does runtime_indices (its two settings, the
+/// second one with and without unrolled loops); a relative
 /// pivot threshold keeps the row in place exactly when it reaches its
 /// fraction of the column maximum and the singularity floor; a raised
 /// singular_floor turns tiny-pivot batches into singular verdicts, which
@@ -43,18 +44,25 @@ namespace {
 
 /// \brief Compares three configurations on one reproducible batch: the
 /// three values of a code generation knob, which never change any value.
-/// \tparam N      system dimension
-/// \tparam First  reference configuration
-/// \tparam Second configuration compared with the first
-/// \tparam Third  configuration compared with the first
+/// \tparam N               system dimension
+/// \tparam First           reference configuration
+/// \tparam Second          configuration compared with the first
+/// \tparam Third           configuration compared with the first
+/// \tparam internal_rhs    residency of the right-hand side and solution
+/// \tparam internal_piv    residency of the pivot
+/// \tparam internal_matrix residency of the matrix
 /// \param[in] count number of systems
 /// \param[in] seed  generator seed
 template<int N, tdls::CooperativeLUppConfig<double> First,
-         tdls::CooperativeLUppConfig<double> Second, tdls::CooperativeLUppConfig<double> Third>
+         tdls::CooperativeLUppConfig<double> Second, tdls::CooperativeLUppConfig<double> Third,
+         bool internal_rhs = false, bool internal_piv = true, bool internal_matrix = false>
 void same_values_case(const int count, const std::uint64_t seed) {
-    using RunnerA    = tdls_tests::GroupRunner<double, N, First, false, true, false>;
-    using RunnerB    = tdls_tests::GroupRunner<double, N, Second, false, true, false>;
-    using RunnerC    = tdls_tests::GroupRunner<double, N, Third, false, true, false>;
+    using RunnerA =
+        tdls_tests::GroupRunner<double, N, First, internal_rhs, internal_piv, internal_matrix>;
+    using RunnerB =
+        tdls_tests::GroupRunner<double, N, Second, internal_rhs, internal_piv, internal_matrix>;
+    using RunnerC =
+        tdls_tests::GroupRunner<double, N, Third, internal_rhs, internal_piv, internal_matrix>;
     const auto batch = tdls_tests::make_batch<double>(N, count, seed, 0.5);
     std::vector<double> A_a(N * N), A_b(N * N), A_c(N * N);
     int piv_a[N], piv_b[N], piv_c[N];
@@ -173,6 +181,60 @@ void inline_case(const int count, const std::uint64_t seed) {
     }
     // Floor: every system compared with the runtime solver too.
     TDLS_CHECK(compared == count);
+}
+
+/// \brief Configuration of a case of runtime_indices.
+/// \param[in] rows_per_thread rows held by each thread
+/// \param[in] interchange     row interchanges
+/// \param[in] layout          layout of the stored matrix
+/// \param[in] lapack          relative_pivot_threshold of 1, the pivot
+///            choice of LAPACK, instead of the default
+/// \param[in] unroll          unroll_loops
+/// \param[in] indices         runtime_indices
+/// \return the configuration
+constexpr tdls::CooperativeLUppConfig<double>
+indices_config(const int rows_per_thread, const tdls::RowInterchange interchange,
+               const tdls::MatrixLayout layout, const bool lapack, const tdls::CodegenPolicy unroll,
+               const tdls::CodegenPolicy indices) {
+    tdls::CooperativeLUppConfig<double> c;
+    c.rows_per_thread = rows_per_thread;
+    c.row_interchange = interchange;
+    c.unroll_loops    = unroll;
+    c.runtime_indices = indices;
+    c.layout          = layout;
+    if (lapack) c.relative_pivot_threshold = 1.0;
+    return c;
+}
+
+/// \brief Compares the two settings of runtime_indices on one reproducible
+/// batch: the pivot row copied from and to its slot by selects, by the
+/// slot index, and by the slot index with the loops left to the compiler.
+/// Three residencies: the pivots alone caller-local, every operand
+/// caller-local, the pivots alone in memory. Under the column-major
+/// layout the fused solve carries the right-hand side with the rows, and
+/// the pivot row is copied with its entry.
+/// \tparam N               system dimension
+/// \tparam rows_per_thread rows held by each thread
+/// \tparam interchange     row interchanges
+/// \tparam layout          layout of the stored matrix
+/// \tparam lapack          relative_pivot_threshold of 1, the pivot choice
+///         of LAPACK, instead of the default
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<int N, int rows_per_thread, tdls::RowInterchange interchange,
+         tdls::MatrixLayout layout = tdls::MatrixLayout::RowMajor, bool lapack = false>
+void runtime_indices_case(const int count, const std::uint64_t seed) {
+    using tdls::CodegenPolicy;
+    constexpr auto tested  = indices_config(rows_per_thread, interchange, layout, lapack,
+                                            CodegenPolicy::Forced, CodegenPolicy::Tested);
+    constexpr auto indexed = indices_config(rows_per_thread, interchange, layout, lapack,
+                                            CodegenPolicy::Forced, CodegenPolicy::Indexed);
+    constexpr auto indexed_rolled =
+        indices_config(rows_per_thread, interchange, layout, lapack, CodegenPolicy::CompilerChoice,
+                       CodegenPolicy::Indexed);
+    same_values_case<N, tested, indexed, indexed_rolled>(count, seed);
+    same_values_case<N, tested, indexed, indexed_rolled, true, true, true>(count, seed + 1);
+    same_values_case<N, tested, indexed, indexed_rolled, true, false, true>(count, seed + 2);
 }
 
 /// \brief Solves one 4 x 4 system on a group of two threads through the
@@ -298,6 +360,32 @@ TDLS_TEST_CASE("cooperativelupp/knobs/inline/double/N=8,rows_per_thread=3,physic
     inline_case<8, 3, tdls::RowInterchange::Physical>(30, 680813);
 }
 
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=7,rows_per_thread=7,physical") {
+    runtime_indices_case<7, 7, tdls::RowInterchange::Physical>(100, 690717);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=8,rows_per_thread=3,physical") {
+    runtime_indices_case<8, 3, tdls::RowInterchange::Physical>(30, 690813);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=9,rows_per_thread=2,physical") {
+    runtime_indices_case<9, 2, tdls::RowInterchange::Physical>(30, 690912);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=8,rows_per_thread=3") {
+    runtime_indices_case<8, 3, tdls::RowInterchange::Logical>(30, 690803);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=7,rows_per_thread=7,col-major") {
+    runtime_indices_case<7, 7, tdls::RowInterchange::Physical, tdls::MatrixLayout::ColMajor>(
+        100, 690727);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=8,rows_per_thread=3,col-major") {
+    runtime_indices_case<8, 3, tdls::RowInterchange::Physical, tdls::MatrixLayout::ColMajor>(
+        30, 690823);
+}
+TDLS_TEST_CASE("cooperativelupp/knobs/runtime_indices/double/N=9,rows_per_thread=2,lapack") {
+    runtime_indices_case<9, 2, tdls::RowInterchange::Physical, tdls::MatrixLayout::ColMajor, true>(
+        30, 690922);
+    runtime_indices_case<9, 2, tdls::RowInterchange::Physical, tdls::MatrixLayout::RowMajor, true>(
+        30, 690932);
+}
 TDLS_TEST_CASE("cooperativelupp/knobs/relative-pivot-threshold") {
     // Column 0 of S: the row in place holds 0.5, row 1 the maximum 1. The
     // other columns are diagonally dominant, and keep their pivots in
@@ -352,6 +440,7 @@ TDLS_TEST_CASE("cooperativelupp/knobs/defaults") {
     TDLS_CHECK(static_cast<double>(config.singular_floor) == std::numeric_limits<double>::min());
     TDLS_CHECK(config.unroll_loops == tdls::CodegenPolicy::Forced);
     TDLS_CHECK(config.inline_functions == tdls::CodegenPolicy::CompilerChoice);
+    TDLS_CHECK(config.runtime_indices == tdls::CodegenPolicy::Tested);
     TDLS_CHECK(config.layout == tdls::MatrixLayout::RowMajor);
     using Solver = tdls::CooperativeLUppSolverStatic<double, 12>;
     TDLS_CHECK(Solver::rows_per_thread == 1 && Solver::threads_per_system == 12);

@@ -46,11 +46,13 @@
 ///
 /// With a tile size of at least N the matrix is a single tile, and one
 /// kernel eliminates it under both schemes, on caller-local arrays: the
-/// rows are exchanged as in LAPACK, each through a test of every unrolled
-/// row index against the pivot row, and the substitution runs on the rows
-/// in that pivoted order. Every index is known at compile time, so that a
-/// caller-local matrix, its pivots and its right-hand sides stay in
-/// registers on GPU, for matrices small enough to fit there. An operand in
+/// rows are exchanged as in LAPACK and the substitution runs on the rows
+/// in that pivoted order. Under runtime_indices = Tested each row is
+/// reached through a test of every unrolled row index against the pivot
+/// row: every index is known at compile time, so that a caller-local
+/// matrix, its pivots and its right-hand sides stay in registers on GPU,
+/// for matrices small enough to fit there. Under runtime_indices = Indexed
+/// the pivot row is the index. An operand in
 /// memory is loaded into a local array before and stored after, the
 /// right-hand sides one pass at a time. The schemes differ in what is
 /// stored only: the physical one keeps the rows in the pivoted order with
@@ -207,8 +209,8 @@ namespace tdls {
 /// \def TDLS_LUPP_FOR
 /// \brief Loop of the single tile and of the interchanges of the physical
 /// scheme, unrolled under Config.unroll_loops: the bounds are compile-time
-/// constants, the triangle selected inside the body, so that every index
-/// is known at compile time.
+/// constants, the triangle selected inside the body, so that the counter
+/// is known at compile time in every copy of the body.
 #define TDLS_LUPP_FOR(i, first, last, ...)                                                         \
     if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {                                  \
         TDLS_FORCE_UNROLL                                                                          \
@@ -241,13 +243,17 @@ namespace detail {
 /// \tparam Config           compile-time knobs
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, int N, TiledLUppConfig<T> Config, CodegenPolicy inline_functions>
-struct TiledLUppSolverStaticImpl;
+struct TiledLUppSolverStaticImpl {
+    static_assert(detail::is_transformation_policy(inline_functions),
+                  "TiledLUppSolverStatic: inline_functions must be Forced, CompilerChoice or "
+                  "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/tiled_lupp/solver_static_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>

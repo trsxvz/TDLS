@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::CooperativeLUppSolverStatic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -56,6 +56,11 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
 
 
     static_assert(N >= 1, "CooperativeLUppSolverStatic: N must be >= 1");
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "CooperativeLUppSolverStatic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "CooperativeLUppSolverStatic: runtime_indices must be Indexed or Tested");
     static_assert(
         Config.row_interchange != RowInterchange::Auto,
         "CooperativeLUppSolverStatic: row_interchange must be Logical or Physical (Auto is the "
@@ -96,6 +101,10 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
     /// columns of A, and the solve is S^T x = b (see the file
     /// documentation).
     static constexpr bool transposed = Config.layout == MatrixLayout::RowMajor;
+    /// \brief Whether a register row is reached by a test of every unrolled
+    /// slot where the slot is known at run time only, and by that slot
+    /// otherwise (see CooperativeLUppConfig::runtime_indices).
+    static constexpr bool tested = Config.runtime_indices == CodegenPolicy::Tested;
 
     static_assert(relative_pivot_threshold > T(0) && relative_pivot_threshold <= T(1),
                   "CooperativeLUppSolverStatic: relative_pivot_threshold must be in (0, 1]");
@@ -543,12 +552,13 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
 
     /// \brief Copy the register row at position pos below column i, held by
     /// the calling thread in a slot known at run time only, to an exchange
-    /// record, as save_row does.
+    /// record, as save_row does: the form of runtime_indices = Tested.
     ///
     /// Each entry is selected over the slots, never read through the slot
     /// index: on GPU, a register array indexed at run time is demoted to
     /// local memory, and so is one that the compiler reaches through
-    /// branches it merges into such an index.
+    /// branches it merges into such an index. Under Indexed, save_row
+    /// takes the row of that slot.
     /// \tparam fuse_rhs carry the right-hand-side entry as well
     /// \param[in]  tx     rank of the calling thread in its group
     /// \param[in]  i      column of the step
@@ -766,8 +776,15 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
             constexpr int K = decltype(K_tag)::value;
             save_row<fuse_rhs>(rA[K], rB[K], origin[K], leaving);
         });
-        if (max_id != i && tx == max_id % threads_per_system)
-            gather_row<carries_rhs>(tx, i, max_id, rA, rB, origin, entering);
+        // max_id is the position of a candidate: its slot holds a row.
+        if (max_id != i && tx == max_id % threads_per_system) {
+            if constexpr (tested) {
+                gather_row<carries_rhs>(tx, i, max_id, rA, rB, origin, entering);
+            } else {
+                const int slot = max_id / threads_per_system;
+                save_row<carries_rhs>(rA[slot], rB[slot], origin[slot], entering);
+            }
+        }
         sync();
 
         if (max_id != i) {
@@ -775,8 +792,14 @@ struct CooperativeLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE>
                 constexpr int K = decltype(K_tag)::value;
                 load_row<carries_rhs>(rA[K], rB[K], origin[K], entering);
             });
-            if (tx == max_id % threads_per_system)
-                scatter_row<carries_rhs>(tx, i, max_id, rA, rB, origin, leaving);
+            if (tx == max_id % threads_per_system) {
+                if constexpr (tested) {
+                    scatter_row<carries_rhs>(tx, i, max_id, rA, rB, origin, leaving);
+                } else {
+                    const int slot = max_id / threads_per_system;
+                    load_row<carries_rhs>(rA[slot], rB[slot], origin[slot], leaving);
+                }
+            }
         }
 
         const T* const prow    = max_id == i ? leaving : entering;

@@ -329,13 +329,17 @@ namespace detail {
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, ArrowheadShape Shape, ArrowheadLUppConfig<T> Config,
          CodegenPolicy inline_functions>
-struct ArrowheadLUppSolverStaticImpl;
+struct ArrowheadLUppSolverStaticImpl {
+    static_assert(detail::is_transformation_policy(inline_functions),
+                  "ArrowheadLUppSolverStatic: inline_functions must be Forced, CompilerChoice or "
+                  "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/arrowhead_lupp/solver_static_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>

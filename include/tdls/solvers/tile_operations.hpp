@@ -64,7 +64,7 @@ struct TileOperations;
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/tile_operations_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>

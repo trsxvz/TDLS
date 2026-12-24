@@ -26,7 +26,8 @@
 ///     workspace_size(shape) entries, and the pivots of the blocks and of
 ///     the border in a caller array of pivot_size(shape) ints.
 ///   - No residency booleans and no unroll pragma: every array is a
-///     pointer plus a stride, and the unroll_loops knob is ignored.
+///     pointer plus a stride, and the unroll_loops and runtime_indices
+///     knobs are ignored, their values still checked.
 ///   - A streamed block (StreamedBlock) is a view of the workspace, where
 ///     the provider writes every entry of the block, zeros included, and
 ///     the solver factors and solves it;
@@ -113,13 +114,17 @@ namespace detail {
 /// \tparam Config           configuration
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, ArrowheadLUppConfig<T> Config, CodegenPolicy inline_functions>
-struct ArrowheadLUppSolverDynamicImpl;
+struct ArrowheadLUppSolverDynamicImpl {
+    static_assert(detail::is_transformation_policy(inline_functions),
+                  "ArrowheadLUppSolverDynamic: inline_functions must be Forced, CompilerChoice or "
+                  "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/arrowhead_lupp/solver_dynamic_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>

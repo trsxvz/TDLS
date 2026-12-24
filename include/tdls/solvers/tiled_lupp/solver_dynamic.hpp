@@ -28,7 +28,9 @@
 /// Deliberate differences with the compile-time solver:
 ///   - No unroll pragma anywhere: with runtime bounds nothing can be
 ///     register-resident by full unrolling, so the unroll_loops knob of
-///     TiledLUppConfig is ignored.
+///     TiledLUppConfig is ignored. So is runtime_indices: every array is
+///     reached by index, and no test of an unrolled range would keep it
+///     in registers. The values of both knobs are still checked.
 ///   - No internal_rhs / internal_piv / internal_matrix booleans: without
 ///     unrolling, the internal residency mode degenerates into "external
 ///     with stride 1", so every array is plain pointer + stride. The
@@ -153,13 +155,17 @@ namespace detail {
 /// \tparam Config           compile-time knobs
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, TiledLUppConfig<T> Config, CodegenPolicy inline_functions>
-struct TiledLUppSolverDynamicImpl;
+struct TiledLUppSolverDynamicImpl {
+    static_assert(detail::is_transformation_policy(inline_functions),
+                  "TiledLUppSolverDynamic: inline_functions must be Forced, CompilerChoice or "
+                  "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/tiled_lupp/solver_dynamic_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>
@@ -207,7 +213,8 @@ namespace tdls {
 /// \tparam T      scalar type (float, double or long double)
 /// \tparam Config compile-time knobs, passed as a constexpr value: tile
 ///         size (may exceed n), schedule, pivoting thresholds; see
-///         TiledLUppConfig (unroll_loops is ignored by this variant)
+///         TiledLUppConfig (unroll_loops and runtime_indices are
+///         ignored by this variant)
 ///
 /// The constants and the functions come from the base class, the copy of the body
 /// that `Config.inline_functions` names (see solvers/foreach_inlining_policy.inc).

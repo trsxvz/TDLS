@@ -217,13 +217,44 @@ enum class MatrixLayout {
 
 
 
-/// \brief What a solver asks of the compiler for a code transformation that
-/// a pragma or an attribute controls, such as the unrolling of its loops.
+/// \brief Value of a code generation knob of a solver. Each knob takes the
+/// values of one group and rejects the others at compile time.
+///
+/// Forced, CompilerChoice and Forbidden: what the solver asks of the
+/// compiler for a code transformation that a pragma or an attribute
+/// controls, such as the unrolling of its loops (unroll_loops,
+/// inline_functions).
+///
+/// Indexed and Tested: how the code reaches an element whose index is
+/// known at run time only (runtime_indices).
 enum class CodegenPolicy {
     Forced,         ///< Asked of the compiler, through a pragma or an attribute.
     CompilerChoice, ///< Nothing is asked: the heuristics of the compiler decide.
-    Forbidden       ///< Forbidden to the compiler, where it has a pragma or an attribute for it.
+    Forbidden,      ///< Forbidden to the compiler, where it has a pragma or an attribute for it.
+    Indexed,        ///< The value known at run time is used as the index.
+    Tested          ///< Every index of an unrolled range is compared with the value.
 };
+
+namespace detail {
+
+/// \brief Whether a value belongs to the knobs that ask the compiler for a
+/// code transformation (unroll_loops, inline_functions).
+/// \param[in] policy value of the knob
+/// \return true for Forced, CompilerChoice and Forbidden
+[[nodiscard]] constexpr bool is_transformation_policy(const CodegenPolicy policy) noexcept {
+    return policy == CodegenPolicy::Forced || policy == CodegenPolicy::CompilerChoice ||
+           policy == CodegenPolicy::Forbidden;
+}
+
+/// \brief Whether a value belongs to the knob that chooses how an element
+/// whose index is known at run time only is reached (runtime_indices).
+/// \param[in] policy value of the knob
+/// \return true for Indexed and Tested
+[[nodiscard]] constexpr bool is_runtime_index_policy(const CodegenPolicy policy) noexcept {
+    return policy == CodegenPolicy::Indexed || policy == CodegenPolicy::Tested;
+}
+
+} // namespace detail
 
 
 

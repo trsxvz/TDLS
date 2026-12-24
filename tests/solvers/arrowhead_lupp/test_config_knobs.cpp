@@ -9,8 +9,8 @@
 ///
 /// The performance knobs keep the arithmetic: every rhs_pass_width from 0
 /// to border + 1, gather_rhs, unroll_loops at CompilerChoice and at
-/// Forbidden, inline_functions at Forced and at Forbidden, and
-/// schur_in_place give
+/// Forbidden, inline_functions at Forced and at Forbidden,
+/// runtime_indices at Indexed, and schur_in_place give
 /// the solutions and the counts of refused blocks of the default
 /// configuration, bit for bit, under both layouts and both couplings, on
 /// systems whose pivot checks stay clear of the threshold (under the
@@ -167,6 +167,21 @@ constexpr bool follows_inlining =
         Config.inline_functions &&
     tdls::detail::arrowhead_border_config(Config).inline_functions == Config.inline_functions;
 
+/// \brief Whether a configuration passes unroll_loops and runtime_indices
+/// on to the configurations of its TiledLUpp solvers.
+/// \tparam Shape  shape
+/// \tparam Config configuration
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Config>
+constexpr bool passes_codegen_on =
+    tdls::detail::arrowhead_block_config(Config).unroll_loops == Config.unroll_loops &&
+    tdls::detail::arrowhead_physical_block_config(Config, Shape.block).unroll_loops ==
+        Config.unroll_loops &&
+    tdls::detail::arrowhead_border_config(Config).unroll_loops == Config.unroll_loops &&
+    tdls::detail::arrowhead_block_config(Config).runtime_indices == Config.runtime_indices &&
+    tdls::detail::arrowhead_physical_block_config(Config, Shape.block).runtime_indices ==
+        Config.runtime_indices &&
+    tdls::detail::arrowhead_border_config(Config).runtime_indices == Config.runtime_indices;
+
 /// \brief A configuration with one knob changed.
 /// \param[in] c     configuration
 /// \param[in] pass  rhs_pass_width
@@ -217,6 +232,13 @@ constexpr ArrowheadLUppConfig<double> min_traffic(ArrowheadLUppConfig<double> c)
 constexpr ArrowheadLUppConfig<double> with_inlining(ArrowheadLUppConfig<double> c,
                                                     const tdls::CodegenPolicy policy) {
     c.inline_functions = policy;
+    return c;
+}
+/// \brief The configuration with the run-time indices used as they are.
+/// \param[in] c configuration
+/// \return the configuration
+constexpr ArrowheadLUppConfig<double> indexed(ArrowheadLUppConfig<double> c) {
+    c.runtime_indices = tdls::CodegenPolicy::Indexed;
     return c;
 }
 /// \brief The configuration with the blocks eliminated in registers.
@@ -380,6 +402,33 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/unroll_loops") {
     same_case<dense_shape, base(false, true), without_unroll(base(false, true))>(9, 903200);
     same_case<polycrystal, base(true, false), forbidden_unroll(base(true, false))>(9, 903300);
     same_case<dense_shape, base(false, true), forbidden_unroll(base(false, true))>(9, 903400);
+}
+
+TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/runtime_indices") {
+    same_case<polycrystal, base(true, false), indexed(base(true, false))>(9, 904100);
+    same_case<dense_shape, base(false, true), indexed(base(false, true))>(9, 904200);
+    // The blocks eliminated in registers are single tiles of TiledLUpp,
+    // whose kernel the knob governs.
+    same_case<polycrystal, registers(base(true, false)), indexed(registers(base(true, false)))>(
+        9, 904300);
+    same_case<dense_shape, registers(base(false, true)), indexed(registers(base(false, true)))>(
+        9, 904400);
+    same_case<dense_shape, registers(base(false, false)), indexed(registers(base(false, false)))>(
+        9, 904500);
+    // The blocks as single tiles under the logical row interchanges, and
+    // the border as a single tile: tile sizes of at least their dimensions.
+    same_case<polycrystal, with_blocks(base(true, false), 0.01, 1e-12, 6, 12),
+              indexed(with_blocks(base(true, false), 0.01, 1e-12, 6, 12))>(9, 904700);
+    same_case<dense_shape, with_blocks(base(false, true), 0.01, 1e-12, 8, 8),
+              indexed(with_blocks(base(false, true), 0.01, 1e-12, 8, 8))>(9, 904800);
+    // The runtime solver ignores the knob.
+    same_runtime_case<polycrystal, base(true, false), indexed(base(true, false))>(9, 904600);
+    // Both code generation knobs of the loops reach the TiledLUpp solvers
+    // of the blocks and of the border.
+    static_assert(passes_codegen_on<polycrystal, base(true, false)>);
+    static_assert(passes_codegen_on<polycrystal, indexed(base(true, false))>);
+    static_assert(passes_codegen_on<polycrystal, without_unroll(base(true, false))>);
+    static_assert(passes_codegen_on<polycrystal, forbidden_unroll(indexed(base(true, false)))>);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/inline_functions") {

@@ -357,13 +357,17 @@ namespace detail {
 /// \tparam Config           compile-time knobs
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, int N, CooperativeLUppConfig<T> Config, CodegenPolicy inline_functions>
-struct CooperativeLUppSolverStaticImpl;
+struct CooperativeLUppSolverStaticImpl {
+    static_assert(detail::is_transformation_policy(inline_functions),
+                  "CooperativeLUppSolverStatic: inline_functions must be Forced, CompilerChoice or "
+                  "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/cooperative_lupp/solver_static_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>

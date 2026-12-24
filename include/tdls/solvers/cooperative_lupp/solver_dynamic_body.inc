@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::CooperativeLUppSolverDynamic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -26,6 +26,11 @@ namespace detail {
 template<typename T, CooperativeLUppConfig<T> Config>
 struct CooperativeLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
 
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "CooperativeLUppSolverDynamic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "CooperativeLUppSolverDynamic: runtime_indices must be Indexed or Tested");
     static_assert(
         Config.row_interchange != RowInterchange::Auto,
         "CooperativeLUppSolverDynamic: row_interchange must be Logical or Physical (Auto is the "

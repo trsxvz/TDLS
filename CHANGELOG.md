@@ -28,6 +28,25 @@ the API may change between minor versions.
   configuration names (`solvers/foreach_inlining_policy.inc`).
   `TDLS_NO_INLINE` and `TDLS_FORCE_INLINE` are the attributes of
   `Forbidden` and `Forced`.
+- `runtime_indices`, a `tdls::CodegenPolicy` in every family, with two
+  new values of the enumeration: how a caller-local array is reached
+  where the index is known at run time only, the row of a pivot for
+  instance. `Tested` (the default) compares every index of an unrolled
+  range with the value, which keeps the array in registers on a GPU,
+  where an array indexed at run time goes to the local memory of the
+  thread. `Indexed` uses the value as the index. The two values give
+  the same bits. In TiledLUpp the knob governs the caller-local arrays
+  of a single tile, and the caller-local right-hand sides and solutions
+  of a tiled elimination. An operand in memory is indexed under both
+  values, as the permutation in place of the substitutions of a tiled
+  elimination under `Logical`. In CooperativeLUpp it governs the slot
+  of the pivot row under the physical row interchanges. ArrowheadLUpp
+  passes it on to its TiledLUpp solvers. The runtime solvers ignore it,
+  as they ignore `unroll_loops`.
+- Each code generation knob rejects at compile time the values of the
+  others: `unroll_loops` and `inline_functions` take `Forced`,
+  `CompilerChoice` or `Forbidden`, `runtime_indices` takes `Indexed` or
+  `Tested`.
 - ArrowheadLUpp: `condensation`, `MinFlops` (the default, unchanged
   behaviour) or `MinTraffic` (`ArrowheadCondensation`), the condensation of
   an accepted block under the row-major layout with the dense coupling.
@@ -65,9 +84,10 @@ the API may change between minor versions.
   (rows reordered) and the solutions are those of `Logical` bit for bit.
   A single tile, a `tile_size` of at least the dimension, is eliminated
   by one kernel of the compile-time solver under both values, in
-  caller-local arrays, the rows reached through a test of every row
-  index, so that every index is known at compile time once the loops
-  are unrolled: on GPU a caller-local matrix, its pivots and its
+  caller-local arrays. Under `runtime_indices = Tested` the rows are
+  reached through a test of every row index, so that every index is
+  known at compile time once the loops are unrolled: on GPU a
+  caller-local matrix, its pivots and its
   right-hand sides stay in registers, and an operand in memory is
   loaded before and stored after. The two values then differ in what is
   stored only, and the factors and the solutions are those of the tiled

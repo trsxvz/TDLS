@@ -73,7 +73,9 @@
 /// Deliberate differences with the compile-time solver:
 ///   - No unroll pragma anywhere: with runtime bounds nothing can be
 ///     register-resident by full unrolling, so the unroll_loops
-///     knob of CooperativeLUppConfig is ignored.
+///     knob of CooperativeLUppConfig is ignored. So is runtime_indices:
+///     the arrays of a thread are reached by loop counters only. The
+///     values of both knobs are still checked.
 ///   - The rows of a thread are updated in place in the matrix instead of
 ///     a register copy: a row of runtime length cannot live in registers.
 ///   - Under the row-major layout, the substitutions publish the
@@ -189,13 +191,18 @@ namespace detail {
 /// \tparam Config           compile-time knobs
 /// \tparam inline_functions inlining policy of the copy
 template<typename T, CooperativeLUppConfig<T> Config, CodegenPolicy inline_functions>
-struct CooperativeLUppSolverDynamicImpl;
+struct CooperativeLUppSolverDynamicImpl {
+    static_assert(
+        detail::is_transformation_policy(inline_functions),
+        "CooperativeLUppSolverDynamic: inline_functions must be Forced, CompilerChoice or "
+        "Forbidden");
+};
 
 } // namespace detail
 
 } // namespace tdls
 
-/// Body file compiled once per value of CodegenPolicy (see
+/// Body file compiled once per value of inline_functions (see
 /// solvers/foreach_inlining_policy.inc).
 #define TDLS_DETAIL_INLINING_BODY "tdls/solvers/cooperative_lupp/solver_dynamic_body.inc"
 #include <tdls/solvers/foreach_inlining_policy.inc>
@@ -229,7 +236,7 @@ namespace tdls {
 /// \tparam Config compile-time knobs, passed as a constexpr value: rows per
 ///         thread, row interchanges, relative pivot threshold, singularity
 ///         floor, matrix layout; see CooperativeLUppConfig (unroll_loops
-///         is ignored by this variant)
+///         and runtime_indices are ignored by this variant)
 ///
 /// The constants and the functions come from the base class, the copy of the body
 /// that `Config.inline_functions` names (see solvers/foreach_inlining_policy.inc).

@@ -23,6 +23,9 @@
 /// a single tile, against the logical ones. Their pivot arrays start
 /// uninitialized: an entry the solver did not write fails the compilation
 /// where it is read, after a singular verdict included.
+/// runtime_indices = Indexed has its certificates against Tested, in
+/// tiles and on a single tile: an index out of an array fails the
+/// compilation.
 /// The certificates are also re-run at run time, so the suite reports
 /// like any other. The default configuration certifies the
 /// unroll_loops branches; one no-unroll cell certifies the others.
@@ -499,6 +502,74 @@ constexpr tdls::TiledLUppConfig<T> physical_of(tdls::TiledLUppConfig<T> config) 
     return config;
 }
 
+/// \brief The configuration, under runtime_indices = Indexed.
+/// \tparam T scalar type
+/// \param[in] config a configuration
+/// \return the same configuration under CodegenPolicy::Indexed
+template<typename T>
+constexpr tdls::TiledLUppConfig<T> indexed_of(tdls::TiledLUppConfig<T> config) {
+    config.runtime_indices = tdls::CodegenPolicy::Indexed;
+    return config;
+}
+
+/// \brief Certificate: runtime_indices = Indexed against Tested on
+/// caller-local operands, where the knob acts. A solve, then the
+/// substitutions from its factors, in place on one column and on two:
+/// the same pivots, factors and solutions, bit for bit. The pivot arrays
+/// start uninitialized, and the rows must move.
+/// \tparam T           scalar type
+/// \tparam N           system dimension
+/// \tparam tile_size   tile size
+/// \tparam Schedule    elimination schedule
+/// \tparam Interchange row interchanges
+/// \param[in] seed generator seed
+/// \return true when both values leave the same bits
+template<typename T, int N, int tile_size, tdls::Schedule Schedule,
+         tdls::RowInterchange Interchange>
+constexpr bool indexed_certificate(const unsigned seed) {
+    // No entry reaches the threshold: every search leaves its tile.
+    constexpr tdls::TiledLUppConfig<T> tc{.tile_size           = tile_size,
+                                          .schedule            = Schedule,
+                                          .row_interchange     = Interchange,
+                                          .oot_pivot_threshold = T(1e30)};
+    using Tested  = tdls::TiledLUppSolverStatic<T, N, tc>;
+    using Indexed = tdls::TiledLUppSolverStatic<T, N, indexed_of(tc)>;
+    T Ft[N * N]   = {};
+    T Fi[N * N]   = {};
+    T B[2 * N]    = {};
+    T xt[N]       = {};
+    T xi[N]       = {};
+    T yt[N]       = {};
+    T yi[N]       = {};
+    T Xt[2 * N]   = {};
+    T Xi[2 * N]   = {};
+    int pt[N];
+    int pi[N];
+    unsigned s = seed;
+    for (int e = 0; e < N * N; ++e)
+        Ft[e] = Fi[e] = static_cast<T>(lcg(s));
+    for (int e = 0; e < 2 * N; ++e)
+        B[e] = Xt[e] = Xi[e] = static_cast<T>(lcg(s));
+    for (int i = 0; i < N; ++i)
+        yt[i] = yi[i] = B[i];
+    if (!Tested::template solve<true, true, true>(Ft, 1, pt, 1, B, xt, 1)) return false;
+    if (!Indexed::template solve<true, true, true>(Fi, 1, pi, 1, B, xi, 1)) return false;
+    Tested::template substitute_inplace<true, true, true>(Ft, 1, pt, 1, yt, 1);
+    Indexed::template substitute_inplace<true, true, true>(Fi, 1, pi, 1, yi, 1);
+    Tested::template substitute_inplace_multirhs<2, true, true, true>(Ft, 1, pt, 1, Xt, 1, N);
+    Indexed::template substitute_inplace_multirhs<2, true, true, true>(Fi, 1, pi, 1, Xi, 1, N);
+    bool moved = false;
+    for (int i = 0; i < N; ++i) {
+        if (pt[i] != pi[i] || xt[i] != xi[i] || yt[i] != yi[i]) return false;
+        moved = moved || pt[i] != i;
+    }
+    for (int e = 0; e < N * N; ++e)
+        if (Ft[e] != Fi[e]) return false;
+    for (int e = 0; e < 2 * N; ++e)
+        if (Xt[e] != Xi[e]) return false;
+    return moved;
+}
+
 /// \brief Certificate: the physical row interchanges against the logical
 /// ones, on both solvers. The pivot arrays start uninitialized, so that
 /// every entry read was written by the solver. The interchanges, composed,
@@ -687,6 +758,14 @@ static_assert(physical_singular_certificate<double, 6, 2, RightLooking, 4>(160))
 static_assert(physical_singular_certificate<double, 6, 2, LeftLooking, 3>(161));
 static_assert(physical_singular_certificate<double, 5, 3, RightLooking, 1>(162));
 static_assert(physical_singular_certificate<double, 4, 4, RightLooking, 2>(163));
+// runtime_indices = Indexed against Tested: tiles under both row
+// interchanges and both schedules, then a single tile under both.
+constexpr auto Logical  = tdls::RowInterchange::Logical;
+constexpr auto Physical = tdls::RowInterchange::Physical;
+static_assert(indexed_certificate<double, 6, 3, RightLooking, Logical>(170));
+static_assert(indexed_certificate<double, 5, 2, LeftLooking, Physical>(171));
+static_assert(indexed_certificate<double, 4, 4, RightLooking, Logical>(172));
+static_assert(indexed_certificate<double, 4, 4, RightLooking, Physical>(174));
 
 } // namespace
 
@@ -732,6 +811,10 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((physical_singular_certificate<double, 6, 2, LeftLooking, 3>(161)));
     TDLS_CHECK((physical_singular_certificate<double, 5, 3, RightLooking, 1>(162)));
     TDLS_CHECK((physical_singular_certificate<double, 4, 4, RightLooking, 2>(163)));
+    TDLS_CHECK((indexed_certificate<double, 6, 3, RightLooking, Logical>(170)));
+    TDLS_CHECK((indexed_certificate<double, 5, 2, LeftLooking, Physical>(171)));
+    TDLS_CHECK((indexed_certificate<double, 4, 4, RightLooking, Logical>(172)));
+    TDLS_CHECK((indexed_certificate<double, 4, 4, RightLooking, Physical>(174)));
 }
 
 TDLS_TEST_MAIN

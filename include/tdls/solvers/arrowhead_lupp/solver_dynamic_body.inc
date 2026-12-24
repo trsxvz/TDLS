@@ -1,6 +1,6 @@
 /// \file
 /// \brief Body of tdls::ArrowheadLUppSolverDynamic, compiled once per value of
-/// tdls::CodegenPolicy.
+/// the inline_functions knob.
 /// \author Tristan Chenaille
 /// \copyright Copyright (C) 2026 CEA. All rights reserved.
 /// This project is publicly released under the BSD 3-Clause License
@@ -38,6 +38,11 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         !col && !diag && Config.condensation == ArrowheadCondensation::MinFlops;
     static constexpr bool in_place = Config.schur_in_place;
 
+    static_assert(detail::is_transformation_policy(Config.unroll_loops),
+                  "ArrowheadLUppSolverDynamic: unroll_loops must be Forced, CompilerChoice or "
+                  "Forbidden");
+    static_assert(detail::is_runtime_index_policy(Config.runtime_indices),
+                  "ArrowheadLUppSolverDynamic: runtime_indices must be Indexed or Tested");
     static_assert(Config.condensation_pivot_threshold.is_finite() &&
                       T(Config.condensation_pivot_threshold) >= T(0) &&
                       T(Config.condensation_pivot_threshold) <= T(1),

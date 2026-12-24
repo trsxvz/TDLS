@@ -131,7 +131,8 @@ tdls_add_solver_suites(
         constexpr
         physical
         single_tile
-        static_strides)
+        static_strides
+        runtime_indices)
 
 tdls_add_reject_cases(
     FAMILY tiledlupp
@@ -151,6 +152,12 @@ tdls_add_reject_cases(
         reject_adaptors_pivot_extent_mismatch
         reject_config_auto_row_interchange
         reject_static_stride
+        reject_config_unroll_loops_value
+        reject_config_unroll_loops_value_dynamic
+        reject_config_inline_functions_value
+        reject_config_inline_functions_value_dynamic
+        reject_config_runtime_indices_value
+        reject_config_runtime_indices_value_dynamic
     DIAGNOSTICS
         "singular_floor must not exceed oot_pivot_threshold"
         "singular_floor must be positive"
@@ -165,7 +172,13 @@ tdls_add_reject_cases(
         "B and X must have N rows and the same column count"
         "the pivot must be vector-like"
         "TiledLUppSolverStatic: row_interchange must be Logical or Physical"
-        "a compile-time stride must be tdls::dynamic_stride or positive")
+        "a compile-time stride must be tdls::dynamic_stride or positive"
+        "TiledLUppSolverStatic: unroll_loops must be"
+        "TiledLUppSolverDynamic: unroll_loops must be"
+        "TiledLUppSolverStatic: inline_functions must be"
+        "TiledLUppSolverDynamic: inline_functions must be"
+        "TiledLUppSolverStatic: runtime_indices must be"
+        "TiledLUppSolverDynamic: runtime_indices must be")
 
 tdls_add_solver_suites(
     FAMILY arrowheadlupp
@@ -202,6 +215,12 @@ tdls_add_reject_cases(
         reject_canonical_beyond_border
         reject_streamed_canonical_beyond_border
         reject_streamed_tangent_beyond_border
+        reject_config_unroll_loops_value
+        reject_config_unroll_loops_value_dynamic
+        reject_config_inline_functions_value
+        reject_config_inline_functions_value_dynamic
+        reject_config_runtime_indices_value
+        reject_config_runtime_indices_value_dynamic
     DIAGNOSTICS
         "border, block and blocks must be >= 1"
         "coupling_row applies to the diagonal coupling only"
@@ -213,7 +232,13 @@ tdls_add_reject_cases(
         "ArrowheadLUppSolverStatic: nrhs must be >= 1"
         "ArrowheadLUppSolverStatic: nrhs must be in"
         "ArrowheadLUppSolverStatic: nrhs must be in"
-        "ArrowheadLUppSolverStatic: ntan must be in")
+        "ArrowheadLUppSolverStatic: ntan must be in"
+        "ArrowheadLUppSolverStatic: unroll_loops must be"
+        "ArrowheadLUppSolverDynamic: unroll_loops must be"
+        "ArrowheadLUppSolverStatic: inline_functions must be"
+        "ArrowheadLUppSolverDynamic: inline_functions must be"
+        "ArrowheadLUppSolverStatic: runtime_indices must be"
+        "ArrowheadLUppSolverDynamic: runtime_indices must be")
 
 tdls_add_solver_suites(
     FAMILY cooperativelupp
@@ -245,13 +270,25 @@ tdls_add_reject_cases(
         reject_config_pivot_threshold_above_one
         reject_nosync_group
         reject_config_auto_row_interchange
+        reject_config_unroll_loops_value
+        reject_config_unroll_loops_value_dynamic
+        reject_config_inline_functions_value
+        reject_config_inline_functions_value_dynamic
+        reject_config_runtime_indices_value
+        reject_config_runtime_indices_value_dynamic
     DIAGNOSTICS
         "singular_floor must be positive"
         "rows_per_thread must be >= 1"
         "CooperativeLUppSolverStatic: relative_pivot_threshold must be in"
         "CooperativeLUppSolverDynamic: relative_pivot_threshold must be in"
         "a group of several threads cannot run with tdls::NoSync"
-        "CooperativeLUppSolverStatic: row_interchange must be Logical or Physical")
+        "CooperativeLUppSolverStatic: row_interchange must be Logical or Physical"
+        "CooperativeLUppSolverStatic: unroll_loops must be"
+        "CooperativeLUppSolverDynamic: unroll_loops must be"
+        "CooperativeLUppSolverStatic: inline_functions must be"
+        "CooperativeLUppSolverDynamic: inline_functions must be"
+        "CooperativeLUppSolverStatic: runtime_indices must be"
+        "CooperativeLUppSolverDynamic: runtime_indices must be")
 
 tdls_add_stop_cases(
     FAMILY cooperativelupp

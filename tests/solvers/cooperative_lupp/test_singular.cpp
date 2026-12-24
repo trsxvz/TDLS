@@ -42,17 +42,19 @@ constexpr int N = 12;
 /// \tparam interchange     row interchanges
 /// \tparam lapack          relative_pivot_threshold of 1, the pivot choice
 ///                         of LAPACK, instead of the default
+/// \tparam indices         runtime_indices
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
 template<int rows_per_thread, tdls::RowInterchange interchange = tdls::RowInterchange::Logical,
-         bool lapack = false>
+         bool lapack = false, tdls::CodegenPolicy indices = tdls::CodegenPolicy::Tested>
 void check_mapping(const double* A0, const double* b0, const bool solvable) {
     constexpr auto config = [] {
         tdls::CooperativeLUppConfig<double> c;
         c.rows_per_thread = rows_per_thread;
         c.row_interchange = interchange;
         c.unroll_loops    = tdls_tests::test_unroll<N, rows_per_thread>;
+        c.runtime_indices = indices;
         if (lapack) c.relative_pivot_threshold = 1.0;
         return c;
     }();
@@ -106,7 +108,9 @@ void check_mapping_dynamic(const double* A0, const double* b0, const bool solvab
 /// \brief Runs every mapping of both solvers and the reference on one
 /// contiguous system and checks that every verdict matches the
 /// expectation: one thread for the whole system, four full threads and a
-/// group with a mixed slot, each under both row interchanges.
+/// group with a mixed slot, each under both row interchanges, and under
+/// both values of runtime_indices under the physical ones, where the knob
+/// acts.
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
@@ -124,6 +128,10 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
     check_mapping_dynamic<N, physical>(A0, b0, solvable);
     check_mapping_dynamic<3, physical>(A0, b0, solvable);
     check_mapping_dynamic<5, physical>(A0, b0, solvable);
+    constexpr auto indexed = tdls::CodegenPolicy::Indexed;
+    check_mapping<N, physical, false, indexed>(A0, b0, solvable);
+    check_mapping<3, physical, false, indexed>(A0, b0, solvable);
+    check_mapping<5, physical, false, indexed>(A0, b0, solvable);
 
     std::vector<double> A(A0, A0 + N * N), xr(N);
     std::vector<int> piv(N);
@@ -206,6 +214,8 @@ TDLS_TEST_CASE("cooperativelupp/singular/nan-under-the-threshold-of-lapack") {
         if (!solvable) batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
         check_mapping<5, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
         check_mapping<5, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
+        check_mapping<5, physical, true, tdls::CodegenPolicy::Indexed>(batch.matrix(0),
+                                                                       batch.rhs(0), solvable);
         check_mapping_dynamic<3, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
         check_mapping_dynamic<3, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
         if (!solvable) batch.matrix(0)[e] = kept;

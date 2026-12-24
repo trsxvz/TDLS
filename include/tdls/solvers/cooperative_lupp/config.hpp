@@ -157,6 +157,19 @@ struct CooperativeLUppConfig {
     /// this knob inline_functions.
     CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
 
+    /// How a register row is reached where its slot is known at run time
+    /// only, as in the other families (see
+    /// TiledLUppConfig::runtime_indices). Tested, the default: every
+    /// unrolled slot is compared with the value, through selects, which
+    /// keeps the rows in registers on GPU. Indexed: the value is the
+    /// index. Both values give the same results, bit for bit. The knob
+    /// acts in the compile-time solver under the physical row
+    /// interchanges, where the thread that holds the pivot row copies it
+    /// from and to a slot that depends on the pivot. The runtime solver
+    /// holds no register rows and ignores the knob. Every TDLS family
+    /// names this knob runtime_indices.
+    CodegenPolicy runtime_indices = CodegenPolicy::Tested;
+
     /// Memory layout of the matrix, in both residency modes. The solver
     /// adapts its design to it, at compile time: it factors S, the stored
     /// matrix read column-major, and each thread holds rows of S, so that

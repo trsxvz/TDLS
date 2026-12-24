@@ -46,10 +46,17 @@
 /// interchanges, on plain, weak and dominant entries, on columns whose
 /// largest entries tie, and on a pivot under the singularity floor.
 ///
+/// Both values of runtime_indices leave these bits: every call is made
+/// with the rows reached by tests and by their index. The substitutions
+/// run on the factors of a refused matrix, as ArrowheadLUpp runs them,
+/// leave the same values under both.
+///
 /// The suite covers both layouts, both schedules, a relative pivot
 /// threshold, tiles of the dimension and larger ones, float and double,
-/// entries that make every pivot weak and rows that stay in place. Two
-/// compile-time certificates solve one system whose rows are interchanged.
+/// entries that make every pivot weak and rows that stay in place.
+/// Compile-time certificates, under both row interchanges and both values
+/// of runtime_indices, solve one system whose rows are interchanged, then
+/// factor it and substitute under three residencies.
 
 #include <algorithm>
 #include <cstddef>
@@ -59,18 +66,22 @@
 
 #include <tdls/tdls.hpp>
 
+#include "entry_runner.hpp"
 #include "generators.hpp"
 #include "harness.hpp"
 
 namespace {
 
-/// \brief Columns of the solves with several right-hand sides.
-constexpr int W = 3;
-
-/// \brief Canonical columns of a system of N unknowns: the last ones.
-/// \tparam N dimension
-template<int N>
-constexpr int canonical_columns = N < W ? N : W;
+using tdls_tests::canonical_columns;
+using tdls_tests::columns;
+using tdls_tests::entries;
+using tdls_tests::Entry;
+using tdls_tests::Outcome;
+using tdls_tests::run_dynamic;
+using tdls_tests::run_static;
+using tdls_tests::same;
+using tdls_tests::same_values;
+using tdls_tests::W;
 
 /// \brief Configuration of a case: one tile, logical row interchanges.
 /// \tparam T scalar type
@@ -99,300 +110,14 @@ constexpr tdls::TiledLUppConfig<T> physical(tdls::TiledLUppConfig<T> config) {
     return config;
 }
 
-/// \brief Element strides of the operands in memory: matrix, pivots,
-/// right-hand sides. A caller-local operand is contiguous.
-constexpr int matrix_stride = 2;
-constexpr int pivot_stride  = 2;
-constexpr int rhs_stride    = 3;
-
-/// \brief Stride between two columns of right-hand sides in memory.
-/// \tparam N dimension
-template<int N>
-constexpr std::size_t column_stride = static_cast<std::size_t>(rhs_stride) * N + 2;
-
-/// \brief Entry points. The first five factor the matrix; the others run
-/// after factorize, on its factors.
-enum class Entry {
-    solve,
-    solve_inplace,
-    solve_multirhs,
-    solve_inplace_multirhs,
-    factorize_fused, ///< factorize with the first stage of the substitution
-    substitute,
-    substitute_inplace,
-    substitute_multirhs,
-    substitute_inplace_multirhs,
-    substitute_canonical,
-    substitute_canonical_multirhs,
-    two_stages ///< forward_inplace_multirhs then backward_inplace_multirhs
-};
-
-/// \brief Every entry point.
-constexpr Entry entries[] = {Entry::solve,
-                             Entry::solve_inplace,
-                             Entry::solve_multirhs,
-                             Entry::solve_inplace_multirhs,
-                             Entry::factorize_fused,
-                             Entry::substitute,
-                             Entry::substitute_inplace,
-                             Entry::substitute_multirhs,
-                             Entry::substitute_inplace_multirhs,
-                             Entry::substitute_canonical,
-                             Entry::substitute_canonical_multirhs,
-                             Entry::two_stages};
-
-/// \brief Whether an entry point reads its right-hand sides from the
-/// solution array.
-/// \param[in] entry entry point
-/// \return true for the entry points that solve in place
-constexpr bool in_place(const Entry entry) {
-    return entry == Entry::solve_inplace || entry == Entry::solve_inplace_multirhs ||
-           entry == Entry::factorize_fused || entry == Entry::substitute_inplace ||
-           entry == Entry::substitute_inplace_multirhs || entry == Entry::two_stages;
-}
-
-/// \brief Columns that an entry point writes.
-/// \tparam N dimension
-/// \param[in] entry entry point
-/// \return the number of columns of its solution
-template<int N>
-constexpr int columns(const Entry entry) {
-    switch (entry) {
-    case Entry::solve_multirhs:
-    case Entry::solve_inplace_multirhs:
-    case Entry::substitute_multirhs:
-    case Entry::substitute_inplace_multirhs:
-    case Entry::two_stages:
-        return W;
-    case Entry::substitute_canonical_multirhs:
-        return canonical_columns<N>;
-    default:
-        return 1;
-    }
-}
-
-/// \brief What one call leaves.
+/// \brief The same configuration with the rows reached by their index.
 /// \tparam T scalar type
-/// \tparam N dimension
-template<typename T, int N>
-struct Outcome {
-    bool ok = false; ///< verdict
-    int oot = -1;    ///< out-of-tile count
-    int piv[N]{};    ///< pivot array
-    T A[N * N]{};    ///< factors
-    T x[W * N]{};    ///< solutions
-};
-
-/// \brief Calls one entry point of the compile-time solver on a copy of a
-/// system. A caller-local operand is contiguous, an operand in memory
-/// strided. The solution array starts from the right-hand sides on the
-/// entry points that solve in place, from zeros on the others.
-/// \tparam T               scalar type
-/// \tparam N               dimension
-/// \tparam Config          configuration
-/// \tparam internal_rhs    residency of the right-hand sides
-/// \tparam internal_piv    residency of the pivots
-/// \tparam internal_matrix residency of the matrix
-/// \tparam pass_width      columns per pass of the solves with several
-///         right-hand sides
-/// \param[in] entry entry point
-/// \param[in] A0    matrix
-/// \param[in] b0    W right-hand sides, column after column
-/// \return what the call leaves
-template<typename T, int N, tdls::TiledLUppConfig<T> Config, bool internal_rhs, bool internal_piv,
-         bool internal_matrix, int pass_width>
-Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0) {
-    using Solver             = tdls::TiledLUppSolverStatic<T, N, Config>;
-    constexpr int sa         = internal_matrix ? 1 : matrix_stride;
-    constexpr int sp         = internal_piv ? 1 : pivot_stride;
-    constexpr int sr         = internal_rhs ? 1 : rhs_stride;
-    constexpr std::size_t sc = internal_rhs ? static_cast<std::size_t>(N) : column_stride<N>;
-    constexpr int WC         = canonical_columns<N>;
-    T A[N * N * matrix_stride]{};
-    int piv[N * pivot_stride];
-    // Every pivot entry starts from the last row: a valid index, wrong
-    // wherever the solver would fail to write it.
-    std::fill_n(piv, N * pivot_stride, N - 1);
-    T b[W * column_stride<N>]{};
-    T x[W * column_stride<N>]{};
-    for (int k = 0; k < N * N; ++k)
-        A[k * sa] = A0[k];
-    for (int c = 0; c < W; ++c)
-        for (int i = 0; i < N; ++i) {
-            b[c * sc + i * sr] = b0[c * N + i];
-            if (in_place(entry)) x[c * sc + i * sr] = b0[c * N + i];
-        }
-    Outcome<T, N> out;
-    switch (entry) {
-    case Entry::solve:
-        out.ok = Solver::template solve<internal_rhs, internal_piv, internal_matrix>(
-            A, sa, piv, sp, b, x, sr, out.oot);
-        break;
-    case Entry::solve_inplace:
-        out.ok = Solver::template solve_inplace<internal_rhs, internal_piv, internal_matrix>(
-            A, sa, piv, sp, x, sr, out.oot);
-        break;
-    case Entry::solve_multirhs:
-        out.ok = Solver::template solve_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                 pass_width>(A, sa, piv, sp, b, x, sr, sc, out.oot);
-        break;
-    case Entry::solve_inplace_multirhs:
-        out.ok =
-            Solver::template solve_inplace_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                    pass_width>(A, sa, piv, sp, x, sr, sc, out.oot);
-        break;
-    case Entry::factorize_fused:
-        out.ok =
-            Solver::template factorize<internal_piv, internal_matrix, true, true, internal_rhs>(
-                A, sa, piv, sp, out.oot, x, sr);
-        break;
-    default:
-        out.ok = Solver::template factorize<internal_piv, internal_matrix>(A, sa, piv, sp, out.oot);
-        break;
-    }
-    if (out.ok) {
-        switch (entry) {
-        case Entry::substitute:
-            Solver::template substitute<internal_rhs, internal_piv, internal_matrix>(A, sa, piv, sp,
-                                                                                     b, x, sr);
-            break;
-        case Entry::substitute_inplace:
-            Solver::template substitute_inplace<internal_rhs, internal_piv, internal_matrix>(
-                A, sa, piv, sp, x, sr);
-            break;
-        case Entry::substitute_multirhs:
-            Solver::template substitute_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                 pass_width>(A, sa, piv, sp, b, x, sr, sc);
-            break;
-        case Entry::substitute_inplace_multirhs:
-            Solver::template substitute_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                         internal_matrix, pass_width>(
-                A, sa, piv, sp, x, sr, sc);
-            break;
-        case Entry::substitute_canonical:
-            Solver::template substitute_canonical<internal_rhs, internal_piv, internal_matrix>(
-                A, sa, piv, sp, N - 1, x, sr);
-            break;
-        case Entry::substitute_canonical_multirhs:
-            Solver::template substitute_canonical_multirhs<WC, internal_rhs, internal_piv,
-                                                           internal_matrix, pass_width>(
-                A, sa, piv, sp, N - WC, x, sr, sc);
-            break;
-        case Entry::two_stages:
-            Solver::template forward_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                      internal_matrix, pass_width>(A, sa, piv, sp,
-                                                                                   x, sr, sc);
-            Solver::template backward_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                       internal_matrix, pass_width>(A, sa, piv, sp,
-                                                                                    x, sr, sc);
-            break;
-        default:
-            break;
-        }
-    }
-    for (int k = 0; k < N * N; ++k)
-        out.A[k] = A[k * sa];
-    for (int i = 0; i < N; ++i)
-        out.piv[i] = piv[i * sp];
-    for (int c = 0; c < W; ++c)
-        for (int i = 0; i < N; ++i)
-            out.x[c * N + i] = x[c * sc + i * sr];
-    return out;
-}
-
-/// \brief Calls the same entry point of the run-time solver, every
-/// operand contiguous.
-/// \tparam T          scalar type
-/// \tparam N          dimension
-/// \tparam Config     configuration
-/// \tparam pass_width columns per pass of the solves with several
-///         right-hand sides
-/// \param[in] entry entry point
-/// \param[in] A0    matrix
-/// \param[in] b0    W right-hand sides, column after column
-/// \return what the call leaves
-template<typename T, int N, tdls::TiledLUppConfig<T> Config, int pass_width>
-Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b0) {
-    using Solver     = tdls::TiledLUppSolverDynamic<T, Config>;
-    constexpr int WC = canonical_columns<N>;
-    Outcome<T, N> out;
-    T b[W * N];
-    std::fill_n(out.piv, N, N - 1); // as in run_static
-    std::copy_n(A0, N * N, out.A);
-    std::copy_n(b0, W * N, b);
-    if (in_place(entry)) std::copy_n(b0, W * N, out.x);
-    T* const A   = out.A;
-    int* const p = out.piv;
-    T* const x   = out.x;
-    switch (entry) {
-    case Entry::solve:
-        out.ok = Solver::solve(N, A, 1, p, 1, b, x, 1, out.oot);
-        break;
-    case Entry::solve_inplace:
-        out.ok = Solver::solve_inplace(N, A, 1, p, 1, x, 1, out.oot);
-        break;
-    case Entry::solve_multirhs:
-        out.ok = Solver::template solve_multirhs<pass_width>(N, W, A, 1, p, 1, b, x, 1, N, out.oot);
-        break;
-    case Entry::solve_inplace_multirhs:
-        out.ok =
-            Solver::template solve_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N, out.oot);
-        break;
-    case Entry::factorize_fused:
-        out.ok = Solver::template factorize<true, true>(N, A, 1, p, 1, out.oot, x, 1);
-        break;
-    default:
-        out.ok = Solver::factorize(N, A, 1, p, 1, out.oot);
-        break;
-    }
-    if (out.ok) {
-        switch (entry) {
-        case Entry::substitute:
-            Solver::substitute(N, A, 1, p, 1, b, x, 1);
-            break;
-        case Entry::substitute_inplace:
-            Solver::substitute_inplace(N, A, 1, p, 1, x, 1);
-            break;
-        case Entry::substitute_multirhs:
-            Solver::template substitute_multirhs<pass_width>(N, W, A, 1, p, 1, b, x, 1, N);
-            break;
-        case Entry::substitute_inplace_multirhs:
-            Solver::template substitute_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
-            break;
-        case Entry::substitute_canonical:
-            Solver::substitute_canonical(N, A, 1, p, 1, N - 1, x, 1);
-            break;
-        case Entry::substitute_canonical_multirhs:
-            Solver::template substitute_canonical_multirhs<pass_width>(N, WC, A, 1, p, 1, N - WC, x,
-                                                                       1, N);
-            break;
-        case Entry::two_stages:
-            Solver::template forward_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
-            Solver::template backward_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
-            break;
-        default:
-            break;
-        }
-    }
-    return out;
-}
-
-/// \brief Checks that the two solvers left the same bits, after a
-/// refused solve too.
-/// \tparam T scalar type
-/// \tparam N dimension
-/// \param[in] kernel  outcome of the compile-time solver
-/// \param[in] runtime outcome of the run-time solver
-/// \param[in] width   columns of the solution to compare
-/// \return whether both calls solved the system
-template<typename T, int N>
-bool same(const Outcome<T, N>& kernel, const Outcome<T, N>& runtime, const int width) {
-    TDLS_CHECK(kernel.ok == runtime.ok);
-    TDLS_CHECK(kernel.oot == runtime.oot);
-    TDLS_CHECK_BITWISE(kernel.piv, runtime.piv, static_cast<std::size_t>(N));
-    TDLS_CHECK_BITWISE(kernel.A, runtime.A, static_cast<std::size_t>(N) * N);
-    TDLS_CHECK_BITWISE(kernel.x, runtime.x, static_cast<std::size_t>(width) * N);
-    return kernel.ok && runtime.ok;
+/// \param[in] config configuration
+/// \return the configuration under runtime_indices = Indexed
+template<typename T>
+constexpr tdls::TiledLUppConfig<T> indexed(tdls::TiledLUppConfig<T> config) {
+    config.runtime_indices = tdls::CodegenPolicy::Indexed;
+    return config;
 }
 
 /// \brief Checks that the two row interchanges agree on one call: the
@@ -426,7 +151,8 @@ bool agree(const Outcome<T, N>& logical, const Outcome<T, N>& physical, const in
 
 /// \brief Runs every entry point on every system of a batch, under both
 /// row interchanges and one residency: each call against the run-time
-/// solver, then the two row interchanges against each other.
+/// solver, under both values of runtime_indices, then the two row
+/// interchanges against each other.
 /// \tparam T               scalar type
 /// \tparam N               dimension
 /// \tparam Config          configuration (logical row interchanges)
@@ -460,10 +186,16 @@ int compare(const tdls_tests::SystemBatch<T>& batch, int& moved) {
             const auto swapped =
                 run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, pass_width>(
                     entry, A0, b);
-            const bool ok_logical =
-                same(logical, run_dynamic<T, N, Config, pass_width>(entry, A0, b), width);
-            const bool ok_physical =
-                same(swapped, run_dynamic<T, N, Physical, pass_width>(entry, A0, b), width);
+            const auto runtime_logical  = run_dynamic<T, N, Config, pass_width>(entry, A0, b);
+            const auto runtime_physical = run_dynamic<T, N, Physical, pass_width>(entry, A0, b);
+            const bool ok_logical       = same(logical, runtime_logical, width);
+            const bool ok_physical      = same(swapped, runtime_physical, width);
+            (void)same(run_static<T, N, indexed(Config), internal_rhs, internal_piv,
+                                  internal_matrix, pass_width>(entry, A0, b),
+                       runtime_logical, width);
+            (void)same(run_static<T, N, indexed(Physical), internal_rhs, internal_piv,
+                                  internal_matrix, pass_width>(entry, A0, b),
+                       runtime_physical, width);
             TDLS_CHECK(ok_logical == ok_physical);
             solved = solved && ok_logical && ok_physical;
             if (ok_logical && ok_physical) row_moved = agree(logical, swapped, width) || row_moved;
@@ -570,11 +302,41 @@ void singular_case(const std::uint64_t seed) {
             const auto swapped =
                 run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, 2>(
                     entry, batch.matrix(s), b);
-            (void)same(logical, run_dynamic<T, N, Config, 2>(entry, batch.matrix(s), b), width);
-            (void)same(swapped, run_dynamic<T, N, Physical, 2>(entry, batch.matrix(s), b), width);
+            const auto runtime_logical  = run_dynamic<T, N, Config, 2>(entry, batch.matrix(s), b);
+            const auto runtime_physical = run_dynamic<T, N, Physical, 2>(entry, batch.matrix(s), b);
+            (void)same(logical, runtime_logical, width);
+            (void)same(swapped, runtime_physical, width);
+            (void)same(
+                run_static<T, N, indexed(Config), internal_rhs, internal_piv, internal_matrix, 2>(
+                    entry, batch.matrix(s), b),
+                runtime_logical, width);
+            (void)same(
+                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix, 2>(
+                    entry, batch.matrix(s), b),
+                runtime_physical, width);
             TDLS_CHECK(logical.ok == swapped.ok);
             if (s % 3 != 2) TDLS_CHECK(!logical.ok);
             refused += logical.ok ? 0 : 1;
+        }
+        // The substitutions run on the factors of a refused matrix, as
+        // ArrowheadLUpp runs them: the same values under both values of
+        // runtime_indices.
+        for (const Entry entry :
+             {Entry::substitute, Entry::substitute_inplace, Entry::substitute_multirhs,
+              Entry::substitute_inplace_multirhs, Entry::substitute_canonical, Entry::two_stages}) {
+            const int width = columns<N>(entry);
+            same_values(
+                run_static<T, N, Config, internal_rhs, internal_piv, internal_matrix, 2, true>(
+                    entry, batch.matrix(s), b),
+                run_static<T, N, indexed(Config), internal_rhs, internal_piv, internal_matrix, 2,
+                           true>(entry, batch.matrix(s), b),
+                width);
+            same_values(
+                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, 2, true>(
+                    entry, batch.matrix(s), b),
+                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix, 2,
+                           true>(entry, batch.matrix(s), b),
+                width);
         }
     }
     // Floor: the zero columns and the null matrices, on six entry points.
@@ -671,12 +433,20 @@ void tiled_case(const std::uint64_t seed) {
              {&plain, &weak, &std::as_const(dominant)}) {
             TDLS_CHECK((as_leading_tile<T, N, Config>(batch->matrix(s), batch->rhs(s))));
             TDLS_CHECK((as_leading_tile<T, N, Physical>(batch->matrix(s), batch->rhs(s))));
+            TDLS_CHECK((as_leading_tile<T, N, indexed(Config)>(batch->matrix(s), batch->rhs(s))));
+            TDLS_CHECK((as_leading_tile<T, N, indexed(Physical)>(batch->matrix(s), batch->rhs(s))));
         }
         const bool logical = as_leading_tile<T, N, Config>(ties.matrix(s), ties.rhs(s));
         TDLS_CHECK((as_leading_tile<T, N, Physical>(ties.matrix(s), ties.rhs(s))) == logical);
+        TDLS_CHECK((as_leading_tile<T, N, indexed(Config)>(ties.matrix(s), ties.rhs(s))) ==
+                   logical);
+        TDLS_CHECK((as_leading_tile<T, N, indexed(Physical)>(ties.matrix(s), ties.rhs(s))) ==
+                   logical);
         solved_ties += logical ? 1 : 0;
         TDLS_CHECK(!(as_leading_tile<T, N, Config>(floored.matrix(s), floored.rhs(s))));
         TDLS_CHECK(!(as_leading_tile<T, N, Physical>(floored.matrix(s), floored.rhs(s))));
+        TDLS_CHECK(!(as_leading_tile<T, N, indexed(Config)>(floored.matrix(s), floored.rhs(s))));
+        TDLS_CHECK(!(as_leading_tile<T, N, indexed(Physical)>(floored.matrix(s), floored.rhs(s))));
     }
     // Floors: ties in the first column of a quarter of the matrices of
     // more than one unknown, and half of these matrices solved.
@@ -687,25 +457,87 @@ void tiled_case(const std::uint64_t seed) {
 /// \brief Compile-time certificate: a caller-local system whose first two
 /// rows are interchanged, every division exact.
 /// \tparam interchange row interchanges
+/// \tparam indices     value of runtime_indices
 /// \return whether the solve gave the exact solution and pivot array
-template<tdls::RowInterchange interchange>
+template<tdls::RowInterchange interchange, tdls::CodegenPolicy indices>
 constexpr bool solved_at_compile_time() {
-    constexpr auto base =
+    constexpr auto logical =
         one_tile<double>(4, tdls::Schedule::RightLooking, tdls::MatrixLayout::RowMajor);
     constexpr bool swaps = interchange == tdls::RowInterchange::Physical;
-    using Solver         = tdls::TiledLUppSolverStatic<double, 3, swaps ? physical(base) : base>;
-    double A[9]          = {0.0, 2.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 8.0};
-    const double b[3]    = {2.0, 4.0, 8.0};
-    double x[3]          = {};
-    int piv[3]           = {};
-    const bool ok        = Solver::template solve<true, true, true>(A, 1, piv, 1, b, x, 1);
+    constexpr auto base  = swaps ? physical(logical) : logical;
+    using Solver =
+        tdls::TiledLUppSolverStatic<double, 3,
+                                    indices == tdls::CodegenPolicy::Indexed ? indexed(base) : base>;
+    double A[9]       = {0.0, 2.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 8.0};
+    const double b[3] = {2.0, 4.0, 8.0};
+    double x[3]       = {};
+    int piv[3]        = {};
+    const bool ok     = Solver::template solve<true, true, true>(A, 1, piv, 1, b, x, 1);
     // Rows 0 and 1 exchanged: the permutation (1, 0, 2), or the
     // interchanges (1, 1, 2).
     return ok && x[0] == 1.0 && x[1] == 1.0 && x[2] == 1.0 && piv[0] == 1 &&
            piv[1] == (swaps ? 1 : 0) && piv[2] == 2;
 }
-static_assert(solved_at_compile_time<tdls::RowInterchange::Logical>());
-static_assert(solved_at_compile_time<tdls::RowInterchange::Physical>());
+static_assert(solved_at_compile_time<tdls::RowInterchange::Logical, tdls::CodegenPolicy::Tested>());
+static_assert(
+    solved_at_compile_time<tdls::RowInterchange::Physical, tdls::CodegenPolicy::Tested>());
+static_assert(
+    solved_at_compile_time<tdls::RowInterchange::Logical, tdls::CodegenPolicy::Indexed>());
+static_assert(
+    solved_at_compile_time<tdls::RowInterchange::Physical, tdls::CodegenPolicy::Indexed>());
+
+/// \brief Compile-time certificate of the stored factors: the same system
+/// factored, then solved by a substitution out of place and by one in
+/// place, under a residency. The pivot array starts uninitialized: an
+/// entry read before the solver wrote it fails the compilation.
+/// \tparam interchange     row interchanges
+/// \tparam indices         value of runtime_indices
+/// \tparam internal_rhs    residency of the right-hand sides
+/// \tparam internal_matrix residency of the matrix and of the pivots
+/// \return whether both substitutions gave the exact solution
+template<tdls::RowInterchange interchange, tdls::CodegenPolicy indices, bool internal_rhs,
+         bool internal_matrix>
+constexpr bool substituted_at_compile_time() {
+    constexpr auto logical =
+        one_tile<double>(4, tdls::Schedule::RightLooking, tdls::MatrixLayout::RowMajor);
+    constexpr auto base =
+        interchange == tdls::RowInterchange::Physical ? physical(logical) : logical;
+    using Solver =
+        tdls::TiledLUppSolverStatic<double, 3,
+                                    indices == tdls::CodegenPolicy::Indexed ? indexed(base) : base>;
+    double A[9]       = {0.0, 2.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 8.0};
+    const double b[3] = {2.0, 4.0, 8.0};
+    double x[3]       = {};
+    double y[3]       = {2.0, 4.0, 8.0};
+    int piv[3];
+    int oot       = 0;
+    const bool ok = Solver::template factorize<internal_matrix, internal_matrix>(A, 1, piv, 1, oot);
+    Solver::template substitute<internal_rhs, internal_matrix, internal_matrix>(A, 1, piv, 1, b, x,
+                                                                                1);
+    Solver::template substitute_inplace<internal_rhs, internal_matrix, internal_matrix>(A, 1, piv,
+                                                                                        1, y, 1);
+    return ok && x[0] == 1.0 && x[1] == 1.0 && x[2] == 1.0 && y[0] == 1.0 && y[1] == 1.0 &&
+           y[2] == 1.0;
+}
+/// \brief The certificates of the stored factors of one row interchange
+/// under one value of runtime_indices: the matrix in memory with the
+/// right-hand sides caller-local then in memory, and every operand
+/// caller-local.
+/// \tparam interchange row interchanges
+/// \tparam indices     value of runtime_indices
+template<tdls::RowInterchange interchange, tdls::CodegenPolicy indices>
+constexpr bool substituted_under_every_residency =
+    substituted_at_compile_time<interchange, indices, true, false>() &&
+    substituted_at_compile_time<interchange, indices, false, false>() &&
+    substituted_at_compile_time<interchange, indices, true, true>();
+static_assert(
+    substituted_under_every_residency<tdls::RowInterchange::Logical, tdls::CodegenPolicy::Tested>);
+static_assert(
+    substituted_under_every_residency<tdls::RowInterchange::Physical, tdls::CodegenPolicy::Tested>);
+static_assert(
+    substituted_under_every_residency<tdls::RowInterchange::Logical, tdls::CodegenPolicy::Indexed>);
+static_assert(substituted_under_every_residency<tdls::RowInterchange::Physical,
+                                                tdls::CodegenPolicy::Indexed>);
 
 using tdls::MatrixLayout;
 using tdls::Schedule;

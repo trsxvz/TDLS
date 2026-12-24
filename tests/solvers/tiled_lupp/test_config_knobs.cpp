@@ -8,7 +8,8 @@
 ///
 /// Each compile-time knob is checked through its observable contract:
 /// unroll_loops never changes any value (bitwise equivalence of both
-/// settings); oot_first_acceptable changes which acceptable pivot wins
+/// settings), and neither does runtime_indices, with and without
+/// unrolled loops; oot_first_acceptable changes which acceptable pivot wins
 /// but keeps both settings anchored on the backward error;
 /// relative_pivot_threshold keeps the row in place in the tile, never a
 /// pivot below oot_pivot_threshold, and keeps both 1 and the default
@@ -40,6 +41,15 @@ constexpr auto codegen_config = tdls::TiledLUppConfig<T>{.tile_size        = til
                                                          .schedule         = Schedule,
                                                          .unroll_loops     = Unroll,
                                                          .inline_functions = Inline};
+
+/// \brief Configuration of the cases of runtime_indices: the knob, the
+/// row interchanges and unroll_loops.
+template<int tile_size, tdls::RowInterchange Interchange, tdls::CodegenPolicy Unroll,
+         tdls::CodegenPolicy Indices>
+constexpr auto indices_config = tdls::TiledLUppConfig<double>{.tile_size       = tile_size,
+                                                              .row_interchange = Interchange,
+                                                              .unroll_loops    = Unroll,
+                                                              .runtime_indices = Indices};
 
 /// \brief Configuration restoring the full-panel out-of-tile scan.
 template<typename T, int tile_size>
@@ -130,6 +140,59 @@ void codegen_case(const int count, const double bound, const std::uint64_t seed)
     TDLS_CHECK(solved == count);
 }
 
+/// \brief Checks that runtime_indices = Indexed reproduces Tested bitwise
+/// under a value of unroll_loops, with every operand caller-local then
+/// every operand in memory: the knob changes how an element is reached,
+/// never a value.
+/// \tparam N           system dimension
+/// \tparam tile_size   tile size
+/// \tparam Interchange row interchanges
+/// \tparam Unroll      value of unroll_loops of both configurations
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<int N, int tile_size, tdls::RowInterchange Interchange, tdls::CodegenPolicy Unroll>
+void indices_case(const int count, const std::uint64_t seed) {
+    using Tested = tdls::TiledLUppSolverStatic<
+        double, N, indices_config<tile_size, Interchange, Unroll, tdls::CodegenPolicy::Tested>>;
+    using Indexed = tdls::TiledLUppSolverStatic<
+        double, N, indices_config<tile_size, Interchange, Unroll, tdls::CodegenPolicy::Indexed>>;
+    const auto batch = tdls_tests::make_batch<double>(N, count, seed, 0.5);
+    int solved       = 0;
+    for (int s = 0; s < count; ++s) {
+        // Every operand caller-local, then every operand in memory.
+        double A_t[N * N], A_i[N * N], x_t[N], x_i[N], b[N];
+        int piv_t[N], piv_i[N];
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_t);
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, A_i);
+        std::copy(batch.rhs(s), batch.rhs(s) + N, b);
+        const bool ok_t = Tested::template solve<true, true, true>(A_t, 1, piv_t, 1, b, x_t, 1);
+        const bool ok_i = Indexed::template solve<true, true, true>(A_i, 1, piv_i, 1, b, x_i, 1);
+        TDLS_CHECK(ok_t == ok_i);
+        std::vector<double> M_t(batch.matrix(s), batch.matrix(s) + N * N), M_i(M_t);
+        std::vector<double> y_t(N), y_i(N);
+        std::vector<int> q_t(N), q_i(N);
+        const bool mem_t = Tested::template solve<false, false, false>(M_t.data(), 1, q_t.data(), 1,
+                                                                       batch.rhs(s), y_t.data(), 1);
+        const bool mem_i = Indexed::template solve<false, false, false>(
+            M_i.data(), 1, q_i.data(), 1, batch.rhs(s), y_i.data(), 1);
+        TDLS_CHECK(mem_t == mem_i);
+        TDLS_CHECK(ok_t == mem_t);
+        if (!ok_t || !mem_t) continue;
+        ++solved;
+        TDLS_CHECK_BITWISE(A_t, A_i, static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv_t, piv_i, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x_t, x_i, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(M_t.data(), M_i.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(q_t.data(), q_i.data(), static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(y_t.data(), y_i.data(), static_cast<std::size_t>(N));
+        // The residency changes no value either.
+        TDLS_CHECK_BITWISE(A_t, M_t.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(x_t, y_t.data(), static_cast<std::size_t>(N));
+    }
+    // Floor: every generated system must have been solved.
+    TDLS_CHECK(solved == count);
+}
+
 } // namespace
 
 TDLS_TEST_CASE(
@@ -171,6 +234,25 @@ TDLS_TEST_CASE(
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-and-inline_functions-forbidden-is-bitwise/N=12") {
     codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden,
                  tdls::CodegenPolicy::Forbidden>(200, 0.5, 190900);
+}
+
+TDLS_TEST_CASE("tiledlupp/config/runtime_indices-indexed-is-bitwise/one-tile") {
+    using tdls::CodegenPolicy;
+    using tdls::RowInterchange;
+    indices_case<7, 7, RowInterchange::Logical, CodegenPolicy::Forced>(100, 191000);
+    indices_case<7, 7, RowInterchange::Physical, CodegenPolicy::Forced>(100, 191100);
+    indices_case<6, 8, RowInterchange::Logical, CodegenPolicy::CompilerChoice>(100, 191200);
+    indices_case<6, 8, RowInterchange::Physical, CodegenPolicy::CompilerChoice>(100, 191300);
+    indices_case<7, 7, RowInterchange::Logical, CodegenPolicy::Forbidden>(100, 191400);
+    indices_case<7, 7, RowInterchange::Physical, CodegenPolicy::Forbidden>(100, 191500);
+}
+TDLS_TEST_CASE("tiledlupp/config/runtime_indices-indexed-is-bitwise/several-tiles") {
+    using tdls::CodegenPolicy;
+    using tdls::RowInterchange;
+    indices_case<12, 3, RowInterchange::Logical, CodegenPolicy::Forced>(100, 191600);
+    indices_case<12, 3, RowInterchange::Physical, CodegenPolicy::Forced>(100, 191700);
+    indices_case<11, 4, RowInterchange::Logical, CodegenPolicy::CompilerChoice>(100, 191800);
+    indices_case<11, 4, RowInterchange::Physical, CodegenPolicy::Forbidden>(100, 191900);
 }
 
 TDLS_TEST_CASE("tiledlupp/config/oot_first_acceptable-both-anchored/N=25,tile_size=5,stress") {

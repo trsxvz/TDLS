@@ -41,13 +41,17 @@ constexpr int N = 12;
 /// \tparam interchange row interchanges
 /// \tparam tile        tile size
 /// \tparam schedule    schedule
+/// \tparam indices     runtime_indices
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
-template<tdls::RowInterchange interchange, int tile, tdls::Schedule schedule>
+template<tdls::RowInterchange interchange, int tile, tdls::Schedule schedule,
+         tdls::CodegenPolicy indices = tdls::CodegenPolicy::Tested>
 void check_config(const double* A0, const double* b0, const bool solvable) {
-    constexpr auto config = tdls::TiledLUppConfig<double>{
-        .tile_size = tile, .schedule = schedule, .row_interchange = interchange};
+    constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size       = tile,
+                                                          .schedule        = schedule,
+                                                          .row_interchange = interchange,
+                                                          .runtime_indices = indices};
     std::vector<double> A(N * N), x(N);
     std::vector<int> piv(N);
 
@@ -67,7 +71,8 @@ void check_config(const double* A0, const double* b0, const bool solvable) {
 /// the reference, on one contiguous system and checks that every verdict
 /// matches the expectation: tiles of 3 (four full tiles) and of 5 (a
 /// partial last tile) under both schedules, a single tile, each under
-/// both row interchanges.
+/// both row interchanges, the single tile under both values of
+/// runtime_indices, which the local arrays of its kernel follow.
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
@@ -86,6 +91,8 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
     check_config<physical, 5, right>(A0, b0, solvable);
     check_config<physical, 5, left>(A0, b0, solvable);
     check_config<physical, N, right>(A0, b0, solvable);
+    check_config<logical, N, right, tdls::CodegenPolicy::Indexed>(A0, b0, solvable);
+    check_config<physical, N, right, tdls::CodegenPolicy::Indexed>(A0, b0, solvable);
 
     std::vector<double> A(A0, A0 + N * N), xr(N);
     std::vector<int> piv(N);
@@ -107,9 +114,11 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
 /// \tparam lapack      relative_pivot_threshold of 1, the pivot choice of
 ///                     LAPACK, instead of the default
 /// \tparam first       oot_first_acceptable
+/// \tparam indices     runtime_indices
 /// \param[in] seed generator seed
 template<typename T, tdls::RowInterchange interchange, int tile, tdls::Schedule schedule,
-         tdls::MatrixLayout layout, bool lapack, bool first>
+         tdls::MatrixLayout layout, bool lapack, bool first,
+         tdls::CodegenPolicy indices = tdls::CodegenPolicy::Tested>
 void check_nan_knobs(const std::uint64_t seed) {
     constexpr int n       = 7;
     constexpr auto config = [] {
@@ -119,6 +128,7 @@ void check_nan_knobs(const std::uint64_t seed) {
         c.row_interchange      = interchange;
         c.layout               = layout;
         c.oot_first_acceptable = first;
+        c.runtime_indices      = indices;
         if (lapack) c.relative_pivot_threshold = T(1);
         return c;
     }();
@@ -252,6 +262,13 @@ TDLS_TEST_CASE("tiledlupp/singular/nan-under-the-other-knobs") {
     check_nan_knobs<double, physical, 7, left, row, false, true>(180990);
     check_nan_knobs<double, logical, 7, left, col, false, true>(181000);
     check_nan_knobs<double, physical, 7, left, col, true, false>(181010);
+    // runtime_indices = Indexed: the caller-local vectors on several tiles,
+    // the local arrays of the kernel on a single tile.
+    constexpr auto indexed = tdls::CodegenPolicy::Indexed;
+    check_nan_knobs<float, logical, 3, right, row, false, true, indexed>(181020);
+    check_nan_knobs<float, physical, 3, left, col, true, false, indexed>(181030);
+    check_nan_knobs<double, logical, 7, left, row, true, false, indexed>(181040);
+    check_nan_knobs<double, physical, 7, left, col, false, true, indexed>(181050);
 }
 
 TDLS_TEST_MAIN

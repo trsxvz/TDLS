@@ -79,6 +79,28 @@ constexpr tdls::CooperativeLUppConfig<T> physical(tdls::CooperativeLUppConfig<T>
     return config;
 }
 
+/// \brief The given configuration under runtime_indices = Indexed.
+/// \tparam T scalar type
+/// \param[in] config configuration
+/// \return the same configuration, the slot of the pivot row reached by
+///         its index
+template<typename T>
+constexpr tdls::CooperativeLUppConfig<T> indexed(tdls::CooperativeLUppConfig<T> config) {
+    config.runtime_indices = tdls::CodegenPolicy::Indexed;
+    return config;
+}
+
+/// \brief The given configuration under the pivot choice of LAPACK: the
+/// largest entry of a column wins, so that rows move.
+/// \tparam T scalar type
+/// \param[in] config configuration
+/// \return the same configuration, with a relative pivot threshold of 1
+template<typename T>
+constexpr tdls::CooperativeLUppConfig<T> lapack(tdls::CooperativeLUppConfig<T> config) {
+    config.relative_pivot_threshold = T(1);
+    return config;
+}
+
 /// \brief Normwise backward error |A0 x - b| / (|A0| |x| + |b|),
 /// accumulated in double and computable during constant evaluation.
 /// \tparam T  scalar type
@@ -528,6 +550,50 @@ constexpr bool interchange_certificate(const unsigned seed) {
 }
 
 // Internal storage: the scalar corner, even and odd dimensions.
+/// \brief Certificate: runtime_indices = Indexed against Tested under the
+/// physical row interchanges, where the knob acts, on one thread. The
+/// fused solve leaves the same pivots, factors and solution, bit for bit,
+/// and a row must move. Under the column-major layout the pivot row is
+/// copied with its entry of the right-hand side.
+/// \tparam N      system dimension
+/// \tparam Config configuration under runtime_indices = Tested (one thread
+///         per system, physical row interchanges)
+/// \param[in] seed generator seed
+/// \return true when both values leave the same bits
+template<int N, tdls::CooperativeLUppConfig<double> Config>
+constexpr bool indexed_certificate(const unsigned seed) {
+    using Tested  = tdls::CooperativeLUppSolverStatic<double, N, Config>;
+    using Indexed = tdls::CooperativeLUppSolverStatic<double, N, indexed(Config)>;
+    static_assert(Tested::threads_per_system == 1 &&
+                  Config.row_interchange == tdls::RowInterchange::Physical &&
+                  Config.runtime_indices == tdls::CodegenPolicy::Tested);
+    double At[N * N]                   = {};
+    double Ai[N * N]                   = {};
+    double b[N]                        = {};
+    double yt[N]                       = {};
+    double yi[N]                       = {};
+    int pt[N]                          = {};
+    int pi[N]                          = {};
+    double wt[Tested::workspace_size]  = {};
+    double wi[Indexed::workspace_size] = {};
+    fill_system<double, N>(seed, At, b);
+    for (int e = 0; e < N * N; ++e)
+        Ai[e] = At[e];
+    for (int i = 0; i < N; ++i)
+        yt[i] = yi[i] = b[i];
+    if (!Tested::template solve_inplace<true, true, true>(0, At, 1, pt, 1, yt, 1, wt)) return false;
+    if (!Indexed::template solve_inplace<true, true, true>(0, Ai, 1, pi, 1, yi, 1, wi))
+        return false;
+    bool moved = false;
+    for (int i = 0; i < N; ++i) {
+        if (pt[i] != pi[i] || yt[i] != yi[i]) return false;
+        moved = moved || pt[i] != i;
+    }
+    for (int e = 0; e < N * N; ++e)
+        if (At[e] != Ai[e]) return false;
+    return moved;
+}
+
 static_assert(solve_inplace_internal_certificate<double, 1>(201, 1e-9));
 static_assert(solve_inplace_internal_certificate<double, 4>(202, 1e-9));
 static_assert(solve_inplace_internal_certificate<double, 5>(203, 1e-9));
@@ -597,6 +663,16 @@ static_assert(interchange_certificate<5, threshold_config<double, 5>>(242));
 static_assert(solve_inplace_internal_certificate<double, 5, threshold_config<double, 5>>(243,
                                                                                          1e-9));
 static_assert(bridge_certificate<5, threshold_config<double, 5>>(244));
+// runtime_indices = Indexed under the physical row interchanges, where
+// the knob acts, with the pivot choice of LAPACK, which moves rows: the
+// entry points, the bridge with the logical interchanges, and the fused
+// solve against Tested under both layouts.
+static_assert(entry_points_certificate<5, lapack(indexed(physical_config<double, 5>))>(250));
+static_assert(interchange_certificate<5, lapack(indexed(sequential_config<double, 5>))>(252));
+static_assert(indexed_certificate<5, lapack(physical_config<double, 5>)>(253));
+static_assert(
+    indexed_certificate<5, lapack(physical(sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                                             tdls::MatrixLayout::ColMajor>))>(251));
 
 } // namespace
 
@@ -658,6 +734,12 @@ TDLS_TEST_CASE("cooperativelupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK(
         (solve_inplace_internal_certificate<double, 5, threshold_config<double, 5>>(243, 1e-9)));
     TDLS_CHECK((bridge_certificate<5, threshold_config<double, 5>>(244)));
+    TDLS_CHECK((entry_points_certificate<5, lapack(indexed(physical_config<double, 5>))>(250)));
+    TDLS_CHECK((interchange_certificate<5, lapack(indexed(sequential_config<double, 5>))>(252)));
+    TDLS_CHECK((indexed_certificate<5, lapack(physical_config<double, 5>)>(253)));
+    TDLS_CHECK((indexed_certificate<
+                5, lapack(physical(sequential_config<double, 5, tdls::CodegenPolicy::Forced,
+                                                     tdls::MatrixLayout::ColMajor>))>(251)));
 }
 
 TDLS_TEST_MAIN
