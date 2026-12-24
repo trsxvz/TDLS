@@ -1,0 +1,2 @@
+# The .inc files are C++: without this line, GitHub takes them for NASL.
+*.inc linguist-language=C++
