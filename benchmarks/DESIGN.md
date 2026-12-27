@@ -1,1223 +1,2783 @@
-# Benchmark harness: needs and structure
+# TDLS benchmark harness: what to build
 
-Status: draft, 2026-12-24. Nothing of the harness exists yet. This
-document states what the harness must do and proposes how to split it,
-before any code is written. Section 7 lists what is decided and what is
-still open.
+Author of the rules: Tristan Chenaille. Second edition, 2026-12-28.
 
-## 1. Purpose
+This document is for a session that starts with an empty context and
+builds the benchmark harness of TDLS (issue #8). It holds every rule in
+force. Nothing of the harness exists yet.
 
-The harness serves three issues:
+Contents:
 
-- #8, the harness itself: measure the solvers of TDLS and other
-  solvers, on pure solves and inside constitutive laws.
-- #7, the autotuner: it needs complete and trustworthy measurements,
-  so it waits for the harness.
-- #18, the stability and robustness benchmark: it shares the system
-  sets and the cells of the harness, with another metric.
+- 0. How to read this document
+- 1. Purpose and scope
+- 2. Vocabulary
+- 3. The library in one page
+- 4. The space of TiledLUpp
+- 5. Architecture
+- 6. The cell
+- 7. Systems
+- 8. The check
+- 9. Measuring: the protocol
+- 10. Measuring on CPU
+- 11. Measuring on GPU
+- 12. The probe, and what a run records
+- 13. Records
+- 14. Requests and queries
+- 15. Table of the settings
+- 16. Order of work
+- 17. Later, and out of scope
+- 18. Evidence
 
-The first target is TiledLUpp, the only family used in production.
-The autotuner is a consumer of the harness, not a part of it. The
-harness sweeps every axis. Which axes the autotuner takes as given, and
-which it chooses, is decided with the autotuner.
+## 0. How to read this document
+
+### 0.1 Where the rules come from
+
+Two sources, merged here:
+
+- The first design of the author, `benchmarks/deprecated_DESIGN.md` in
+  the repository. Its needs are numbered N1 to N98. It is deprecated:
+  this document replaces it.
+- His decisions of 2026-12-27, D1 to D56, in a register that he keeps
+  outside the repository and that is handed with this document. Each
+  one has his words where he wrote some, its evidence and the need that
+  it changes.
+
+Order of authority:
+
+1. The register wins over this document. If they differ, this document
+   is wrong: tell the author.
+2. This document wins over the deprecated design. A trace, handed with
+   the register, lists every need that changed and what changed it. A
+   difference that the trace does not list is a defect of this
+   document: tell the author.
+3. Nothing else is a rule. The measurement notes that section 18 names
+   are evidence, not rules. They are handed with this document and are
+   not in the repository.
+
+You can work from this document and the register alone. One part of
+the deprecated design is not copied here and stays good reading: its
+section 4, the idioms taken from other projects.
+
+### 0.2 The four marks
+
+- **[N12]**: a need of the design, in force as written here.
+- **[D9]**: a decision of the author of 2026-12-27.
+- **[W]**: a choice of the writer of this document. The author did not
+  decide it. Follow it by default. You may depart from it with a
+  reason: say so in your report.
+- **[free]**: you choose.
+
+A rule without a mark is a choice of the writer, as [W].
+
+A rule with two marks, such as [N75, D9], is a need that a decision
+changed. The text is the rule in force. A mark [D, W] is a decision
+that the writer completed: the register says what the author decided.
+
+### 0.3 When something is unclear or wrong
+
+- **[D6]** A change of a rule marked N or D is the author's. Ask him.
+  Do not decide alone, and do not read his silence as a yes.
+- Section 15 sorts the values in three tables: locked, set per build
+  tree, set per request. A locked value is a rule. The two other kinds
+  are yours to set. Record the value used.
+- If two rules of this document contradict each other, stop on that
+  point, report it, and go on elsewhere.
+- If a measurement contradicts a fact of section 18, the measurement
+  wins. Report it. Facts bind nobody.
+
+### 0.4 Rules of work that the author set
+
+- **[D54]** You work in the repository of TDLS, on the branch
+  `8-add-a-benchmark-harness`, which is based on `main`. The harness
+  lives in `benchmarks/`. Outside it you touch only what section 5.2
+  lists.
+- **[D54]** This document is `benchmarks/DESIGN.md`, the one file of
+  rules of the repository. `benchmarks/deprecated_DESIGN.md` is kept
+  for a while and is not a source of rules.
+- **[D54]** You commit nothing and you push nothing by yourself. You
+  prepare the changes in the working tree, and the author says when to
+  commit. A commit has a title only. Its author and its committer are
+  him. No co-author line and no mention of an AI, in commits, in pull
+  requests and in files.
+- Nothing is written to GitHub without his word: no push, no pull
+  request, no comment, no edit of an issue. Reading is allowed.
+- **[D53]** A build or a run starts with an estimate of its time
+  (section 14). Above one hour of machine time, show the estimate to
+  the author and wait for his go.
+- Code, comments and committed text are in English. Short sentences. No
+  em dash.
+- An author field holds "Tristan Chenaille".
+- The code is formatted with clang-format 22.
+- Code is built for the device that runs it, and is never run on
+  another architecture. `HSA_OVERRIDE_GFX_VERSION` is never set.
+- A conclusion never rests on one architecture, one compiler or one
+  version.
+- Notes on one machine (paths, versions installed, habits of a
+  workstation) stay in a file that is not committed.
+- The harness never chooses for the autotuner. It measures and records
+  [D7].
+- Nothing is written per architecture: a value is read on the machine,
+  or it is the same on every machine [D8].
+
+## 1. Purpose and scope
+
+- **[D1]** The harness makes the measurements that the autotuner (issue
+  #7) needs. An AI asks for cells, alone or in groups, has them built
+  and measured, reads the records and picks again. It explores a small
+  part of a space of millions of cells. The harness can also measure a
+  whole space, when that is wanted.
+- **[D3]** A selection goes from one cell to the whole space. The
+  harness forbids no size and never needs a complete space.
+- **[D7]** The harness measures and records. It does not choose, does
+  not judge and gives no verdict. The tools that read the records
+  conclude. What can be optional is optional: the harness is flexible
+  and modular.
+- **[D8]** Nothing depends on the name of an architecture. The backends
+  are treated alike. There is no hidden `#if` on the target. A choice
+  between two designs is one path or a knob.
+- **[D4]** Four targets from the start: CPU with one thread, CPU with
+  every core busy, CUDA, HIP. None is deferred. Only the timings on
+  server cards wait for a cluster.
+- **[N1]** Each solver family is benchmarked alone. Building or running
+  one never needs another. **[D11]** One cell interface serves the
+  three families.
+- **[N2, D16]** Each backend is built alone. A backend that was asked
+  for and whose toolchain is missing stops the configuration, with a
+  clear message. The examples of the library do so for CUDA and HIP;
+  for OpenMP they only skip, and the harness does not copy that.
+- **[N3]** Each case is selected alone.
+- **[N4]** No other solver is compared for now. One can be added later
+  as a family of its own, behind its own option and its own dependency.
+- **[N5]** The harness is off by default (`TDLS_BUILD_BENCHMARKS`). The
+  library stays header-only and without dependency.
+- **[N6]** Measuring and analysing are separate. The harness writes
+  records. The tables, the plots and the autotuner read them.
+- **[N91, D55]** There are two harnesses. The pure LU harness isolates
+  the solve: it stands for no use, and this document specifies it. The
+  law harness runs the solver inside a kernel of constitutive law, as
+  MFront generates it. It comes later (section 17). Nothing in the pure
+  LU harness imitates the second one.
+- **[N90]** The harness runs on Linux only. The library keeps its other
+  platforms.
+- **[N26, N27]** Three backends: OpenMP on CPU, CUDA and HIP on GPU. No
+  other programming model is in scope.
+- The harness has its own runner. It depends on no benchmark library
+  (decided by the author on 2026-12-20).
+- The first target is TiledLUpp, the only family used in production.
+  The harness also serves issue #18, the stability benchmark, which
+  reads the same cells and sets through the check (section 8).
 
 ## 2. Vocabulary
 
+One word, one meaning.
+
 | Term | Meaning |
 |---|---|
-| family | a solver family: `tiled_lupp`, `cooperative_lupp`, `arrowhead_lupp`; every other solver is a family of its own |
-| case | what one thread, or one group of threads, does for one system: the timed body, `solve_inplace` first |
-| backend | how a batch of systems is launched: OpenMP threads on CPU, CUDA, HIP |
-| axis | one dimension of the exploration space |
-| compile-time axis | an axis whose every value is another instantiation: dimension, precision, knobs, placement |
-| run-time axis | an axis that one binary sweeps: system set, batch size, launch geometry |
-| placement | where the three operands of a system live during the solve: local to the thread, block shared memory, global or host memory |
-| batch layout | how the operands that are not local are laid out across the batch: AoS, SoA, or AoSoA of a width fixed at compile time |
-| cell | one point of the compile-time axes, for one backend: the unit that is compiled, registered, selected and measured |
-| cell identifier | the string that names a cell, the primary key in the build, the binaries and the records |
-| control cell | a cell built twice under two identifiers, to measure the spread of identical code |
-| baseline cell | a cell without the solve: the same launch, the same loads and stores |
-| system set | a named population of systems, synthetic or captured from a simulation |
-| record | one measurement of one cell under given run-time values |
-| campaign | a named selection of cells, system sets and measurement protocol |
-| shard | one part of the cells of a campaign, measured by one process |
-| probe | the part of the runner that reads the machine once at start |
-| wave | the blocks that a device runs at once for one cell and one block size |
-| sample | one timed run of a cell |
+| family | a solver family: `tiled_lupp`, `cooperative_lupp`, `arrowhead_lupp` |
+| case | what is timed for one system: an entry point of the family, or a sequence of entry points that an application runs |
+| backend | how the systems are launched: `openmp`, `cuda`, `hip` |
+| target | a backend with its number of threads on CPU: one thread, every core, CUDA, HIP. Never an architecture |
+| axis | one dimension of the space |
+| compile-time axis | an axis whose value is fixed when the cell is built: dimension, precision, knobs, placement, batch layout, case. Nearly every value is another code; the dimension of the Dynamic solver is the exception (section 4.6) |
+| run-time value | what one executable sweeps: system set, batch size, threads, block size |
+| knob | a field of the configuration of a solver |
+| operand | the matrix, the right-hand side or the pivots of one system. The solution takes the place and the stride of the right-hand side |
+| placement | where each operand of a system lives during the solve: `local` to the thread, `shared` (shared memory of a block of threads, GPU only), or `batch` (host memory on CPU, global memory on GPU) |
+| batch | the systems of one launch whose operands live in host or global memory. Never the shared memory |
+| batch layout | how the operands that live in the batch or in shared memory are laid out across systems: AoS, SoA, or AoSoA of a width fixed at compile time |
+| pack | the group of systems that AoSoA stores together; its size is the AoSoA width |
+| cell | one point of the compile-time axes: the unit that is generated, built, selected and measured |
+| cell name | the string that spells the compile-time axes of a cell (section 6.1) |
+| equal cells | cells with the same code and the same run-time values, since the solver does not read what separates them (section 4.5) |
+| baseline cell | a cell without the solve: the same launch, the same loads and stores. Also called the witness |
+| twin | a cell built a second time under another name, to measure the spread of identical code |
+| cell executable | the program of one cell: its timed unit, its support unit and the core |
+| timed unit | the translation unit that holds the timed code of a cell, and nothing else of the library |
+| support unit | the code that prepares what a case needs and counts for the check, outside the clock and on the host (section 6.5) |
+| core | the part of the harness that is compiled once per build tree and per backend: runner, protocol, clocks, probe, generators, check, records |
+| driver | the Python program that reads a request, generates, builds and runs the cells, and writes the records |
+| request | what is asked of the driver: a target, cells, run-time values, protocol |
+| part | one product of values inside a request (section 14) |
+| build tree | one directory of generated files and executables, for one host compiler and its GPU compilers |
+| build of a cell | the code of one cell as it was compiled. Its name is a digest of every file that its compilations read, of their command lines, of the compilers and of the core (section 5.4). Another commit of the library, another flag or another compiler is another build |
+| system set | a named population of systems, synthetic or captured |
 | table | the systems of one sample when a transfer is masked: few enough to stay in the cache |
+| window | the part of a table that a CPU thread copies to its own buffer before its clock starts |
 | masked transfer | a load or a store that only brings an operand to its place, or takes a result out, and is kept out of the measure as far as possible |
+| sample | one timed pass of a cell over one table or one batch |
+| visit | one cell under one set of run-time values, in one round: warm-up, samples, check. One row of the visits. One process makes all the visits of its cell |
+| round | one pass of a run over the cells of its request: a fresh process and a fresh copy of the executable for each cell, in a shuffled order |
+| run | the measurements made under one name, in one folder of records. The command `run` creates it; the command `resume` continues it after a stop (section 13.4) |
+| record | one row of a result file |
+| probe | the part of the core that reads the machine |
+| preset | a file that gives the values of one machine that cannot be read on the build host (section 5.3) |
 | reach of a thread | the cache that a CPU thread can use: each data cache of its core, divided by the measured threads that share it |
+| warp | the group of threads of a device that run one instruction together. Its size is read on the device: it is not the same on every device of one vendor |
+| block | a group of threads of one GPU launch. Never a group of systems, never a part of a request |
+| wave | the blocks that a device runs at once for one cell and one block size |
+| launch bound | what a kernel announces to its compiler about the block size (section 11.6) |
+| helper process | a small process that only holds device memory beside a round (section 9.3) |
+| hash of a cell | a digest of its machine code, constants and relocations, without names and addresses (section 5.6) |
+| weak pivot | a column whose best pivot inside the tile fell below `oot_pivot_threshold`. It is what the counter of the library counts |
+| status | what happened to a cell or to a visit, from a closed list (section 13.5) |
+| mark | a remark attached to a row that stays measured, from a closed list (section 13.5) |
 
-## 3. Needs
+## 3. The library in one page
 
-The needs are numbered so that a discussion can cite them. A need added
-later takes the next number, wherever it stands.
+Read the headers: they are the authority. This page only orients.
 
-### 3.1 Separation
+- TDLS is a header-only C++20 library of dense direct solvers for
+  batches of small systems. Its repository is the one that holds
+  `benchmarks/`. Headers: `include/tdls/`. Everything comes with
+  `include/tdls/tdls.hpp`.
+- Three families: `solvers/tiled_lupp/`, `solvers/cooperative_lupp/`,
+  `solvers/arrowhead_lupp/`. Each has `config.hpp`, a Static solver
+  (dimension known at compile time) and a Dynamic solver (dimension
+  given at run time).
+- TiledLUpp:
+  - `tdls::TiledLUppSolverStatic<T, N, config>` and
+    `tdls::TiledLUppSolverDynamic<T, config>`. The configuration is a
+    `constexpr` object of type `tdls::TiledLUppConfig<T>`, passed as a
+    template argument. All entry points are static member functions.
+  - Performance knobs: `tile_size`, `schedule`, `row_interchange`,
+    `unroll_loops`, `inline_functions`, `runtime_indices`, `layout`.
+    Their types are in `solvers/options.hpp`: `Schedule`,
+    `RowInterchange`, `CodegenPolicy`, `MatrixLayout`. Their defaults
+    are in `config.hpp`, and nowhere in this document.
+  - Stability knobs: `relative_pivot_threshold`, `oot_pivot_threshold`,
+    `oot_first_acceptable`, `singular_floor`.
+  - 13 entry points: `factorize`, `solve`, `solve_inplace`,
+    `substitute`, `substitute_inplace`, `substitute_canonical`,
+    `solve_multirhs`, `solve_inplace_multirhs`, `substitute_multirhs`,
+    `substitute_inplace_multirhs`, `substitute_canonical_multirhs`,
+    `forward_inplace_multirhs`, `backward_inplace_multirhs`.
+  - Five of them factorize: `factorize`, `solve`, `solve_inplace`,
+    `solve_multirhs`, `solve_inplace_multirhs`. They return a value
+    that says whether the system was accepted, and they have a second
+    overload with an out-parameter, the counter. The eight others only
+    substitute: they return `void` and have no counter.
+  - The counter counts the weak pivots: the columns whose best pivot
+    inside the tile fell below `oot_pivot_threshold`. It counts them
+    also in the last tile and on a single tile, where no row is left
+    below. It is not a count of searches below the tile, and the
+    library has no count of the rows that moved.
+  - `schedule` is read by the factorization only. No substitution
+    reads it.
+  - In the Static solver the template flags `internal_matrix`,
+    `internal_rhs` and `internal_piv` say whether an operand is an
+    array local to the caller or is reached through a pointer and a
+    stride. A stride can be given as a template argument
+    (`A_static_stride` and the like) or as a function argument
+    (`tdls::dynamic_stride`, the default). The stride between two
+    columns of a multiple right-hand side is always a function
+    argument.
+  - The Dynamic solver has no such flag and no static stride. It takes
+    the dimension, pointers and strides as function arguments.
+  - The default configuration is not the partial pivoting of LAPACK. A
+    row stays in place when it reaches a tenth of the best candidate of
+    the tile, and the search goes below the tile only under an absolute
+    threshold.
+- The functions carry `TDLS_HOST_DEVICE`: the same code compiles for
+  the host, for CUDA and for HIP. `examples/common/gpu_runtime.hpp`
+  shows one header for the two GPU runtimes.
+  `examples/common/hash01.hpp` is the generator of section 7.
+- The library asks for CMake, a C++20 compiler and nothing else. Its
+  top `CMakeLists.txt` does not stop when a backend is missing: the
+  CMake files of the GPU examples do, and those of the OpenMP examples
+  skip. The examples allow one GPU backend per configuration; the
+  harness allows both in one build tree (section 5.3), which is new.
+- The documentation advises a launch bound with one argument on AMD
+  devices. The harness does not use that form (section 11.6).
+## 4. The space of TiledLUpp
 
-- N1. Each family is benchmarked alone. Building or running one never
-  needs another.
-- N2. Each backend is built alone. A missing toolchain disables its
-  backend and nothing else.
-- N3. Each case is selected alone.
-- N4. No other solver is compared for now. One can be added later as a
-  family of its own, behind its own option and its own dependency.
-- N5. The harness is off by default (`TDLS_BUILD_BENCHMARKS`). The
-  library stays header-only and without dependency.
-- N6. Measuring and analysing are separate. The harness writes
-  records. The tables, the plots and the autotuner read them.
-
-### 3.2 Exploration space of TiledLUpp
+### 4.1 The axes
 
 | Axis | Values | Kind |
 |---|---|---|
-| dimension N | every value from 1 to 32; optional list: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128 | compile time; a cell of the Dynamic solver hands it to the solver at run time (N88) |
+| dimension N | every value from 1 to 32; optional list, off by default: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128 | compile time; a cell of the Dynamic solver hands it to the solver at run time (4.6) |
 | precision | `float`, `double` | compile time |
-| solver | Static (compile-time dimension), Dynamic (run-time dimension) | compile time |
-| `tile_size` | 3, 4, 5, 6; one single tile up to N = 16 in `float` and N = 12 in `double` (N97) | compile time |
+| solver | Static, Dynamic | compile time |
+| `tile_size` | 3, 4, 5, 6; and one single tile, `tile_size = N`, where none of them reaches N, up to N = 20 | compile time |
 | `schedule` | `RightLooking`, `LeftLooking` | compile time |
 | `row_interchange` | `Logical`, `Physical` | compile time |
 | `unroll_loops` | `Forced`, `CompilerChoice` | compile time |
 | `inline_functions` | `Forced`, `CompilerChoice` | compile time |
 | `runtime_indices` | `Tested`, `Indexed` | compile time |
 | `layout` | `RowMajor`, `ColMajor` | compile time |
-| placement of the matrix, the right-hand side and the pivots | on GPU: local to the thread, block shared memory, global memory; on CPU: in the batch, or local to the thread | compile time |
-| batch layout of the operands that are not local | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU, 32 with CUDA, 64 with HIP | compile time |
-| case | every entry point of the family, and the sequences that an application runs | compile time |
-| number of right-hand sides | 2 to 6, for the entry points with several right-hand sides | compile time |
-| pass width | 1 to 6, for the same entry points | compile time |
-| system set | see 3.3 | run time |
-| batch size | number of systems, large by default | run time |
-| launch geometry | threads per block on GPU | run time |
-| backend, compiler, flags, hardware | see 3.4 | one build tree each |
+| placement of the matrix, of the right-hand side, of the pivots | `local`, `shared` (GPU only), `batch` | compile time |
+| batch layout | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU; on GPU AoSoA of the warp size read on the device, or of a width that a request gives | compile time |
+| case | each entry point, and two sequences (4.4) | compile time |
+| number of right-hand sides | 2 to 6, for the entry points with several right-hand sides; also 1 for the two stages `forward_inplace_multirhs` and `backward_inplace_multirhs`; N at most for the canonical cases | compile time; run time in the Dynamic solver (4.6) |
+| pass width | 0 to 6, for the same entry points | compile time |
+| launch bound | `(256, 1)`; another bound or none on request (11.6) | compile time, GPU |
+| system set | section 7 | run time |
+| batch size | number of systems | run time |
+| threads | 1, or every allowed physical core; any other number on request | run time, CPU |
+| block size | threads per block, a multiple of the warp size, up to the launch bound | run time, GPU |
+| target | CPU with one thread, CPU with every core, CUDA, HIP | named by the request |
+| compilers, flags, machine | section 5 | one build tree per host compiler |
 
-- N7. Every dimension from 1 to 32 is covered, none skipped. The
+- **[N7]** Every dimension from 1 to 32 is covered, none skipped. The
   larger dimensions are a separate list, off by default.
-- N8. Every combination of the performance knobs is covered, on CPU
-  and on GPU: `tile_size`, `schedule`, `row_interchange`,
-  `unroll_loops`, `inline_functions`, `runtime_indices`, `layout`.
-  The three code generation knobs are of type `tdls::CodegenPolicy`.
-  `unroll_loops` and `inline_functions` are swept over `Forced` and
-  `CompilerChoice`: their third value, `Forbidden`, is a convenience
-  for tests, not swept. `runtime_indices` is swept over its two
-  values, `Tested` and `Indexed`.
-- N9. The stability knobs keep their defaults:
-  `relative_pivot_threshold`, `oot_pivot_threshold`,
-  `oot_first_acceptable`, `singular_floor`. They belong to #18. A
-  record still states their values, since they decide how often rows
-  move.
-- N10. Every axis is swept, the placement and the launch geometry
-  included. The space is the full product of the axes. A campaign
+- **[N8]** Every combination of the performance knobs is covered, on
+  CPU and on GPU. `unroll_loops` and `inline_functions` are swept over
+  `Forced` and `CompilerChoice`. Their third value, `Forbidden`, is a
+  convenience for tests and is not swept. `runtime_indices` is swept
+  over `Tested` and `Indexed`.
+- **[N9]** The stability knobs keep their defaults. They belong to
+  issue #18. A record still states their values, since they decide how
+  often rows move.
+- **[N10]** Every axis is swept, the placement and the block size
+  included. The space is the full product of the axes. A request
   selects a part of it and never redefines it. The selection is free:
-  any combination can be measured and any combination excluded, down
-  to one cell. Only the selected cells are generated and compiled
-  (N75). No compile-time axis becomes a run-time parameter to save
-  cells.
-- N11. Placements:
-  - On GPU, each operand is local to the thread or remote. The remote
-    memory of a cell is the shared memory or the global memory, never
-    both: 15 placements. The remote operands take one of three batch
-    layouts: 43 forms per backend.
-  - On CPU there is one memory. The operands are solved in place in
-    the batch, in one of six batch layouts, or all three are copied
-    into arrays local to the thread, as a behaviour holds its
-    Jacobian: 7 forms.
-  - A form in the batch keeps its memory traffic in the measure. The
-    local form has its transfers masked (N92).
-  - The widths of AoSoA are a list in the declaration of the space.
-    A width is fixed at compile time in its cells: it adds generated
-    cells, not code.
-- N12. Shared memory is sized at launch. The size of one thread is
+  any combination can be measured and any combination left out, down
+  to one cell. Only the selected cells are generated and compiled. No
+  compile-time axis becomes a run-time parameter to save cells.
+- **[N97, D20]** The tile sizes 3 to 6 are swept on every dimension.
+  Where none of them reaches N, a single tile is one more value of the
+  axis, `tile_size = N`, up to N = 20 in `float` and in `double`. The
+  bound is a value of the declaration of the space. A request can go
+  further.
+- **[N16]** The space of a family is declared once, in one file. The
+  driver, the cells and the readers derive from it, so that a missing
+  cell is detected and not silently absent.
+- **[N17]** The space grows without touching what exists: a new value
+  adds cells and changes none. **[W]** An axis added later states the
+  value that the older cells had, so that old records are still read.
+- **[N18, W]** Every cell that a request names has a status (section
+  13.5). The design asked it of every cell of the space; for a cell
+  that no request names, the declaration answers instead: valid or
+  not, and which cell stands for it.
+- The space holds tens of millions of cells for each backend. It is
+  declared whole and never needs to be built whole. The driver prints
+  the number of cells of a request before it builds anything (section
+  14).
+
+### 4.2 Placements
+
+- **[N11]** On GPU, each operand is `local` to the thread or remote.
+  The remote memory of a cell is the shared memory or the batch in
+  global memory, never both: 15 placements. The remote operands take
+  one of three batch layouts, AoS, SoA and AoSoA: 43 forms per backend.
+  `factorize` has no right-hand side, so it has fewer forms.
+- **[N11]** On CPU there is one memory. The operands are solved in
+  place in the batch, in one of six batch layouts (AoS, SoA, AoSoA of
+  4, 8, 16 and 32), or all three are copied into arrays local to the
+  thread: 7 forms.
+- **[N11]** A form in the batch keeps its memory traffic in the
+  measure. A local operand has its transfers masked (section 7.3).
+- **[N11, D22, D52]** The widths of AoSoA are a list in the declaration
+  of the space. A width is fixed at compile time in its cells: it adds
+  generated cells, not code. On a GPU the default width is the warp
+  size of the device that is measured: 32 on some devices and 64 on
+  others, also inside one vendor. That size is read on the device, or
+  given by the preset of the machine when the build host has no
+  device. A request can give another width. The width is always
+  written as a number in the name of the cell and in its rows. A
+  request may write `aosoa_warp`: the driver resolves it to the number
+  of the device.
+- **[N12]** Shared memory is sized at launch. The size of one thread is
   known at compile time, the block size is a run-time value and the
   limit of the device is read at run time: one cell serves every block
   size and every device. There is no static form.
-- N13. Cases:
-  - Every entry point of the family is a case: `factorize`, `solve`,
-    `solve_inplace`, `substitute`, `substitute_inplace`,
-    `substitute_canonical`, and the forms with several right-hand
-    sides, `solve_multirhs`, `solve_inplace_multirhs`,
-    `substitute_multirhs`, `substitute_inplace_multirhs`,
-    `substitute_canonical_multirhs`, `forward_inplace_multirhs` and
-    `backward_inplace_multirhs`.
-  - A sequence that an application runs is a case too. The first ones
-    are those of a behaviour generated by MFront: `solve_inplace` at
-    each Newton iteration; for the tangent operator, `factorize` then
-    `substitute_inplace` once per column, as today, or `factorize`
-    then the canonical substitution of every column at once, as TFEL
-    #1493 proposes. A sequence with several columns takes their number
-    from the axis of the right-hand sides.
-  - One configuration serves every call of a sequence: it is a member
-    of the behaviour, and the factors depend on it.
-  - Each case is measured apart. A consumer weighs the cases by its
-    own workload.
-- N14. A case states what it needs before the timed region, such as
-  factors made with the same configuration, and what it destroys. The
-  preparation is never timed.
-- N15. Equivalent cells are measured once. The rule is written once,
-  next to the space, and a pruned cell names the cell that stands for
-  it. An equivalence is exact, the same code or the same bits. Two
-  cells that ran at the same speed on one machine are not equivalent.
-  Known equivalences:
-  - A pass width at or above the number of right-hand sides is one
-    pass: the same machine code (checked 2026-12-20). 20 pairs of a
-    number of right-hand sides and a pass width, instead of 30.
+- **[D13]** In AoS and AoSoA the stride is a compile-time value, given
+  to the Static solver as a template argument. In SoA the stride is a
+  run-time value, given as a function argument: the number of systems
+  of the batch, or the number of threads of the block in shared
+  memory. The number of systems, so the number of AoSoA packs, is a
+  run-time value in every layout.
+- **[D13, W]** The Dynamic solver has no template stride. One of its
+  cells passes the same stride as a function argument, written as a
+  literal; the compiler keeps it where it inlines. For this solver
+  `local` means a local array with stride 1.
+- The columns of several right-hand sides of one system follow each
+  other, as its elements do. The stride between two columns is a
+  function argument in both solvers: no rule of D13 makes it a
+  template argument.
+- **[D23]** Whatever the batch layout and the `layout` of the matrix,
+  every cell solves the same system A x = b, never the transposed one.
+  A set gives the entry A(i, j); each cell stores it in its own layout.
+
+### 4.3 Why these axes are swept
+
+One line each. The figures are in section 18.
+
+- The forms on CPU are different codes with different times. On GPU
+  the places are different codes too, and no clean timing of them
+  exists yet: it is one of the first things that the harness is for.
+- A single tile stays the fastest form on some targets well above
+  N = 6, and where it stops winning moves with the target, the
+  precision, the entry point and the systems.
+- Neither value of `runtime_indices` wins everywhere, and neither value
+  of `inline_functions` does. No value follows the target: choosing per
+  machine is the role of the autotuner. The harness sweeps the values
+  as any other knob and passes no macro.
+
+### 4.4 Cases
+
+- **[N13]** Every entry point of the family is a case: the 13 names of
+  section 3.
+- **[N13, D43]** A sequence that an application runs is a case too. The
+  first ones are those of a behaviour generated by MFront, for its
+  tangent operator:
+  - `factorize_then_substitute_inplace`: `factorize`, then
+    `substitute_inplace` once per column;
+  - `factorize_then_substitute_canonical_multirhs`: `factorize`, then
+    the canonical substitution of all its columns in one call. TFEL
+    has this form after its release 5.2.0. Both sequences stay.
+- In a sequence the substitutions are skipped for a system that
+  `factorize` refused, as `solve_inplace` does inside the library.
+- **[D43]** There is no separate case for "`solve_inplace` at each
+  Newton iteration": it is the case `solve_inplace`.
+- **[N13]** A sequence with several columns takes their number from the
+  axis of the right-hand sides. One configuration serves every call of
+  a sequence: it is a member of the behaviour, and the factors depend
+  on it.
+- A canonical case has N columns at most: a canonical cell with more
+  columns than N is not valid in the space. `substitute_canonical`
+  takes the index of its column: a cell gives it the rank of the
+  system modulo N, a run-time value, so that every column is measured.
+  The form with several columns takes the index of the first one: a
+  cell writes the literal 0 there, as the code that MFront generates
+  does, alone or in a sequence.
+- **[N13]** Each case is measured apart. A consumer weighs the cases by
+  its own workload.
+- **[N14]** A case states what it needs before the timed region, such
+  as factors made with the same configuration, and what it destroys.
+  The preparation is never timed. The support unit makes it (section
+  6.5).
+- **[N33]** In-place solves destroy their operands: the inputs are
+  restored between two samples, outside the timed region.
+
+What each entry point reads, writes and returns, from its signature:
+
+| Entry point | Reads | Writes | Returns |
+|---|---|---|---|
+| `factorize` | A | the factors in A, the pivots | accepted or not |
+| `solve` | A, b | the factors in A, the pivots, x | accepted or not |
+| `solve_inplace` | A, b | the factors in A, the pivots, x in place of b | accepted or not |
+| `solve_multirhs`, `solve_inplace_multirhs` | as the two above, with several columns | as the two above | accepted or not |
+| `substitute` | the factors, the pivots, b | x | nothing |
+| `substitute_inplace` | the factors, the pivots, b | x in place of b | nothing |
+| `substitute_canonical` | the factors, the pivots, a column index | x | nothing |
+| `substitute_multirhs`, `substitute_inplace_multirhs`, `substitute_canonical_multirhs` | as the three above, with several columns | as the three above | nothing |
+| `forward_inplace_multirhs`, `backward_inplace_multirhs` | the factors, the pivots, the columns | the columns, in place | nothing |
+
+What a cell keeps of it, so that the compiler removes no work:
+
+- The result of a case is what its last column "Writes" names. It is
+  always stored where the check can read it (section 7.3 for a masked
+  form). For `factorize` this is N x N values and N pivots.
+- The factors that a `solve` leaves in a local matrix are not a result:
+  they are not stored out. A user who keeps the solution alone gets
+  the same code.
+- The returned value of the five entry points that factorize is stored
+  in an array of flags of its own, one per system or per slot, as the
+  snippets of the library do. The eight others have no flag: every
+  system that the preparation accepted counts as solved.
+- The time is per system launched. A system that the solver refuses
+  ends early; the row gives their number (section 8).
+
+### 4.5 Equal cells
+
+- **[N15, D19]** Two cells are equal when they have the same code and
+  the same run-time values, because the solver does not read what
+  separates them. Equal cells have one name, the name of the cell that
+  stands for them, and are generated once. The wording of this
+  definition is the writer's.
+- **[D19]** Every knob that the solver reads stays swept. `Logical` and
+  `Physical`, `Tested` and `Indexed`, give the same results by
+  contract and are different codes: they are different cells. (With a
+  compiler that fuses operations differently in the two codes, the
+  bits can differ: the header of the solver says so.)
+- **[N45]** Two cells that ran at the same speed on one machine are not
+  equal. Two cells that one compiler happens to build as one code are
+  not equal either.
+- **[N15]** The rule is written once, in the declaration of the space.
+  Known equalities, read in the library and checked on the code of
+  four compilers:
+  - In the Static solver, a pass width at or above the number of
+    right-hand sides, and the pass width 0, are one pass: one cell,
+    named with the width 0. In the Dynamic solver every width is
+    another code (4.6).
   - The Dynamic solver ignores `unroll_loops` and `runtime_indices`.
-  - A tile size at or above N is a single tile. In the Static solver
-    a single tile ignores `tile_size` and `schedule`, under both row
-    interchanges: the same code (checked 2026-12-24 on three entry
-    points, N from 3 to 16, GCC 15 and Clang 22). One cell stands for
-    all of them.
-  - On several tiles, `runtime_indices` governs the right-hand sides
-    and the solutions local to the thread, and nothing else. A cell of
-    the Static solver whose vectors are all remote, or that has none,
-    is the same code under both values (checked 2026-12-24 on N = 7,
-    8 and 12, with the operands in the batch, then with the matrix
-    local and the vectors in the batch, GCC 15 and Clang 22). One cell
-    stands for both. On a single tile both values are measured in
-    every placement.
-- N16. The space of a family is declared once, in one file. The build,
-  the binaries and the analysis derive from it, so that a missing cell
-  is detected and not silently absent.
-- N17. The space grows without touching what exists: a new value adds
-  cells and changes none.
-- N18. Every cell of the space has a status, measured or not: not
-  built, compile budget exceeded, skipped with a reason, failed check,
-  measured.
-- N88. The Dynamic solver is covered exactly as the Static one: the
-  same axes, the same 13 entry points (N13), the same placements and
-  batch layouts. It has two knobs less: it ignores `unroll_loops` and
-  `runtime_indices` (N15). One of its cells is generated for one
-  dimension, as a cell of the Static solver, and hands that dimension
-  to the solver as a value that the compiler cannot see. Otherwise the
-  compiler specialises the code, and the cell no longer measures the
-  Dynamic solver. The equivalence of the single tile does not hold for
-  it: the tile size and the schedule are compiled in, and each pair is
-  another code.
-- N97. The tile sizes 3 to 6 are swept on every dimension. Where none
-  of them reaches N, a single tile is one more value of the axis,
-  `tile_size = N`, up to N = 16 in `float` and N = 12 in `double`. The
-  two bounds are values of the declaration of the space.
+  - Only the five entry points that factorize read `schedule`. The
+    eight others are one cell under both values, in both solvers.
+  - A tile size at or above N is a single tile. In the Static solver a
+    single tile ignores `tile_size` and `schedule`, under both row
+    interchanges and in every entry point: one cell stands for all of
+    them.
+  - In the Static solver `runtime_indices` governs arrays local to the
+    thread, and not all of them. Where the table below says "no", the
+    two values are one cell.
+- `factorize` does not read `layout`. Its two cells are still not
+  equal: by D23 they receive A and its transpose, so they do not have
+  the same run-time values.
 
-Size of the space for one case with right-hand sides, Static solver.
-On several tiles, the tile sizes below N, the 2 schedules and the
-2 row interchanges are up to 16 algorithm combinations. A single tile
-adds 2, one per row interchange (N15, N97). The 2 values of
-`unroll_loops`, of `inline_functions` and of `runtime_indices` and the
-2 layouts make 16 cells of each combination, or 8 on several tiles
-with remote vectors, where `runtime_indices` changes nothing (N15).
-Over the dimensions 1 to 32 and both precisions, that is 14 976 cells
-for a placement with local vectors and 7936 for one with remote
-vectors. The ten larger dimensions add 5120 and 2560. With the forms
-of N11, the dimensions 1 to 32 are 62 592 cells for each CPU compiler
-and 475 008 cells for each GPU backend. The Dynamic solver has 64
-combinations for each dimension and precision, 80 where a single tile
-is swept: every tile size and schedule is another code, and it ignores
-`unroll_loops` and `runtime_indices`.
+Where `runtime_indices` changes the code of the Static solver. On
+several tiles, with vectors local to the thread:
 
-The cases multiply these numbers. The 6 entry points with one
-right-hand side, the 7 with several under their 20 pairs, and the
-sequences are about 150 cases: about 9 million cells for a CPU build
-tree and 71 million for a GPU backend. The space is declared whole and
-never built whole: a campaign selects (N10).
+| Entry point | `Logical`, `RowMajor` | `Logical`, `ColMajor` | `Physical`, `RowMajor` | `Physical`, `ColMajor` |
+|---|---|---|---|---|
+| `solve`, `solve_inplace`, `solve_multirhs`, `substitute`, `substitute_multirhs` | yes | yes | yes | yes |
+| `solve_inplace_multirhs`, `substitute_inplace`, `substitute_inplace_multirhs` | no | no | yes | yes |
+| `substitute_canonical`, `substitute_canonical_multirhs` | no | yes | yes | yes |
+| `forward_inplace_multirhs` | no | no | yes | no |
+| `backward_inplace_multirhs` | no | no | no | yes |
+| `factorize`, which has no vector | no | no | no | no |
 
-Why a single tile is swept above N = 6. No listed size reaches N
-there, and a single tile stays the fastest form on some targets well
-beyond. Time per system in nanoseconds, a single tile against tiles of
-4 (one workstation, 2026-12-24; on GPU the factorization under
-`Logical`, systems generated in the kernel; on CPU `solve` under
-`Physical`, local operands):
+On several tiles with remote vectors: no, everywhere. On a single tile:
 
-| | N | single tile | tiles of 4 |
-|---|---|---|---|
-| RTX 5080, nvcc 13.0, `float` | 8 | 0.156 | 0.294 |
-| | 12 | 1.479 | 0.796 |
-| same card, device code generated for `sm_90` | 8 | 0.083 | 0.328 |
-| | 12 | 0.287 | 0.841 |
-| | 16 | 3.668 | 2.111 |
-| | 16, no row moves | 0.476 | 1.756 |
-| Ryzen 7 9800X3D, GCC 15.3, `double` | 8 | 56.4 | 54.5 |
-| | 12 | 160.0 | 98.9 |
+- the five entry points that factorize: yes, in every placement;
+- the eight others under `Logical`: no when the matrix and the vectors
+  are remote, yes otherwise;
+- the eight others under `Physical`: yes, in every placement;
+- except `backward_inplace_multirhs` under `RowMajor` and
+  `forward_inplace_multirhs` under `ColMajor`: no under `Physical`, and
+  no under `Logical` when the matrix is remote.
 
-The size where a single tile stops winning moves with the target, the
-precision and the systems. The bounds of N97 sit one step beyond the
-sizes where it stopped winning in these measures, so that a campaign
-sees both sides. They are a choice of 2026-12-24, to move with the
-data.
+The place of the pivots never decides.
 
-Why `runtime_indices` is an axis. The knob chooses how an array local
-to the thread is reached where the index is known at run time only:
-by the index (`Indexed`), or by a test of every index of an unrolled
-range (`Tested`, the default), which keeps the array in registers on a
-GPU. `Indexed` against `Tested`, geometric means (same workstation,
-2026-12-24):
+- An equality is declared from the code of the library, never from a
+  measurement. The hash of the cells (section 5.6) checks it: a
+  declared equality whose two codes differ is a defect to report. The
+  hash finds a false equality, never a missing one: a self-test builds
+  both sides of each declared equality and compares the hashes, and
+  the list above is to be kept complete by reading the library.
+- **[D18, W]** Two cells that are not equal by declaration can still
+  have the same hash. Each cell asked for is measured by default. A
+  request can ask for one measurement per hash: one cell then stands
+  for another only if the hash, the dimension, the number of columns
+  and every run-time value are equal. The record names the cell that
+  was measured (section 14). Twins are always timed. No timing has
+  shown that two cells of one hash give one time (section 18.1): the
+  option stays off by default.
 
-- Single tile on GPU, device code generated for `sm_90`, N = 4 to 12:
-  1.1 to 1.8 times slower in `float`, 1.3 to 1.7 in `double`.
-- Single tile on CPU: 13 % slower with GCC 15; with Clang 22, 4 %
-  faster under `Logical` and up to 1.6 times slower under `Physical`.
-- Several tiles on GPU, matrix in global memory and vectors local,
-  substitution from stored factors: 28 to 40 % faster at N = 12 and 16
-  in `float`.
+### 4.6 The Dynamic solver
 
-Neither value wins everywhere.
+- **[N88]** The Dynamic solver is covered exactly as the Static one:
+  the same axes, the same 13 entry points, the same placements and
+  batch layouts. It has two knobs less (4.5), no flag of residency and
+  no template stride (4.2).
+- **[N88]** One of its cells is generated for one dimension, as a cell
+  of the Static solver, and hands that dimension to the solver as a
+  value that the compiler cannot see. Otherwise the compiler
+  specialises the code, and the cell no longer measures the Dynamic
+  solver. The number of right-hand sides is hidden the same way: it is
+  a run-time argument of that solver too.
+- **[N88]** The equality of the single tile does not hold for it: the
+  tile size and the schedule are compiled in. At N = 4 the tile sizes
+  4, 5 and 6 are three cells, each named by its number.
+- **[D40]** In the Dynamic solver each pass width from 0 to 6 is
+  another code. All seven are in the space. 0 is the default of the
+  library.
+- The local arrays of a Dynamic cell have a size that is a constant of
+  the declaration of the space: 32 elements per side for the
+  dimensions up to 32, 128 for the optional list. It never depends on
+  the request, so that a cell name always means the same code. Sized
+  by the dimension of the cell, the arrays would let the compiler see
+  it. The size is recorded. On a GPU, local arrays of 128 per side
+  rarely fit the stacks: such a cell gets the status of a cell that
+  does not fit (section 13.5).
+- **[N83]** The Dynamic solver gives a cheap first coverage: with
+  remote operands its code is the same at every dimension, for one
+  tile size. A cell is still built for each dimension.
 
-Why the shared memory is sized at launch:
+## 5. Architecture
 
-- It is the form that fits any block size and any device, and the only
-  one above 48 KB per block.
-- A behaviour generated by MFront holds its Jacobian as a member of
-  fixed size, local to the thread. If it used shared memory, it would
-  know the size of one thread at compile time, but not the block size,
-  which belongs to the code that launches.
+### 5.1 Three parts
 
-The forms on CPU are different codes. Time per system in
-nanoseconds, N = 12 in `double`, 256 systems (Ryzen 7 9800X3D, GCC 13.3
-`-O3`, 2026-12-20):
+- **The driver**, in Python. It reads a request, answers queries on the
+  space, generates the files of the cells, builds them, runs them one
+  process at a time and writes the records.
+- **The core**, in C++. It is compiled once per build tree and backend.
+  It holds the runner, the protocol, the clocks, the probe, the
+  generators of systems and the check.
+- **The cells**. Each one is generated from one hand-written source and
+  the values of its axes. Nobody writes a cell by hand.
 
-| Configuration | AoS | SoA | local arrays |
-|---|---|---|---|
-| tile of 4, right-looking, the default | 341 | 716 | 353 |
-| tile of 3, right-looking | 246 | 1236 | 224 |
-| tile of 4, left-looking, column-major | 356 | 551 | 394 |
-| physical interchanges, a single tile | 443 | 2996 | 418 |
+Rules:
 
-The last line was measured before `Physical` honoured the tiles. It is
-the code of a tile size at or above N today. `Physical` in tiles of 3
-to 6 is not measured here.
+- **[D15, W]** The driver is in Python: the author allowed it. The
+  writer adds: Python 3.9 or later and its standard library only, no
+  package installed, no shell script. CMake finds the compilers and
+  the backends and builds the core. The timed program is C++ only. The
+  library itself still needs no Python: only `benchmarks/` does.
+- **[N52, D15]** Beside Python, the harness asks no more than the
+  library: the same floors for CMake, the compilers and C++20,
+  Makefiles or Ninja. The oldest GCC of the library has no
+  `std::to_chars` for `double`: a trap for the code that writes
+  numbers.
+- **[N65]** The analysis can run on another machine.
+- **[N67]** The runner uses no MPI.
 
-In another program, AoSoA of width 4 to 64 ran within 15 % of AoS for
-these four configurations, and SoA 1.9 to 7.3 times slower than AoS.
-These cells shared one unit, which moves a time by up to 19 % under GCC
-(3.5). The gaps between AoS and the local arrays are within that. Those
-of SoA are not.
+### 5.2 The tree in the repository
 
-TiledLUpp solves one system at a time, in scalar code: GCC emits 12
-packed arithmetic instructions against 276 scalar ones for a cell of
-N = 12. AoSoA therefore changes its memory accesses, not its
-vectorisation. It is the layout that a solver vectorised across systems
-needs, and the harness is ready for one.
+The tree of the design, with the driver and one executable per cell:
 
-The places on GPU do not rank alike either. Time per system in
-nanoseconds, default configuration, 262 144 systems, load from global
-memory and store of the solution included (RTX 5080, nvcc 13.0, `-O3`,
-2026-12-20):
+```
+benchmarks/
+  DESIGN.md            the rules: this document
+  deprecated_DESIGN.md the first design, kept for a while
+  README.md            the guide of the AI or of the person who drives
+  CMakeLists.txt       the options, the backends found, the core, the toolchain file
+  core/                the harness core, compiled once per build tree and backend
+    cell.hpp           the cell interface, the only header of the core that a timed unit includes
+  backends/            one header per backend, included by the cells of that backend
+    openmp.hpp
+    cuda_or_hip.hpp    one header for the two, as in the examples of the library
+  systems/
+    generators/        synthetic kinds, the same code on the host and on the device
+    stored/            reader and writer of the stored sets
+    sets/              one small description per set
+    capture/           tools that extract systems from simulations, not built with the harness
+  solvers/             one directory per family, each optional and independent
+    tiled_lupp/
+      space.py         the space of the family, declared once
+      cases/           one header per case: an entry point or a sequence
+      cell.cpp.in      the one hand-written source of a timed unit
+      support.cpp.in   the one hand-written source of a support unit
+    cooperative_lupp/
+    arrowhead_lupp/
+  requests/            named requests
+  presets/             the presets of the machines that are shared; the others stay out of Git
+  tools/               the driver, and the reader of the records
+  tests/               the self-tests (section 16)
+  results/             the records of the runs of this machine, ignored by Git
+```
 
-| | local | shared, SoA |
-|---|---|---|
-| `double`, N = 8 | 1.57 | 1.39 |
-| `double`, N = 12 | 3.54 | 5.89 |
-| `float`, N = 8 | 0.75 | 0.46 |
-| `float`, N = 16 | 8.80 | 2.48 |
+The names `solvers/tiled_lupp` and the like mirror `include/tdls`,
+`tests`, `examples` and `docs/snippets`. What is below these
+directories is **[free]**.
 
-These two tables come from one machine each. They show that the forms
-must all be swept. They decide nothing else.
+Outside `benchmarks/` the harness touches three things: the option in
+the top `CMakeLists.txt`, a line of `.gitignore` for the results, and a
+job of the CI for the tests that need no quiet machine.
 
-### 3.3 System sets
+### 5.3 The build tree
 
-- N19. A cell is measured on several system sets, selected at run
-  time.
-- N20. Synthetic sets are named kinds with parameters and a seed, as
-  the test matrix generators of LAPACK and MAGMA name theirs. Kinds
-  needed:
-  - uniform random entries, in [-0.5, 0.5] as the LINPACK and HPL
-    generators: the reference kind;
-  - the same with a given share of the entries set to zero at random:
-    the kind that makes the solver search a pivot under the tile;
-  - identity-dominated systems, as the Jacobians of MFront: no row
-    moves;
-  - a given condition number;
-  - a designed pivot behaviour: moves inside the tile only, or a search
-    below the tile on a given share of the columns;
-  - the same pivot sequence for every system of the batch, or another
-    one for each system, which matters inside a warp;
-  - the pathological systems of #18.
-
-  What these kinds ask of TiledLUpp, counted with its out-of-tile
-  counter on 100 000 systems per kind, default configuration, N = 4
-  to 32 (2026-12-21):
-  - The default configuration is not the partial pivoting of LAPACK. A
-    row stays in place when it reaches a tenth of the best candidate
-    of the tile, and the search goes under the tile only below an
-    absolute threshold.
-  - Uniform entries: no system searches under the tile in `double`,
-    0.02 to 0.05 % in `float`, and one row in nine moves. Under the
-    partial pivoting of LAPACK the same systems move every row but
-    one.
-  - With 10, 25, 50 and 75 % of zero entries: 0.07, 3.5, 44 and 98 %
-    of the systems search under the tile. Many are singular at small
-    dimensions: 6.7 % at N = 8 with half of the entries zero.
-  - Identity-dominated systems: no row moves.
-  - On CPU a factorization of uniform systems takes 5 times the one
-    of dominant systems at N = 4, 2.1 times at N = 8, 1.4 times at
-    N = 16 and 1.1 times at N = 32. Half of the entries zero add 33 %
-    at N = 8, 9 % at N = 16 and 3 % at N = 32.
-- N21. A synthetic set is deterministic and identical on the host and
-  on the device. It is generated from the index of each entry, as
-  `examples/common/hash01.hpp` does, so that a device regenerates its
-  batch in place and the host checks it.
-- N22. Captured sets hold systems extracted from real simulations. Each
-  records its provenance (code, version, behaviour, loading, iteration)
-  and the license of its source.
-- N23. A stored set is a self-describing binary file, exact to the bit,
-  read from C++ without dependency and from Python. Large sets stay out
-  of git: they are fetched on demand and checked by a checksum. The
-  synthetic sets need no download.
-- N24. A captured set exists for the dimensions of its source only.
-  The harness accepts a sparse coverage: each set states the
-  dimensions and precisions it serves.
-- N25. Each set is characterised once: share of the columns that move a
-  row, share that search below the tile, condition numbers. The results
-  are read against these figures.
-
-Candidate sources of captured sets, none examined yet:
-
-- the behaviours of the TFEL tests and of MFrontGallery, run by MTest;
-- the cases of `mfem-mgis-examples` and of `mm-opera-hpc`;
-- other open constitutive libraries: NEML and NEML2, ExaCMech with
-  SNLS, DAMASK;
-- for the larger dimensions, the Jacobians of chemical kinetics:
-  PelePhysics, pyJac, Cantera.
-
-### 3.4 Backends
-
-- N26. Three backends: OpenMP on CPU, CUDA and HIP on GPU.
-- N27. No other programming model is in scope.
-- N28. A backend provides four things and no more: where the batch
-  lives and how it is filled, how a cell is launched on it, how the end
-  of the launch is awaited and timed, and what the environment is
-  (device, driver, launch geometry). The families and the cases know
-  no backend.
-- N29. On CPU, the parallel region belongs to the runner. A cell is a
-  plain loop over one batch, with no pragma. Every thread runs the same
-  cell at the same time, on its own batch. One thread alone gives the
-  measurement of an idle machine, with the same binary.
-- N30. A build tree has one C++ toolchain. A campaign therefore spans
-  several build trees, and their records must merge.
-- N31. A cell keeps its identifier on every backend, so that it is
-  compared across backends.
-
-### 3.5 Measurement
-
-- N32. The timed region is the case on a whole batch, the solver
-  inlined in the loop or in the kernel, as in a real use. No call
-  through a pointer per system.
-- N33. In-place solves destroy their operands: the inputs are restored
-  between two repetitions, outside the timed region.
-- N34. On CPU the batch of N96 is given per thread, so that it is an
-  exact multiple of the threads. By default it is the smallest whose
-  operands reach 16 times the cache within reach of a thread: the sum,
-  over the data caches of its core, of the size of each divided by the
-  number of measured threads that share it. Every thread gets the
-  batch of the thread with the largest reach. When a size cannot be
-  read, the batch is 256 MiB per thread. A batch that does not fit the
-  memory read by the probe is reduced, and the record says so. The
-  batch can be changed.
-- N35. On GPU the batch is a whole number of waves, and many of them:
-  the size of a wave comes from the occupancy query of the runtime. No
-  wave is partly filled. By default it is the smallest whole number of
-  waves whose operands reach 16 times the last cache of the device,
-  and 4 GiB at least. At most one sixteenth of the batch can then come
-  from the cache, on any device. The floor is 16 times the largest
-  cache known in 2026, the third level of 256 MiB of an MI300A. It
-  covers a reading that is missing or wrong: HIP reports the second
-  level of one die only, and the kernel driver listed wrong sizes in
-  some versions (3.6). A fixed number of systems or of waves does not
-  work: the smallest systems then fit the cache of the device. N34
-  applies when the device cannot hold the batch. The default block
-  size maximises O + W, with O the theoretical occupancy and W the
-  average fill of the waves, and is the smallest one among equals. W
-  is 1 when the batch is a whole number of waves. O and W are recorded
-  with each measurement. The block size stays a run-time axis (N10).
-  A block size that a cell cannot launch is not run, and the record
-  says so.
-- N36. A measurement has warm-up runs, then a few repetitions. With a
-  large batch they only expose a disturbed run. The warm-up ends on a
-  stable control time, not on a set duration: the clocks of a
-  processor and of a device follow the load. On GPU the first launch
-  of a kernel is never a sample: it loads the code and wakes the
-  device. The samples start at the second launch. The samples are
-  kept: no statistic is chosen at measurement time.
-- N37. For an operand that lives in the batch, the memory is part of
-  the measure (N92, N96). The baseline cell (N41) tells its part of a
-  time.
-- N38. Each cell has a time budget. The repetitions adapt to it, so
-  that a slow cell does not hold a campaign.
-- N39. Every measured cell is verified: the solutions against an
-  independent oracle through the normwise backward error, and the count
-  of solved systems against the expected one. A cell that fails is
-  recorded as failed and never timed in silence. The backward error and
-  the out-of-tile counter are recorded: they serve #18.
-- N40. The noise is measured, not assumed:
-  - a control cell is a cell compiled twice, from the same source,
-    under two names. The gap between the twins is what a difference
-    between two cells must exceed to mean anything. With one cell per
-    unit, twins ran within 1 % of each other on 2026-12-20, under GCC
-    and under Clang;
-  - the order of the cells is shuffled between repetitions, and cells
-    are compared inside one run. On 2026-12-20, another build on the
-    workstation moved the times of a program by 30 to 60 % from one
-    minute to the next;
-  - the environment is recorded: load of the machine, frequency
-    governor, binding of the threads, state of the GPU clocks;
-  - comparing two cells is the work of the tools that read the
-    records (N6). The harness gives them the samples and the twins.
-- N41. Each placement has a baseline cell. The cost of the solve is
-  read against it, since the loads and the stores can be the whole
-  time. On GPU it also holds the cost of the launch and of the
-  scheduling of the blocks.
-- N42. Times are reported per system, with the systems per second.
-- N43. Other quantities are recorded with the time, since they explain
-  it: compile time, peak memory of the compilation and code size of
-  the cell; on GPU the registers per thread, the stack frame, the
-  spills and the occupancy. The clocks of the machine are recorded
-  with each measurement, read before and after its samples: on CPU
-  the frequency of the cores it used, with the governor and its
-  driver; on GPU the clocks and the performance state of the device.
-- N44. The cells are compiled at `-O3`, the only level measured. On
-  CPU, both GCC and Clang are measured. The harness imposes no
+- **[N30, W]** A build tree has one host C++ compiler, and the GPU
+  backends that were asked for. Measuring with two host compilers
+  therefore takes two build trees, and their records must merge
+  (section 13.6). The design said "one C++ toolchain"; one tree for
+  the host compiler and its GPU compilers is the reading of the
+  writer.
+- CMake does three things: it checks the backends that were asked for
+  (D16), it builds the core once per backend, and it writes one file,
+  the toolchain file, that the driver reads. That file gives, for each
+  backend: the compilers with their full versions, the flags, the
+  include paths, the commands that compile a timed unit, compile a
+  support unit and link a cell executable, and the binary tools that
+  read an object (section 5.6).
+- Three options, named by the writer: `TDLS_BUILD_BENCHMARKS`,
+  `TDLS_BENCHMARKS_BACKENDS` (a list among `openmp`, `cuda`, `hip`) and
+  `TDLS_BENCHMARKS_FAMILIES` (a list of families). A fourth one names
+  the directory of the library to measure, so that two versions of the
+  library can be compared (N85); the declaration of the space says
+  from which version each knob exists.
+- CMake does not know the cells. A new request never reconfigures
+  CMake.
+- **[N44]** The cells are compiled at `-O3`, the only level measured.
+  On CPU both GCC and Clang are measured. The harness imposes no
   version. The suggested references are GCC 15 and Clang 22, each in
-  its last corrective release (15.3 and 22.1.8 in December 2026): the
-  series before the current one, recent, with its fixes released. On
-  GPU the suggested reference is the latest CUDA or ROCm version that
-  the driver of the machine accepts. On CPU the architecture flag is
-  the one of the machine that runs, named in the preset (N51). A
-  record states the compiler that built its cell (N70).
-- N89. A cell is timed inside the program, with the idiom of its
-  backend, never by an outer profiler. On CPU: the monotonic clock of
-  each thread around its batch (N55). On GPU: the events of the
-  runtime around the launch (`cudaEventRecord`, `hipEventRecord`), as
-  NVBench does, and the host clock after a synchronisation of the
-  device, as the RAJA Performance Suite does. Both times are recorded.
-  The reference is the host clock: it is the time that an application
-  pays, and it has the same definition on CPU, with CUDA and with HIP.
-  The events are a control.
-- N91. There are two harnesses. The pure LU harness isolates the
-  solve: it stands for no use, and this document specifies it. The law
-  harness runs the solver inside a kernel of constitutive law, as
-  MFront generates it: the kernel reads its state in memory, builds
-  its operands and solves, and nothing is isolated. It holds several
-  laws: a simple one, a moderate one and a really complicated one. It
-  is specified apart.
-- N92. In the pure LU harness, the accesses of the solve to the place
-  where an operand lives are measured. What only brings an operand to
-  that place before the solve, or takes the result out after it, is
-  masked. A processor computes in its registers only, so every operand
-  passes through them:
-  - an operand in global memory on GPU, or in the batch on CPU:
-    nothing is masked, its round trips to memory are the placement;
-  - an operand in shared memory: the load from global memory before
-    the solve and the store to global memory after it are masked, the
+  its last corrective release. On GPU the suggested reference is the
+  latest CUDA or ROCm version that the driver of the machine accepts.
+  A record states the compiler that built its cell. Section 18.3 lists
+  the compiler defects that are known.
+- **[N51]** The build host is not the run host: a login node has
+  another CPU and no GPU. Configuring and building need no device. The
+  target architectures of the CPU and of the GPU are explicit flags of
+  a preset, never those of the build host by default. On CPU the
+  architecture flag is the one of the machine that runs.
+- A preset is one JSON file for one machine. The driver is its only
+  reader: it starts CMake itself and hands it the flags of the
+  preset. Without a preset the driver builds for the machine that it
+  is on, says so, and records it; this is right only when that machine
+  runs the cells.
+
+A preset, as an illustration; the keys are **[free]**:
+
+```json
+{
+  "machine": "a name chosen by the one who drives",
+  "host_compiler": "g++-15",
+  "backends": ["openmp", "cuda"],
+  "cpu_flags": ["-march=znver5"],
+  "cuda_flags": [],
+  "sizes": {"warp_size": 32, "device_last_cache_bytes": 67108864}
+}
+```
+
+The toolchain file that CMake writes, as an illustration:
+
+```json
+{
+  "schema": 1,
+  "backends": {
+    "openmp": {
+      "compiler": {"path": "/usr/bin/g++-15", "version": "15.3.0"},
+      "compile_timed": ["g++-15", "-O3", "-std=c++20", "-fopenmp", "..."],
+      "compile_support": ["g++-15", "-O3", "-ffp-contract=off", "..."],
+      "link": ["g++-15", "-fopenmp", "..."],
+      "core": "core/libcore_openmp.a",
+      "binary_tools": {"objdump": "/usr/bin/objdump"}
+    }
+  }
+}
+```
+- **[N59]** Nothing assumes x86: a portable clock, and every flag of an
+  architecture in a preset.
+- **[N50]** The build tree can sit on a local disk. Tens of thousands
+  of small files are slow on a network filesystem.
+
+### 5.4 The executable of a cell
+
+- **[N74]** One cell per translation unit.
+- **[N75, D9]** One executable per cell, on the four targets. It is
+  made of three parts: the timed unit, the support unit and the core.
+  The units are generated in the build tree: one small file each,
+  which defines the values of the axes and includes the one
+  hand-written source.
+- **[D9, W]** The timed code of a cell shares no function with any
+  other code. Two cells never share one, since they are two programs:
+  that is what D9 decides. Inside one program the writer adds:
+  - the timed unit holds the timed code and nothing else that uses the
+    library. Its descriptor holds no name of the cell (section 6.3);
+  - the support unit includes the library under another namespace
+    name: its generated file starts with `#define tdls tdls_support`,
+    before any include. Its functions then have other names than those
+    of the timed unit. No namespace of the harness sits inside `tdls`;
+  - the executable is linked without link-time optimisation and
+    without the folding of identical functions, which could merge
+    equal functions again;
+  - after each link the driver checks that no global or weak function
+    whose name holds the namespace of the library is defined in both
+    units. A cell that fails this check is not measured. Local symbols
+    and the functions of the C++ library are not concerned.
+- **[N76, D14]** A timed unit includes the header of its solver, the
+  header of its case, the header of its backend and `core/cell.hpp`.
+  Nothing else, and not the whole library. A change of another file of
+  the core never recompiles a cell.
+- **[N77]** The core is compiled once per build tree and backend. It
+  instantiates no template of the library.
+- **[N81]** The generated sources are stable: the same cell gives the
+  same bytes. A request that adds cells rebuilds none of the old ones.
+- The build of a cell has a name: a digest of the content of every
+  file that its compilations read, of their command lines, of the
+  identity of the compilers and of the core that it links. The
+  compiler writes the list of the files read. The driver rebuilds a
+  cell when this digest changes, and only then: a change of a case
+  header, of a backend header or of `core/cell.hpp` rebuilds the cells
+  that read it, and a change of the core links every cell again. A
+  self-test edits a case header and sees the rebuild.
+
+### 5.5 How a cell is built
+
+- The driver compiles the units of a cell and links them with the
+  core, by the commands of the toolchain file. It starts every tool
+  with a list of arguments, never through a shell.
+- **[D41]** Every compiler is started under fixed addresses
+  (`setarch -R`), the same way on every backend, so that one source
+  gives one code. Where the system refuses it, the build goes on and
+  the record says so.
+- **[N80]** Each unit has a compile limit, in processor time and in
+  memory (section 15). A cell that exceeds it is recorded as such and
+  the build goes on. A request can ask for it again with other limits.
+- **[N49, N81]** The build scales with the cores, from 8 to several
+  hundreds: one cell per unit, no serial step. It is bounded by the
+  cores and the memory only. The peak memory of a unit bounds the
+  number of jobs.
+- **[N82]** A precompiled header may be used where the toolchain has
+  one. **[free]** It cannot serve a unit that renames the library.
+- **[N43]** The build of each cell is recorded: the whole command
+  lines, the compile time, the peak memory of the compilation, the size
+  of the code, and on GPU the registers per thread, the stack frame and
+  the spills that the compiler reports.
+- **[N43]** The record also holds the number of functions of the
+  library that are left out of line in the timed unit, read in its
+  object file.
+- Where the toolchain file names a disassembler, the record also holds
+  the number of instructions of the timed code and, on a GPU, its
+  loads and stores of local memory. Elsewhere these columns hold
+  `unknown`. They are figures for the readers, never a check.
+
+### 5.6 The hash of a cell
+
+- **[N98, D17]** Every cell has a hash of its code, on CPU as on GPU.
+  It covers the instructions of the timed code, the constants that it
+  reads and its relocations. It leaves out the names and the addresses,
+  so that a twin and a second build of one cell have the same hash.
+- The hash is taken from the code that runs: the object that is
+  linked, and on a GPU the device code of that object, extracted by
+  the tool of the toolchain.
+- The digest is defined by its algorithm, written once in the driver:
+  the sections of the timed code in their order, each relocation
+  replaced by the rank of the first use of its symbol. Fifty lines of
+  standard Python did it for a CPU object in a trial. The binary tools
+  that it needs are named in the toolchain file and recorded with the
+  software.
+- **[N98]** With the hash, two measurements of a cell are known to be
+  of the same code or not. A compiler can give another code at the next
+  build of one source.
+- The hash also checks the declared equalities (4.5) and the twins,
+  and tells which cells a new version of the library left alone.
+
+### 5.7 Where things run
+
+- **[N64, N68]** A request can be cut into jobs for the scheduler of a
+  cluster.
+  Each job is independent: a list of cells and its own pair of record
+  files. A time limit of the scheduler is absorbed by the command
+  `resume` (section 13.4).
+- **[N63]** A compute node may have no network. The stored sets are
+  fetched in a step apart, before the run.
+- **[N65, W]** The process that measures is C++ only. It hands its
+  rows to the driver, the only writer of the records. Starting the
+  cells and writing the records need the driver, so Python and its
+  standard library, on the node that runs.
+## 6. The cell
+
+### 6.1 The name of a cell
+
+- **[D10]** A cell name spells the values of all its compile-time axes
+  in whole words. It is made to be read by an AI: no abbreviation.
+- Grammar:
+  - tokens separated by `/`, in a fixed order;
+  - each token is the name of its axis, then its value, in lower case
+    with underscores, so that a token is readable without its place.
+    The family, the solver, the case and the precision are their own
+    token;
+  - an axis that the cell ignores has the value `any`;
+  - the tokens of the configuration follow each other, so that a
+    configuration has a name of its own, a part of the name of its
+    cells;
+  - a name is also a valid relative path, and the generated files of a
+    cell live under it in the build tree.
+- Order of the tokens: family, solver, case, dimension, precision,
+  right-hand sides, pass width, then the configuration (`tile_size`,
+  `schedule`, `row_interchange`, `unroll_loops`, `inline_functions`,
+  `runtime_indices`, `layout`), then the placement of the matrix, of
+  the right-hand side and of the pivots, then the batch layout.
+- For instance, on one line:
+
+  ```
+  tiled_lupp/static/solve_inplace/dimension_12/double/
+  right_hand_sides_1/pass_width_any/
+  tile_size_4/schedule_right_looking/row_interchange_logical/
+  unroll_loops_forced/inline_functions_compiler_choice/
+  runtime_indices_tested/layout_row_major/
+  matrix_shared/right_hand_side_local/pivots_local/batch_layout_soa
+  ```
+
+- Values that need a rule:
+  - A single tile of the Static solver is `tile_size_single`. In the
+    Dynamic solver the tile size is always its number.
+  - **[D52]** AoSoA carries its width as a number, on every backend:
+    `batch_layout_aosoa_32`.
+  - A cell with no operand in the batch and none in shared memory has
+    `batch_layout_any`.
+  - `factorize` has `right_hand_sides_0` and `right_hand_side_any`.
+  - A case with one right-hand side has `pass_width_any`. In the Static
+    solver the one cell that stands for the widths at or above the
+    number of columns is `pass_width_0`.
+  - A value that the solver ignores (4.5) is `any`: `schedule_any` in
+    a substitution, `unroll_loops_any` in the Dynamic solver.
+- Three tokens can follow, in this order, each only when it applies:
+  - **[D47]** `launch_bound_none`, or `launch_bound_128_1` and the
+    like, for a cell built with another launch bound than the default;
+  - `baseline`, for a baseline cell. It has the name of its cell with
+    `any` for every knob;
+  - `twin_1`, `twin_2`, for a twin.
+- The name is refused before any path is made from it when the
+  declaration of the space does not know it.
+- **[N31, W]** The name holds no backend. A point that exists on two
+  backends has one name on both, so that it is compared across them.
+  Some points exist on one side only: shared memory is on GPU only.
+- The name alone is not the key of a measurement. The key is: the cell
+  name, the target, the build of the cell, the run-time values, the
+  run and the round (section 13).
+
+### 6.2 The timed code
+
+- **[N32]** The timed region is the case on a whole table or batch. The
+  solver is called directly in the loop or in the kernel, as in a real
+  use. No call through a pointer per system. Under `CompilerChoice`
+  the compiler decides what it inlines.
+- **[D12]** The timed call is the overload without the counter. The
+  counters come from the check, outside the clock (section 8).
+- **[D13]** The strides are those of 4.2.
+- **[N29]** On CPU a cell is a plain loop over a range of systems, with
+  no pragma. The parallel region belongs to the runner.
+- On GPU a cell is one kernel. For TiledLUpp one thread solves one
+  system. The kernel carries the launch bound of section 11.6.
+- What a cell stores is in 4.4: its result, and the flag of each
+  system where the entry point returns one.
+- **[N28]** The families and the cases know no backend. A backend
+  provides five things and no more: where the batch lives and how it is
+  filled, how a cell is launched on it, how the end of the launch is
+  awaited and timed, how the values of a baseline are kept (6.4), and
+  what the environment is (device, driver, launch geometry).
+
+### 6.3 The interface between a cell and the core
+
+`core/cell.hpp` is the one narrow interface. From the design:
+
+- **[N76]** A timed unit instantiates one case of one family, for one
+  point of the compile-time axes, inside the launch of one backend.
+- It exports a descriptor of plain data and plain functions. No
+  template crosses the interface.
+- The core sees a descriptor and functions. It is called once per range
+  of systems, never once per system.
+
+**[D11, W]** The interface serves the three families from the start.
+The descriptor holds at least:
+
+- the shape of a system, as four integers. TiledLUpp uses one, N;
+- the list of the operands of one system: for each one its size in
+  elements, its type, its place, and what the case does to it (reads,
+  writes, destroys);
+- the number of right-hand sides, the batch layout and its width;
+- the number of threads per system and the number of systems per call.
+  Both are 1 for TiledLUpp. CooperativeLUpp puts a group of threads on
+  one system;
+- the names of the verdicts that the case returns. For TiledLUpp:
+  solved, refused;
+- the bytes of the local arrays of one thread, and on GPU the bytes of
+  shared memory of one thread;
+- what the case needs before the timed region.
+
+The functions take the first system and the number of systems of their
+range, so that a CPU thread runs its own part. On GPU the cell also
+gives the runner what the occupancy query of the runtime needs for its
+kernel.
+
+A sketch, as an illustration and not a rule:
+
+```cpp
+// core/cell.hpp
+namespace tdls_benchmarks {
+
+struct Operand {
+  int elements;      // per system
+  ElementType type;  // float, double, int
+  Place place;       // local, shared, batch
+  Use use;           // reads, writes, destroys
+};
+
+struct CellDescriptor {
+  int shape[4];
+  int operand_count;
+  Operand operands[4];
+  int right_hand_sides;
+  BatchLayout batch_layout;
+  int aosoa_width;
+  int threads_per_system;
+  int systems_per_call;
+  int verdict_count;
+  const char* const* verdict_names;
+  std::size_t local_bytes_per_thread;
+  std::size_t shared_bytes_per_thread;
+  Preparation needs;
+};
+
+struct CellArguments;  // pointers and strides of the operands, results, flags
+
+extern const CellDescriptor cell_descriptor;
+
+// CPU: one thread runs its range.
+void cell_run(const CellArguments&, std::int64_t first, std::int64_t count);
+
+// GPU: one launch, awaited and timed by the runner.
+void cell_launch(const CellArguments&, std::int64_t first, std::int64_t count,
+                 int block_size);
+
+}  // namespace tdls_benchmarks
+```
+
+- The descriptor holds no name of the cell: a twin must have the same
+  bytes as its cell. The driver knows the name and writes it in the
+  records.
+- The runner owns the memory, the clock and the protocol. A cell owns
+  the timed region only.
+
+The exact types and signatures are **[free]**, within these rules.
+They are corrected from what was awkward, then frozen, at the step that
+section 16 names: after the cases that stress them have been built,
+and after one mock cell of each other family has compiled against
+them. A trial of the preparation held 18 mock cells of the two other
+families with these members and no other.
+
+### 6.4 The baseline cell
+
+- **[N41]** A baseline cell makes the loads and the stores of a cell,
+  each element once, at the same places and with the same loops,
+  without the solve. On GPU it also holds the cost of the launch and of
+  the scheduling of the blocks.
+- There is one baseline per case, solver, dimension, precision, number
+  of right-hand sides, placement and batch layout. It ignores every
+  knob.
+- **[D21]** A baseline has one form per backend. Compilers remove what
+  is not used: with no care, one compiler kept 4 loads of 20.
+- **[D56]** A baseline is checked by its result. Every value that it
+  loads reaches a value that it stores: for instance each stored
+  element is the sum of a few loaded ones, and each loaded element
+  enters one sum. The check compares what was stored with the same
+  sums made on the host, bit for bit. A load or a store that the
+  compiler removed then shows in the check, and the row carries a mark
+  (section 13.5). Nothing is counted in the object. The exact sums are
+  **[free]**; they use additions only, which no compiler fuses.
+- **[D51]** A baseline is recorded beside its cell and is never
+  subtracted from it. On a GPU the loads and the solve overlap, their
+  times do not add, and a baseline can last longer than its cell
+  (section 18.7). The few additions of its form add a little time: a
+  baseline is a mark, not a term of a difference.
+
+### 6.5 The support unit
+
+- **[N14, W]** The support unit does, outside the clock, what a case
+  needs and what the check needs, with the same configuration as the
+  cell:
+  - it makes the factors that a substitution needs, and the half-solved
+    columns that `backward_inplace_multirhs` needs;
+  - it ends the solve of a case that gives no solution, such as
+    `factorize` or `forward_inplace_multirhs`, so that the check has a
+    solution to read;
+  - it solves the systems of the visit again by the overload with the
+    counter, and gives the counters of section 8 [D12].
+- It includes the library under another namespace name (5.4).
+- It runs on the host, on every backend, and it is compiled without
+  fused multiply-add, as the generators are. The factors that a
+  substitution receives then have the same bits on every backend and
+  with every compiler. No kernel of the library other than the timed
+  one runs on the device in the process of a cell: a second kernel
+  could change the stacks of the device (section 11.5) and what the
+  timed kernel finds.
+- A support unit depends on the case, the solver, the dimension, the
+  precision, the number of right-hand sides and the configuration. It
+  does not depend on the placement nor on the batch layout: it works on
+  plain local arrays. The driver names it by these values and builds it
+  once for all the cells that share them. Its cost is measured at the
+  first step of section 16.
+
+### 6.6 Twins
+
+- **[N40]** A twin is a cell compiled a second time, from the same
+  source, under another name. The gap between the twins is what a
+  difference between two cells must exceed to mean anything.
+- **[D7]** Twins are an option of a request, never an obligation. A
+  twin that was asked for is always built and timed, also when a
+  request asks for one measurement per hash.
+
+## 7. Systems
+
+### 7.1 Sets
+
+- **[N19]** A cell is measured on several system sets, selected at run
+  time.
+- **[N20]** Synthetic sets are named kinds with parameters and a seed,
+  as the test matrix generators of LAPACK and MAGMA name theirs.
+- **[D24]** The generators plug in freely: adding a kind touches no
+  cell and no other kind. There are several kinds. The quality of the
+  random numbers does not matter.
+- **[N21]** A synthetic set is deterministic and identical on the host
+  and on the device. It is generated from the index of each entry, as
+  `examples/common/hash01.hpp` does. That existing hash stays the first
+  generator, as the author decided on 2026-12-21.
+- **[N93]** A system depends on its set and on its rank only: every
+  backend solves the same systems for the same sample.
+- **[D24]** Systems are generated on the host when that cost is
+  negligible, and on the device only when the host is too slow for a
+  large batch. The generation leaves no variable alive during the
+  solve. The writer reads it so: the generation is never inside the
+  timed code, and no value that it computed is in a register when the
+  clock starts.
+- **[D25]** The generators are compiled without fused multiply-add, as
+  long as that stays easy and gives the same systems everywhere: it did
+  on the four toolchains tried. A set then has the same bits with every
+  compiler and on every backend. The solver stays free: nothing forbids
+  a compiler to fuse inside the solve.
+- A self-test compares the bits of a set between the host and each
+  device, and between the compilers of two build trees.
+- The right-hand side of a system is drawn as the matrix is. It is not
+  computed from a planted solution.
+- How a `float` set is made from the generator is **[free]**, under two
+  rules: the same bits on every backend, and the rule is recorded.
+- **[N9]** A record states the values of the stability knobs.
+
+The first kinds **[D55]**:
+
+- `uniform`: uniform random entries in [-0.5, 0.5], as the LINPACK and
+  HPL generators. It is the reference kind and the default set of a
+  request, alone.
+- `prescribed`: one family where the moves of the rows are designed.
+  Four parameters:
+  - the share of the steps where a row is exchanged inside the tile;
+  - the size of the group of neighbouring systems that exchange alike;
+  - the share of the steps where the search below the tile fires;
+  - the size of the group of neighbouring systems that fire alike.
+
+  A group of one gives each system its own sequence; a group of the
+  whole set gives one sequence to all, which matters inside a warp.
+  Both shares at zero give the still set, where no row moves. Both
+  above zero give a set where exchanges and searches are prescribed
+  together.
+
+Rules of the prescribed family, from the writer:
+
+- "Inside the tile" depends on the tile size. A prescribed set is
+  built for the tile size of its cell: from one tile size to another
+  the behaviour is the same and the systems are not.
+- A single tile has no row below it: a share of searches above zero is
+  not applicable there (section 13.5).
+- The generator is not written. The trials of the preparation had two
+  narrower ones. How it builds its systems is **[free]**. What it must
+  give is checked by the counters of the visit (section 8): the row
+  holds the shares asked and the shares counted.
+
+Kinds that come with the step that needs them **[N20]**:
+
+- uniform entries with a given share set to zero at random. On request
+  only [D55];
+- a given condition number;
+- the pathological systems of issue #18.
+
+**[D55]** No set imitates the Jacobians of a behaviour of MFront. The
+pure LU harness stands for no use; the solve inside a real behaviour is
+the law harness (section 17).
+
+What a kind asks of the solver depends on the configuration: the tile
+size, the layout, the dimension and the precision change how many rows
+move. So a set other than a prescribed one has no pivot behaviour of
+its own. A choice made on one set can be wrong on another (section
+18.8): before a choice, measure on two sets.
+
+- **[N25, W]** The figures that describe the work are counted for each
+  visit, by the check (section 8). The condition numbers belong to the
+  set alone and are computed once.
+
+Captured and stored sets come later (section 17):
+
+- **[N22]** Captured sets hold systems extracted from real simulations.
+  Each records its provenance (code, version, behaviour, loading,
+  iteration) and the license of its source.
+- **[N23]** A stored set is a self-describing binary file, exact to the
+  bit, read from C++ without dependency and from Python. Large sets
+  stay out of Git: they are fetched on demand and checked by a
+  checksum. The synthetic sets need no download.
+- **[N24]** A captured set exists for the dimensions of its source
+  only. Each set states the dimensions and precisions it serves.
+
+### 7.2 A batch out of the caches
+
+- **[N96]** An operand that lives in the batch is measured on a batch
+  out of the caches, on CPU as on GPU. A batch has no size of its own:
+  in the caches the time per system depends on the size chosen, on N
+  and on the machine, and out of them it no longer does.
+- **[N96]** The batch holds different systems, in the order of the set,
+  unless the placement also uses the table (7.3).
+- **[N37]** For an operand that lives in the batch, the memory is part
+  of the measure. The baseline cell tells its part of a time.
+- The size of the batch comes from the probe: section 10.2 on CPU,
+  section 11.3 on GPU.
+
+### 7.3 Masked transfers and the table
+
+- **[N92]** The accesses of the solve to the place where an operand
+  lives are measured. What only brings an operand to that place before
+  the solve, or takes the result out after it, is masked. A processor
+  computes in its registers only, so every operand passes through them:
+  - an operand in the batch: nothing is masked, its round trips to
+    memory are the placement;
+  - an operand in shared memory: the load from global memory before the
+    solve and the store to global memory after it are masked; the
     accesses between the shared memory and the registers are measured;
-  - a local operand: the load from global memory, or from the batch
-    on CPU, before the solve and the store after it are masked. Local
-    operands that do not fit the registers live in the local memory
-    of the thread: these accesses belong to the solve and are
-    measured.
+  - a local operand: the load from the batch before the solve and the
+    store after it are masked. Local operands that do not fit the
+    registers live in the local memory of the thread: these accesses
+    belong to the solve and are measured.
 
   The rule applies to each operand of a placement.
-- N93. A masked transfer goes through a table that stays in the
+- **[N93]** A masked transfer goes through a table that stays in the
   cache. A sample is one table: K different systems of the set, the
   most within 1 MiB, a power of two, 256 at least. Thread i reads
   system i modulo K and stores its result in slot i modulo K: the
   threads of a warp hold different systems, and the threads that hold
   the same system store the same values. The next sample takes the
-  next K systems. A system depends on its set and on its rank only:
-  every backend solves the same table for the same sample. On GPU the
-  launch has the size of N35, whatever the placement. Masked is not
-  free: a read and a write in the cache remain, and the baseline cell
-  gives them (N41). A thread takes all its operands from one system.
-  In a placement that mixes an operand in global memory with a masked
-  one, the slot of thread i in the batch holds system i modulo K, as
-  the table does. On GPU the table is stored in packs of the warp
-  size read by the probe, so that the threads of a warp read
-  neighbouring addresses.
-- N94. On CPU every thread solves the table of a sample once: a core
-  that solves a system again solves it faster. The thread copies a
-  window of the table to its own buffer outside its clock, a quarter
-  of its share of the second-level cache, 256 KiB when it cannot be
-  read. It then takes each system from the buffer to its local arrays,
-  solves it, and stores the solution in the buffer. The buffer holds
-  one system after the other.
-- N95. A measurement that goes through tables holds 32 samples at
-  least, so 8192 different systems at least. The samples are kept
-  (N36). Each sample solves other systems, so a reader takes their
-  mean: a median would drop the costly systems.
-- N96. An operand that lives in the batch is measured on a batch out
-  of the caches, on CPU as on GPU. A batch has no size of its own: in
-  the caches the time per system depends on the size chosen, on N and
-  on the machine, and out of them it no longer does. The batch holds
-  different systems, in the order of the set, unless the placement
-  also uses the table (N93). Its size comes from the probe (N34,
-  N35).
-
-Why a cell must be alone in its unit. GCC decides what to inline with
-budgets on the size of the whole unit, so the code of a cell depends on
-its neighbours. Time of a cell against the same cell alone in its unit,
-N = 12 in `double`, AoS, 256 systems per thread, every variant
-interleaved in one program (Ryzen 7 9800X3D, GCC 13.3 `-O3`, three
-runs, 2026-12-20):
-
-| Cell | twin, alone | among 4 | among 36 | among 48 |
-|---|---|---|---|---|
-| tile of 3, right-looking | 1.00 | 1.00 | 1.02 | 1.18 |
-| tile of 4, right-looking, the default | 1.01 | 1.00 | 1.08 | 1.14 |
-| tile of 4, left-looking, column-major | 1.00 | 1.03 | 1.00 | 1.19 |
-| physical interchanges, a single tile | 0.99 | 1.00 | 1.00 | 1.00 |
-
-- The cell of the first line is 7051 bytes with the solver inlined when
-  it is alone, and 1171 bytes with a call among 48. The cell of the
-  last line has the same code in the four units.
-- The gap is a difference of code, not noise: the three runs gave
-  1.180, 1.182 and 1.179, and a large batch keeps it.
-- Clang gives the same code in the four units.
-- With the inlining forced in the library, GCC gives the same times
-  alone and among 48, within 1 %.
-- GCC names the limit in its report: `inline-unit-growth`, for 167
-  calls of a test unit of ten dimensions (GCC 14.2, 2026-12-21). The
-  library asks for plain `inline` on CPU.
-- At N = 4, on systems never solved before, the same loop takes 36 ns
-  and 61 ns in two units of ten dimensions, and 45 ns alone in its
-  unit, where one step of the solver stays out of line.
-- A cell alone with the inlining forced: 33 ns at N = 4 (45 as
-  declared), 93 ns at N = 8 (107), 239 ns at N = 12 (242). Not
-  measured with GCC 15.
-
-One cell per unit is thus needed for the measure, not only for the
-build (N74). A cell alone often gets the most inlining of GCC, not
-always. The same configuration in a large unit of an application may
-get less. The library declares its inlining and the compiler of the
-caller decides: the harness does not force it.
-
-Why the inlining becomes an axis. Clang inlines under a fixed cost
-threshold, and the steps of the solver are above it. On one machine,
-with Clang 16 to 20, 22 and 23:
-
-- 5 to 9 functions of the Static solver stay out of line, the entry
-  point included.
-- Over 64 cases (three entry points, a Newton loop around the solver,
-  both precisions, N = 3 to 24, Clang 17 and 22), forcing the inlining
-  is 1.8 times faster in median, and 32 % slower in one case.
-- With GCC 12 and 14, forcing changes the time by -25 to +27 %, with
-  no rule. With eight calls of the solver in one function, it
-  multiplies the code of GCC by six.
-- Forcing does not grow the code with N, up to N = 128.
-
-Neither choice wins everywhere: it has to be measured. The library
-has a knob in its configuration, `inline_functions`, with three
-values: `Forced`, `CompilerChoice`, the default, and `Forbidden`. No
-value follows the target: choosing per machine is the role of the
-autotuner. The harness sweeps the first two values as any other knob
-and passes no macro.
-
-What the rules N92 to N96 rest on. Out of the caches, with every core
-or the whole device busy, the time of a small system is the time of
-its loads and stores. Measured on one workstation, 2026-12-21 (Ryzen 7
-9800X3D, RTX 5080):
-
-- On CPU with 8 threads, a batch solved in place out of the caches
-  is read at 3 GB/s per thread and written back at the same rate,
-  for every N from 1 to 16, on a loaded machine and on an idle one.
-  A fixed count of 12 500 systems per thread is in the caches or out
-  of them, depending on N and on the machine.
-- On GPU, in place in global memory, the cell and its baseline
-  agree within 1 % at N = 2.
-- The solve cannot be isolated by a subtraction: the loads and the
-  solve overlap, and their times do not add. Nor by a clock read
-  inside the kernel, which also counts the other threads of its
-  multiprocessor.
-- A placement that copies its operands to local arrays costs 1.0 to
-  2.0 times more when they come from the batch than from a table
-  that stays in the cache. The ratio follows the local memory of
-  the resident threads against the cache of the device, not N: 1.0
-  below 30 MB, 2.0 at 47 MB, 1.2 at 277 MB, for a cache of 67 MB.
-  The stream of the batch evicts the local arrays.
-- On GPU, with tables of one size, one system for every thread is
-  15 to 26 % faster from N = 4 to 8, 5 % at N = 16, and the same
-  from N = 24: the threads of a warp then follow one path. The same
-  32 systems in every warp stay within 5 % of a full table. At
-  N = 4 they move from -12 to +5 % with the 32 systems that are
-  drawn. The diversity inside a warp is what counts, and a table
-  keeps it.
-- On CPU a system solved again and again is solved faster than a
-  new one: 5 to 12 % from N = 8 to 32, 41 % at N = 6, up to
-  3.2 times at N = 4, with a table of 4096 systems. The branch
-  predictor is the likely cause, not checked with a counter. The gap
-  depends on the processor and on the code that the compiler wrote.
-- On CPU, when each system is copied to local arrays and the batch
-  is only read, a batch streamed from memory costs as much as new
-  systems held in the cache of the core at N = 4, 3 % more at N = 6
-  and 8, 9 to 27 % more from N = 12 to 32.
-- On CPU, when the batch is solved in place, it is read and written
-  back. Out of the caches it then costs 1.2 to 2.8 times the time
-  of a batch in the caches with 8 threads, up to 1.4 times with 4
-  threads, and the same within 2 % with one thread up to N = 16:
-  the cores share the memory.
-- On CPU the time per system of a batch solved in place stops
-  moving when the batch of a thread reaches 16 times the cache
-  within its reach, its second-level cache plus its share of the
-  third: within 1.2 % with 8 threads and with 4, one noisy case at
-  2.2 %. At 8 times it is still 3 to 6 % below.
-- On CPU a table solved again at each sample is solved faster from
-  its third time: 34 to 54 % at N = 4, 18 % at N = 8, 4 to 10 %
-  from N = 12 to 24. With a new table at each sample the time is the
-  one of new systems, and the samples agree within 1 %.
-- On CPU the frequency of the cores follows the load. On the
-  workstation (driver `amd-pstate-epp`, governor `powersave`) the
-  cores start near 3.3 GHz for a maximum of 5.2 GHz, and a program
-  runs 25 % slower during its first second.
-- On GPU a launch on a table that the device never read lasts as
-  long as the next launch on the same table: the medians agree
-  within 0.5 %. One warm-up launch per kernel is enough. A batch
-  solved in place lasts the same whether it holds copies of the
-  table or systems all different, within 1.5 %.
-- On the workstation one launch out of eight lasts 20 to 25 % more,
-  with the desktop on the same device and its clocks not locked. Its
-  clock went from 360 MHz at rest to 2617 MHz under load, for a
-  maximum of 3090 MHz.
-- On GPU a table of 2 to 3 MiB lasts as long as a table within
-  1 MiB up to N = 12, 1 to 2 % more at N = 16 and 24 in `double`,
-  5 % more at N = 16 in `float`.
-- On GPU the time follows the row moves of the systems: dominant
-  systems, uniform systems and systems with half of their entries
-  zero take different times (N20).
-- On sets that mix these three kinds, the last one included alone,
-  the mean of 32 tables of 256 systems stays within 0.5 % of the one
-  of tables of 4096 (N = 8 to 24). From one table to the next the
-  time moves by 1.2 to 3.1 % with tables of 256, by 2.2 to 5.8 % with
-  tables of 64, by 0.3 to 1.7 % with tables of 4096.
-- A larger table costs time, dense systems, against the table
-  within 1 MiB. With 256 systems: under 2 % up to N = 64. With 512:
-  1 to 2 % at N = 16 and 24, 3 to 5 % at N = 32. With 1024: 3 % at
-  N = 16, 9 to 14 % at N = 32. With 4096: 11 to 18 % from N = 16.
-  With 16 384: 17 to 59 %.
-- On CPU, 20 measurements of 32 tables of 256 systems, each on other
-  systems, differ by 0.6 to 1.8 % on a set that mixes systems of
-  different costs and by 0.4 to 2.2 % on a set of one kind: the mix
-  adds nothing that the noise of the timing does not hide. From the
-  times of the kinds of N20, the sampling error of 8192 systems of a
-  set that mixes them is 0.8 % at N = 4 and 0.5 % at N = 8.
-- On GPU a table in packs of 32 systems costs 5 to 19 % less than a
-  table that holds one system after the other, from N = 4 to 16, and
-  the same elsewhere (local placement). On CPU the buffer that holds
-  one system after the other costs 4 to 17 % less than one array per
-  entry, from N = 4 to 32.
-- On GPU, storing the solutions in a table kept in the cache instead
-  of global memory gives the same solutions. It changes nothing up to
-  N = 12 in `double`, -2 to +5 % from N = 16 to 32, and 6 to 15 % in
-  `float` at N = 16 (local placement).
-
-Why these rules hold on any machine:
-
-- No rule depends on the name or the vendor of a machine. A size is
-  either read by the probe, or the same on every machine.
-- The table is the same on every machine on purpose: it is the data.
-- 256 is a multiple of every warp width and of every AoSoA width: a
-  table is a whole number of warps and of AoSoA blocks on every
+  next K systems.
+- The systems of a table are those whose matrix and one right-hand
+  side fit 1 MiB, whatever the case, so that every case solves the
+  same tables.
+- The results and the flags go to arrays of K slots of their own. The
+  table is never written: every launch of a sample reads the same
+  values.
+- **[N93]** A thread takes all its operands from one system. In a
+  placement that mixes an operand in the batch with a masked one, the
+  slot of thread i in the batch holds system i modulo K, as the table
+  does.
+- **[N93]** On GPU the table is stored in packs of the warp size read
+  by the probe, so that the threads of a warp read neighbouring
+  addresses.
+- **[N93, D27, D51]** Masked is not free: a read and a write in the
+  cache remain. The author accepts this rest as long as it is hardly
+  seen. The time of a cell on tables is the whole cell, with this
+  rest. The baseline cell is recorded beside it and is never
+  subtracted. The rest is small above the smallest sizes: 4 % of the
+  cell at N = 12 in `double`, 9 % at N = 16 in `double`. It dominates
+  at the smallest dimensions in `float`: there the time of a cell on
+  tables is mostly its transfers (section 18.7). No clock is read in
+  the threads, and no solve is repeated to subtract.
+- **[N95, D48]** A visit on tables takes 32 samples in each round by
+  default, so 8192 different systems at least. Each sample solves
+  other systems.
+- 256 is a multiple of every warp size and of every AoSoA width: a
+  table is a whole number of warps and of AoSoA packs on every
   backend.
-- On CPU the timed part of a masked operand works in the buffer of
-  its thread, and each thread solves the table: the number of cores,
-  of sockets and of memory nodes does not change a sample.
-- The price of the table depends on the device: its cache against the
-  local memory of its resident threads. It is measured on one device.
-  A device whose second-level cache is split between dies holds less
-  per die: the probe compares the table with the smallest level that
-  a thread reads, and the record says when the table exceeds a quarter
-  of it.
-- The floors, 4 GiB on a device and 256 MiB for a CPU thread, are the
-  same on every machine. The first is 16 times the largest device
-  cache known in 2026. The second is 16 times 16 MiB: the largest
-  cache per core found, on AMD X3D processors, is 13 MiB with every
-  core busy.
-- The factors, 16 times the cache and a quarter of it, were set on
-  one machine. With 8 threads and with 4, which changes the reach of
-  a thread, the same factor finds the plateau.
-- A size that the probe cannot read, or reads wrong, can be given in
-  the preset of the machine. A record states each size with its
-  source: read, given or unknown.
-- A batch holds less than 2^31 elements in each array: the strides of
-  the library are `int`.
-- The record holds the number of functions of the library left out of
-  line in a cell, read in its object file.
-- With HIP the local placement and its table were built from the
-  same source as with CUDA and run on an integrated AMD device: same
-  solutions, host clock and events within 0.3 %, and the occupancy
-  query answers. Nothing else has run with HIP, nor on a second
-  machine.
+- The table is the same on every machine on purpose: it is the data.
+  Its price depends on the device: its cache against the local memory
+  of its resident threads. The probe compares the table with the
+  smallest cache level that a thread reads, and the record says when
+  the table exceeds a quarter of it.
 
-### 3.6 Machines the design must hold on
+How a CPU thread and a GPU launch use the table is in sections 10.3
+and 11.4.
 
-The harness is designed once, for the three kinds of machines of the
-reference campaigns: a workstation with a consumer CPU and a consumer
-NVIDIA GPU, a cluster with server CPUs and professional NVIDIA GPUs, a
-cluster with server CPUs and professional AMD GPUs. A measurement taken
-on one machine never fixes the design.
+## 8. The check
 
-- N45. The harness skips a cell only when it is exactly the same
-  computation as another one, on every machine (N15). It never skips a
-  cell because it ran as fast as another one somewhere: that may be
-  false on the next machine.
+- **[N39]** Every visit is checked, on the systems that it solved. The
+  check never runs inside the clock. It runs on the host, after the
+  last sample of the visit, on results that were copied out after each
+  sample.
+- **[D26]** The check records and gives no verdict. For each timed
+  pass it records the smallest, the median, the mean and the worst
+  backward error of the systems, and the counters. There is no
+  threshold in the harness: the harness takes the solver as sound, and
+  the reader of the records concludes.
+- The backward error of a solution x of A x = b is
+  ‖b - A x‖ / (‖A‖ ‖x‖ + ‖b‖), in the infinity norm. It is the only
+  error of the harness. It is computed in `double`, without the
+  library and without fused operations. A null system has a null
+  error. With several right-hand sides, each column is one solution.
+- Before each sample the outputs are filled with NaN (section 9.1). A
+  cell that stores nothing then shows: in a trial, cells made to store
+  nothing passed 18 checks of 80 on results left by the cell before,
+  and none once the outputs were filled.
+- A solution that holds a value that is not finite has an infinite
+  error. The worst error shows it, a column counts these solutions,
+  and the median and the mean are taken over the others.
+- A system that the solver refuses has no solution: it is counted, and
+  it has no backward error. With half of the entries zero, 41.7 % of
+  the systems are refused at N = 4.
+- **[D12, W]** The counters are:
+  - the systems that the timed code solved, from its flags;
+  - from the support unit on the same systems: the systems solved, the
+    systems refused, the weak pivots (the counter of the library), the
+    steps with an exchange of rows, and the steps whose exchange takes
+    a row from below the tile.
+- The exchanges are read in the pivots. Under `Physical` the pivot
+  array holds the interchanges: step j exchanges when its entry is not
+  j. Under `Logical` it holds the permutation: the support unit replays
+  it as interchanges, then counts the same way.
+- The two counts of solved systems can differ by a few systems per
+  million when the compiler fuses operations in the timed code: it is
+  not a fault of the harness (section 18.3).
+- When a case gives no solution, the support unit ends the solve before
+  the check (6.5).
+- **[D56]** A baseline cell is checked too, bit for bit (6.4). Its row
+  holds the number of values that differ.
+- A table is checked at each sample. A batch is checked once, on its
+  last pass: every pass of a batch solves the same systems again. The
+  record states how many systems were checked. A request can lower
+  that number.
+- The figures of each pass are in the row of its sample. The row of
+  the visit holds their summary: the worst error, and the sums of the
+  counters. A request can also ask for the number of systems per
+  decade of error.
+- **[N39]** Nothing is hidden: a pass with systems that were not solved
+  or with a large error is recorded as it is, with its times.
+- **[N87]** The stability benchmark of issue #18 reads the same cells
+  and sets through these figures.
+- A use of the check that needs no verdict: a cell that a compiler
+  built wrongly. Right cells with several tiles also reach large
+  errors, near 1e-8 in `double` and 1e-3 in `float` on `uniform` at
+  N = 12, so the worst error alone does not tell. Every compiler
+  solves the same bits: the errors of one cell under two compilers
+  tell. One recent Clang gives wrong solutions in some cells (18.3).
 
-The probe:
+## 9. Measuring: the protocol
 
-- N46. A probe runs once at start and reads the machine. On CPU: the
-  allowed cores, the physical cores and their kinds, the sockets, the
-  caches, the frequency governor, the load. For each visible device:
-  its name, its architecture, its number of multiprocessors, its warp
-  width, its limits of shared memory, its memory, the cache sizes that
-  the runtime or the kernel driver reports. For each cell on a
-  device: its registers, its stack frame, its occupancy.
-- N47. The probe has two uses. It sizes the run: threads, batch,
-  blocks, waves. And it is the context written in the records.
-- N48. The probe depends on nothing: the affinity mask and `sysfs` on
-  CPU, the CUDA or HIP runtime on GPU. hwloc, the usual library for
-  the CPU part, is not required. A value that cannot be read is
-  recorded as unknown.
+### 9.1 The process of a cell, and a visit
 
-Where the cache sizes come from, read in the documentation and the
-sources of the runtimes and of the Linux kernel (2026-12-21):
+**[D45]** One process runs one cell, with all its visits of one round,
+then exits. A visit is the cell under one set of run-time values. No
+setting gives one process per visit. In order:
 
-- CPU: `/sys/devices/system/cpu/cpu*/cache/index*/` gives the level,
-  the type and the size of each cache, and the CPUs that share it.
-  The sizes, the sharing and the number of levels can differ from one
-  core to the next: the probe reads every measured core. An arm64
-  machine whose firmware does not describe its caches shows no size
-  there, and the C library has no other source. A virtual machine may
-  show sizes that are not those of its host.
-- NVIDIA: `cudaDeviceProp::l2CacheSize` is the whole second-level
-  cache of the device, in bytes. No other level can be read.
-- AMD: the kernel driver lists the caches of each device in
-  `/sys/devices/virtual/kfd/kfd/topology/nodes/*/caches/*/properties`,
-  in KiB, readable without privilege. It lists the second level of
-  one die, the number of dies (`num_xcc`), and the third level when
-  the device has one. `hipDeviceProp_t::l2CacheSize` is the same
-  second level of one die, in bytes: HIP gives no third level. A node
-  is matched to a HIP device by its PCI address.
-- For the devices before the MI300 family, the kernel holds these
-  sizes in its own tables.
-- Known wrong readings for an MI300: Linux 6.5 and 6.6 list 8 MiB and
-  no third level, Linux 6.7 lists the second level already multiplied
-  by the number of dies. The driver packages of ROCm 5.7 to 6.1 do
-  the same. Before Linux 5.14 no second level is listed for any
-  device. A container can be denied these files.
+1. read the machine (section 12);
+2. on GPU, set the size of the stacks of the device, before any launch
+   (section 11.5);
+3. allocate the memory once, for the largest visit of the cell, and
+   make the systems;
+4. prepare what the case needs (6.5);
+5. for each visit: warm up, take the samples, check (section 8), and
+   hand the rows to the driver (section 13).
 
-Build:
+Before each sample, outside the clock, the runner does the same thing
+for every cell: it copies the inputs again from a copy that no launch
+touches, also where the case destroyed nothing, and it fills the
+outputs with NaN [N33, W]. After each sample on a table, and after the
+last pass on a batch, it copies the results out for the check. What
+runs just before a timed launch is then the same
+plain copy for every cell: no kernel of the library, and never a step
+that only some cells have (section 18.7).
 
-- N49. The build scales with the cores, from 8 to several hundreds:
-  one cell per unit, no serial step. The peak memory of a unit bounds
-  the number of jobs: 0.2 GB with GCC and Clang, 0.5 GB with nvcc,
-  0.9 GB for the heaviest cell seen.
-- N50. The build tree can sit on a local disk. Tens of thousands of
-  small files are slow on a network filesystem.
-- N51. The build host is not the run host: a login node has another
-  CPU and no GPU. Configuring and building need no device. The target
-  architectures of the CPU and of the GPU are explicit flags of a
-  preset, never those of the build host by default.
-- N52. The harness asks no more than the library: the same floors for
-  CMake, the compilers and C++20, Makefiles or Ninja. The precompiled
-  header and the compiler cache are optional.
+- **[N89]** A cell is timed inside the program, with the idiom of its
+  backend, never by an outer profiler.
+- **[N42]** Times are reported per system, with the systems per second.
+  With several threads on CPU the row gives two times per system: the
+  one of a thread, and the one of the machine, which is the first
+  divided by the number of threads. Only the second compares a CPU
+  with a GPU.
 
-Measurement on CPU:
+### 9.2 Warm-up and samples
 
-- N53. The cores to use come from the affinity mask that the scheduler
-  gives, never from a count of the machine. One bound thread per
-  physical core, whether the hardware threads are enabled or not.
-- N54. Each thread allocates and first touches its own batch, so that
-  the memory stays local on several sockets.
-- N55. Each thread reads its own clock around its own batch. The fork,
-  the join and the slowest thread never enter the time of a cell, with
-  8 threads or with 256. A repetition records the spread over the
-  threads, not one sample per thread, so that a record keeps its size
-  on any machine.
-- N56. The reference is the loaded machine, every core busy. A server
-  CPU runs slower under load than with one busy core, and production
-  runs loaded.
-- N57. Cores of different kinds are not mixed in one statistic.
-- N58. The record states whether the batch of a thread fits the
+- **[N36]** A measurement has warm-up passes, then samples. The warm-up
+  ends on a stable control time, not on a set duration: the clocks of a
+  processor and of a device follow the load.
+- On CPU the control is a loop on registers, run by every thread that
+  will be timed. Two forms:
+  - the long form, for the first visit of a process when the driver
+    has no reference: readings of 0.3 s, until three in a row agree
+    within 1 %;
+  - the short form, everywhere else: readings of 10 ms, until three in
+    a row agree within 1 % among them and with the reference. The
+    reference is the median of the three readings of 10 ms that close
+    each visit, after its samples. The driver hands the last one to
+    the next process.
+
+  A rule on short readings alone is wrong: on a core that starts at
+  its low clock it ends at the low clock (section 18.6).
+- On CPU, after the control loop, the cell runs once without a clock:
+  on a table that no sample uses, or on the first systems of the
+  batch, which the restore then puts back.
+- On GPU the warm-up launches the cell until two launches in a row
+  agree within 1 % and the device has been loaded for 50 ms at least
+  without a pause. Every warm-up launch works on the same data, which
+  no sample uses on tables. Two equal launches alone end too early:
+  a device lowered its clock after 30 to 38 ms of load.
+- Both warm-ups have a cap (section 15). When it is met the visit goes
+  on and its row says so.
+- **[N36]** On GPU the first launch of a kernel is never a sample: it
+  loads the code and wakes the device.
+- **[N95, D48]** A visit on tables takes 32 samples in each round. A
+  visit on a batch takes 5 passes in each round. Both are settings.
+- **[D42]** There is no time limit on the samples by default. A time
+  limit per visit is an option of the request. A visit that it cuts
+  keeps the samples it has, and the record says how many.
+- **[D53]** Apart from it there is a safety stop: a cell process that
+  lasts more than one hour is stopped by the driver and recorded with
+  a status of its own, and the run goes on. The delay is a setting and
+  can be turned off. It is not a limit of measurement.
+- **[N36]** The samples are kept. No statistic is chosen at measurement
+  time. The row of a visit also gives the mean, the median and the
+  extremes of its samples, for a quick reading.
+- **[N95]** A note for the readers: each sample of a table solves other
+  systems, so their mean is the time of the set. A median would drop
+  the costly systems. The spread of these samples is not a noise.
+- A CPU measurement has no minimal duration: 0.5 to 2 % of noise with
+  32 short samples is accepted (decided by the author on 2026-12-21).
+- **[D49]** On GPU the row of a visit records the number of whole waves
+  of its launch. The harness refuses no launch for its length.
+
+### 9.3 Rounds, order and noise
+
+- **[N40]** The noise is measured, not assumed.
+- **[D46]** A run makes three rounds by default. A request can ask for
+  one or for five: odd numbers are the good ones. A round visits every
+  cell of the request once. Each round draws again what a repetition
+  inside one process cannot draw:
+  - a fresh process for each cell;
+  - a fresh copy of the executable of each cell, made beside the
+    original and kept until the end of the run. A hard link is not a
+    copy. The same machine code runs at another speed from another
+    place in memory, and a new process of the same file keeps its
+    place (section 18.6);
+  - on GPU, a helper process that holds another amount of device
+    memory beside each round: nothing in the first round, then two
+    amounts far apart (section 15). Where a device accepts one process
+    only, nothing is held and the row says so. The size of the batch
+    is computed as if the largest amount were held, so that it is the
+    same in every round.
+- **[D46]** The rounds solve the same systems: the same tables and the
+  same batch.
+- **[D46]** The records keep one row per visit and per round. The
+  statistic over the rounds belongs to the reader (section 14.4).
+  There is no threshold, no automatic extra round and no huge page for
+  the code.
+- Rounds do not cure an error that every round repeats, such as a
+  wrong warm-up rule.
+- The effects of a fresh copy and of held memory were measured on one
+  workstation. On a new machine, a first request of 20 cells with ten
+  rounds shows its own spread.
+- **[D29]** The harness does not watch the machine. A machine at rest
+  is the role of the author, who starts the runs. The state of the
+  machine is recorded with each visit (section 12).
+- **[D50]** On GPU that state holds whether the device drives a
+  display. A row taken with an active display carries a mark; the
+  harness measures anyway (section 18.7).
+- **[D29]** A cell can be measured again, in the same run or in another
+  one. Both results are kept. Asking again for known cells, to compare
+  two runs, is left to the one who drives. It is never an obligation.
+- **[N40]** The order of the cells is shuffled in each round. The seed
+  of the shuffle is recorded.
+- **[N40, D7]** Twins and other control cells are options of a request.
+- **[N40]** Comparing two cells is the work of the tools that read the
+  records. The harness gives them the samples, the state of the machine
+  and, when asked, the twins.
+- One timing at a time on a machine: the driver holds a lock file
+  while a cell process runs, and it runs no build of its own
+  meanwhile. Two drivers of two build trees share the lock: its path
+  is a setting of the machine. This is not a watch of the machine:
+  the programs of other people are not seen [D29].
+
+### 9.4 What is recorded with the time
+
+- **[N43]** The clocks of the machine are recorded with each visit,
+  read before and after its samples: on CPU the frequency of the cores
+  it used, with the governor and its driver; on GPU the clocks and the
+  performance state of the device. Each CPU thread reads the frequency
+  of its own core just after its last sample: read on an idle core,
+  the value is a request and not a speed. The clock that a device
+  reports lags by up to half a second: it is context, never a proof.
+- **[N58]** The record states whether the batch of a thread fits the
   caches read on the machine, and whether the batch of a device fits
   its cache.
-- N59. Nothing assumes x86: a portable clock, and every flag of an
-  architecture in a preset.
-- N90. The harness runs on Linux only: the probe reads its affinity
-  mask and its `sysfs`. The library keeps its other platforms.
+- **[D44]** Section 12 gives the whole list.
+## 10. Measuring on CPU
 
-Measurement on GPU:
+### 10.1 Threads
 
-- N60. The device comes from the visible set that the scheduler gives.
-  One process per device, one launch at a time on a device.
-- N61. The limits of a device are read at run time: shared memory per
-  block, device memory, width of a warp, which is not 32 on every
-  device. A cell that does not fit is skipped with its reason. The
-  block sizes are multiples of the warp width.
-- N62. Nothing needs root. The harness does not lock the GPU clocks: it
-  records their state.
+- **[D4]** Two targets on CPU, with the same executable: one thread
+  alone, which is the measurement of an idle machine, and every allowed
+  physical core busy. A request can ask for any other number.
+- **[N56]** The reference is the loaded machine, every core busy. A
+  server CPU runs slower under load than with one busy core, and
+  production runs loaded.
+- **[N53]** The cores to use come from the affinity mask that the
+  scheduler gives, never from a count of the machine. One bound thread
+  per physical core, whether the hardware threads are enabled or not.
+- **[D38]** The harness binds its threads itself. It refuses to run
+  when an OpenMP affinity variable is set (`OMP_PLACES`,
+  `OMP_PROC_BIND`, `GOMP_CPU_AFFINITY`, `KMP_AFFINITY`), with a clear
+  message: such a variable can reduce the mask to one core, before
+  `main` with one OpenMP library and at the first OpenMP call with
+  another.
+- Other variables can lower the number of threads (`OMP_THREAD_LIMIT`,
+  `OMP_DYNAMIC`, `KMP_HW_SUBSET`). The runner does not trust the
+  environment: each thread reads back its own mask, and the number of
+  threads obtained is compared with the number asked. A difference
+  stops the visit with its reason.
+- **[N29, N66]** The parallel region belongs to the runner. Every
+  thread runs the same cell at the same time, on its own batch. One
+  process uses every core that the visit asks for.
+- **[N54]** Each thread allocates and first touches its own batch, so
+  that the memory stays local on several sockets.
+- **[N55]** Each thread reads its own monotonic clock around its own
+  batch. The fork, the join and the slowest thread never enter the time
+  of a cell, with 8 threads or with 256.
+- The threads wait at a barrier before each sample and start their
+  clocks together, so that each one is timed while the others work.
+- **[N55]** A sample records the spread over the threads, not one row
+  per thread, so that a record keeps its size on any machine. It holds
+  the median, the mean and the extremes over the threads, and which
+  thread was the slowest.
+- **[N57]** Cores of different kinds are not mixed in one statistic.
+  The kernel or the processor gives the kind. A visit measures one
+  kind, the one of highest capacity by default, and records it.
 
-On a cluster:
+### 10.2 The batch of a thread
 
-- N63. A compute node may have no network. The stored sets are fetched
-  in a step apart, before the run.
-- N64. A campaign fits a batch scheduler: its shards are independent
-  jobs, a time limit is absorbed by the restart (N69), and each process
-  writes its own file.
-- N65. Measuring needs no Python. Launching and merging use its
-  standard library only. The analysis can run on another machine.
+- **[N34]** The batch is given per thread, so that it is an exact
+  multiple of the threads. By default it is the smallest whose operands
+  reach 16 times the cache within reach of a thread: the sum, over the
+  data caches of its core, of the size of each divided by the number of
+  measured threads that share it. Every thread gets the batch of the
+  thread with the largest reach.
+- **[N34]** When a size cannot be read, the batch is 256 MiB per
+  thread. That floor is 16 times 16 MiB. It is too small where a core
+  has more cache: 33 to 48.5 MiB per core on some server processors,
+  97 MiB for one thread alone on a workstation processor with a
+  stacked cache. There the sizes must be read, or given by the preset.
+  The batch can be changed.
+- The memory that a visit may use is the smallest of two figures: the
+  memory that the system says is available, and what the control
+  groups of the process still allow, the ancestors included. The files
+  of the system ignore the limit that a scheduler sets on a job. The
+  plan counts every copy: the batch, the copy that restores its inputs
+  (9.1), the outputs and the results kept for the check.
+- A batch that does not fit that memory is reduced, and the record
+  says so.
+- In a batch that mixes places, the operands that live in the batch
+  count alone in its size.
+- With SoA on CPU, the stride in bytes is never a multiple of 1 KiB: a
+  cache line of systems at least is added to the batch. Such a stride
+  makes the entries of one system fall in the same sets of the cache
+  (section 18.5). The stride used is recorded.
+- The buffers of a batch start on a page boundary. The runner asks the
+  kernel for huge pages on them (`madvise`); the row states the bytes
+  that sit on huge pages. This is a setting.
+- A local array of a cell is a plain local array of its function or of
+  its kernel, never a member of a structure: in a structure it loses
+  the alignment that the compiler gives it (section 18.5).
+- The strides of the library are `int`: with SoA, where the stride is
+  the number of systems, a batch holds fewer than 2^31 systems. An
+  array may hold more elements: the library computes its offsets in 64
+  bits.
 
-### 3.7 Speed of a campaign
+### 10.3 The table and the window
 
-- N66. On CPU, one process uses every allowed core (N53 to N55).
-  Every core runs the same cell on its own part of the batch and times
-  it: a run gives one time per core, 8 on the workstation, more than a
-  hundred on a server node.
-- N67. The runner uses no MPI.
-- N68. A campaign is cut into shards: one process per GPU device, one
-  job per node. Their records merge (N72).
+- **[N94]** Every thread solves the table of a sample once: a core that
+  solves a system again solves it faster.
+- **[N94]** The thread copies a window of the table to its own buffer
+  outside its clock. The window is a quarter of the share of the thread
+  in the second-level cache, 256 KiB when that cache cannot be read.
+  The thread then takes each system from the buffer to its local
+  arrays, solves it, and stores the solution in the buffer. The buffer
+  holds one system after the other. A table takes several windows: the
+  clock of the thread runs inside each one only.
+- The timed part of a masked operand works in the buffer of its
+  thread, and each thread solves the table: the number of cores, of
+  sockets and of memory nodes does not change a sample.
 
-On the workstation (8 cores), 8 bound threads give the times of one
-thread within 1 % (median of 48 cells, rank correlation 0.999). Two
-busy hardware threads per core cost 56 %.
+## 11. Measuring on GPU
 
-### 3.8 Records
+### 11.1 The device and the process
 
-- N69. A record is a row, appended as soon as its measurement ends. An
-  interrupted run loses nothing, and a restart skips what is recorded.
-- N70. The records are CSV files: one row per sample, with the cell
-  identifier, one column per axis and per run-time value, the status
-  and the checks. The context read by the probe (N46) and the build
-  (host, job, compiler, flags, TDLS commit and whether the tree was
-  clean, date) are written once per run, beside the rows. Each row
-  names its run.
-- N71. The records are written in `benchmarks/results/`, which Git
-  ignores. They exist on the machine that ran the campaign and are
-  never pushed.
-- N98. A record of a GPU cell holds a hash of the device code of the
-  cell. nvcc 13.0 does not generate the same device code at each build
-  of one source: 15 builds of one cell gave four variants of one
-  kernel, one of them 15 % slower (2026-12-24). Two measurements of a
-  cell are thus known to be of the same code or not. A gap between
-  two GPU cells built once each means nothing below that spread.
-- N72. Records merge across shards, build trees and machines by
-  concatenation: no state outside a row and its run.
-- N73. The whole measured space is kept. A tuning strategy is then
-  evaluated offline against it, without running anything again.
+- **[N60]** The device comes from the visible set that the scheduler
+  gives. One launch at a time on a device. When several devices are
+  visible, a request names one by its rank in that set, the first by
+  default. One driver never times two devices at once. The row names
+  the device that ran by an identity that survives a reboot.
+- **[N60, N68, D35, D45]** Each cell runs in a fresh process, with all
+  its visits of the round. A cell then starts from a clean state of the
+  device, and its time does not depend on the cells measured before it.
+- A device reset inside one process is not used: it is as clean as a
+  new process with CUDA, and cleaned nothing with HIP on the one AMD
+  device tried.
+- **[N61]** The limits of a device are read at run time: shared memory
+  per block, device memory, warp size, which is not 32 on every device.
+  A cell that does not fit is not launched, with its reason. The block
+  sizes are multiples of the warp size.
+- **[N62]** Nothing needs root. The harness does not lock the clocks of
+  the device: it records their state.
+- **[D50]** The row states whether the device drives a display, and
+  carries a mark when it does (section 18.7).
 
-### 3.9 Build
+### 11.2 The clock
 
-- N74. One cell per translation unit. Many small units use every core
-  of a build machine.
-- N75. The units of one family and one backend are the sources of one
-  target. They are generated in the build tree: one small file per
-  cell, which defines the axis values and includes the one hand-written
-  cell source.
-- N76. A cell unit includes the library, the header of its case, the
-  header of its backend and one small header that defines the cell
-  interface. Nothing else. A change of the harness core never
-  recompiles a cell.
-- N77. The harness core is compiled once per build tree: command line,
-  registry, protocol, statistics, records, set reader, oracle. It
-  instantiates no template of the library.
-- N78. Cells register themselves. A binary made of any subset of cells
-  is valid.
-- N79. The selection has three levels: at configure time, which cells
-  exist (lists and presets); at build time, one target per family and
-  backend; at run time, filters on the axes.
-- N80. Each unit has a compile budget. A cell that exceeds it is
-  recorded as such and the build goes on.
-- N81. The build is bounded by the cores and the memory only: real
-  targets, no serial convenience target. The generated sources are
-  stable, the same cell giving the same bytes, so that a compiler cache
-  hits after a reconfiguration.
-- N82. A precompiled header is used where the toolchain has one.
-- N83. The Dynamic solver gives a cheap first coverage: its solver
-  code is the same at every dimension (N88).
-- N84. A smoke subset is small enough for the CI. It guards the harness
-  against rot and measures no performance.
+- **[N89, D33]** The reference is the time between two events of the
+  runtime around the launch (`cudaEventRecord`, `hipEventRecord`). The
+  host clock, read after a synchronisation of the device, is recorded
+  beside it when that costs nothing.
 
-Compile times measured on 2026-12-20 (Ryzen 7 9800X3D, `-std=c++20
--O3`, one run each, `double`, AoS operands in host or global memory
-unless stated):
+### 11.3 The batch and the block size
 
-| | GCC 13.3 | Clang 20.1 | nvcc 13.0 |
-|---|---|---|---|
-| unit that only includes the library | 0.52 s | 0.60 s | 1.84 s |
-| one `Logical` cell, N = 12 | 0.62 s | 0.70 s | 1.92 s |
-| one `Logical` cell, N = 64 | 0.61 s | 0.72 s | 1.86 s |
-| one `Logical` cell, N = 12, precompiled header | 0.36 s | 0.29 s | not tried |
-| 36 cells of N = 12 in one unit | 13.1 s | 4.5 s | 20.4 s |
-| one `Physical` cell on a single tile, N = 32, local operands | 39.8 s | 1.27 s | not tried |
-
-What the table says:
-
-- The fixed cost of a unit dominates a single `Logical` cell: 80 % and
-  more of the unit.
-- One cell per unit costs more CPU time in total and less wall time,
-  as long as the cores are there. With nvcc, 36 units of one cell cost
-  about 69 s of CPU time against 20 s for one unit of 36 cells.
-- A precompiled header removes half of the fixed cost on GCC and two
-  thirds on Clang.
-- A few cells are far above the others (`Physical` on a single tile at
-  N = 32 under GCC). Alone in their unit, they do not hold the others
-  and the budget of N80 applies to them alone.
-- The table predates `Physical` in tiles. Its `Physical` cell is a
-  single tile of 32, which the tile sizes of 3.2 do not reach. The
-  cells of `Physical` in tiles are not timed yet.
-
-A rough estimate from these times, on the 16 threads of the
-workstation, for one case of the Static solver over the dimensions 1
-to 32: about 40 minutes for a CPU build tree and 20 hours for a GPU
-backend, if every cell compiles as fast as a `Logical` cell of the
-table. The cells with the inlining forced are not timed: forcing it
-doubled the build of the tests of the library with GCC 14 and
-Clang 22.
-A server has more cores, each slower: its times are not measured.
-
-The two ways to give each cell its unit, compared on 2304 cells (CMake
-3.28, Makefiles):
-
-| | sources generated in one target | one object library per cell |
-|---|---|---|
-| configuration | 0.3 s | 0.8 s |
-| files in the build tree | 2329 | 18 457 |
-| build with nothing to do | 0.2 s | 1.7 s |
-
-### 3.10 Consumers
-
-- N85. Comparison tables of two versions of the library, "current" and
-  "corrected", split by placement and batch layout, by matrix layout
-  and by CPU and GPU: two sets of records joined on the cell
-  identifier.
-- N86. The autotuner: the measurements of the whole space with their
-  noise, so that the cost of a choice against the best one is
-  computed.
-- N87. The stability benchmark of #18: the same cells and sets, read
-  through the checks of N39.
-
-## 4. Idioms retained
-
-Each line was read in the sources or in the documentation of the
-project it names.
-
-| Project | What the harness takes from it |
-|---|---|
-| RAJA Performance Suite | The triple kernel, variant, tuning: here case, backend, knobs. One source file per kernel and per backend (`ADD-OMP.cpp`, `ADD-Cuda.cpp`, `ADD-Hip.cpp`), the infrastructure apart in `common/`. A checksum of every variant against a reference one. "Not run" written in the output. |
-| NVBench | Parameter axes, with type axes for what is fixed at compile time and value axes for what is swept at run time. `skip("reason")` for the combinations that are invalid or of no interest. Its warning on the combinatorial explosion. Its comparison by timing intervals, with the verdicts same, fast, slow and ambiguous. Its description of each device, read from the runtime: name, multiprocessors, memory, limits. |
-| Google Benchmark | Registration and run-time filters. Repetitions interleaved at random, which lowers the variance from run to run. Multithreaded benchmarks, where every thread runs the timed loop. A context read once and written in the output: host, CPUs, caches, frequency scaling, load. The warnings on CPU frequency scaling and on address space randomization. |
-| GoogleTest, Catch2 | Sharding: a shard count and a shard index split one binary over several processes. |
-| SPEC CPU 2017 | The rate metrics: several concurrent copies of a benchmark measure the loaded machine. |
-| Ginkgo | Warm-up runs, then repetitions. Test matrices fetched from an outer collection and kept out of the repository. A script for the whole campaign beside the manual runs. |
-| MAGMA | Test matrices generated by named kinds, with a distribution of the singular values and a condition number. Tuned parameters shipped as tables per GPU in headers (`control/gbtrf_tuning/dgbtrf_batch_a100.h`, `dgbtrf_batch_mi250x.h`). |
-| Kernel Tuner | Results appended to a cache file during the run, and a restart from that file after an interruption. A cache that covers the whole space lets tuning strategies be evaluated without running the kernels again. |
-| Kokkos Kernels | Performance tests split by component (`perf_test/batched/dense`). Batched solvers on packs of the SIMD width: 4 or 8 `double`, 8 or 16 `float` on CPU. |
-| Cabana | AoSoA with a vector length fixed at compile time. Its defaults: 16 on CPU, 32 on CUDA, the warp, and 64 on HIP, the wavefront. |
-
-## 5. Proposed structure
-
-```
-benchmarks/
-  DESIGN.md            this document
-  CMakeLists.txt       the option, the backends found, one subdirectory per family
-  core/                the harness, compiled once per build tree
-    cell.hpp           the cell interface, the only harness header a cell includes
-    registry           cells register themselves
-    options            command line: list, filters on the axes, sets, protocol, shard
-    protocol           warm-up, repetitions, budget, order of the cells, threads on CPU
-    records            one CSV row per sample, appended
-    probe              the machine read once: cores, caches, devices and their limits
-    oracle             independent solve and backward error
-  backends/            one header per backend, included by the cells of that backend
-    openmp.hpp
-    cuda_or_hip.hpp    one header for the two, as in the examples
-  systems/             the system sets
-    generators/        synthetic kinds, the same code on the host and on the device
-    stored/            reader and writer of the stored sets
-    sets/              one small description per set: kind, parameters, seed or source, checksum
-    capture/           tools that extract systems from simulations, not built with the harness
-  solvers/             one directory per family, each optional and independent
-    tiled_lupp/
-      space            the exploration space of the family, declared once
-      cases/           one header per case: an entry point or a sequence
-      cell.cpp.in      the one hand-written cell source
-      CMakeLists.txt   lists the selected cells, one executable per backend
-    cooperative_lupp/
-    arrowhead_lupp/
-  campaigns/           named selections of cells, sets and protocol; presets of the machines
-  tools/               fetch of the sets, launch of the shards, merge, compare, tables, plots
-  results/             the records of the campaigns run on this machine, ignored by Git
-```
-
-The names `solvers/tiled_lupp` and the like mirror `include/tdls`,
-`tests`, `examples` and `docs/snippets`.
-
-The structure rests on one narrow interface, `core/cell.hpp`:
-
-- A cell is one translation unit. It instantiates one case of one
-  family, for one point of the compile-time axes, inside the launch of
-  one backend.
-- It exports a descriptor (its identifier, its axis values, the sizes
-  of the operands of one system) and plain functions: no template
-  crosses the interface.
-- The core sees descriptors and function pointers. It is called once
-  per batch, never once per system.
-- The unit of a cell is produced from the single hand-written
-  `cell.cpp.in` and the values of its axes. Nobody writes a cell by
-  hand.
-
-One executable per family and per backend, such as
-`tdls_bench_tiled_lupp_cuda`, holds the cells that were selected.
-
-A cell identifier spells its axis values in a fixed order, for
-instance:
-
-```
-tiled_lupp/solve_inplace/static/n12/f64/ts4/right/logical/unroll/row/matrix-shared/rhs-local/pivots-local/soa
-```
-
-## 6. Lessons of the first attempt
-
-A first harness was written in August 2026: CUDA only, TiledLUpp only,
-`solve_inplace` only, SoA only. Its branch was deleted on 2026-12-20.
-
-What it showed:
-
-- 5832 generated units, one per cell, with a median compile time of
-  2.5 s per unit under nvcc.
-- 72 cells (Static, unrolled, operands in registers, N of 64 and more)
-  exceeded a compile limit of 300 s.
-- A change in one header shared by every cell forced a full rebuild of
-  2 h 30 to 3 h. N76 comes from there.
-- That rebuild was interrupted by a shutdown. N69 and N80 come from
-  there.
-- A few cells ran 12 to 29 s per repetition. N38 comes from there.
-
-What was right and is kept: the registry, one unit per cell, the
-identifier as the primary key, the space listed in one place, a status
-for every cell, a compile budget, the generation on the device checked
-by a regeneration on the host.
-
-What was missing: the CPU, HIP, the other cases, AoS, system sets
-beyond one synthetic kind, and a narrow interface between the cells and
-the core.
-
-## 7. Decisions and open questions
-
-Decided on 2026-12-20 and 2026-12-21:
-
-- The harness has its own runner. It depends on no benchmark library
-  and keeps their idioms (section 4).
-- One cell per translation unit (N74).
-- Three backends: OpenMP, CUDA, HIP, and nothing else (N26, N27).
-- Every axis is swept, the placement and the launch geometry included
-  (N10).
-- Shared memory is sized at launch. No static form (N12).
-- On GPU, a placement never mixes shared memory and global memory
-  (N11).
-- On CPU there is one memory: six forms in the batch and one local
-  form (N11).
-- AoSoA is a batch layout, with widths fixed at compile time: 4, 8, 16
-  and 32 on CPU, 32 with CUDA, 64 with HIP (N11).
-- Every entry point of the family is a case, and so are the sequences
-  of MFront, in their present and coming forms (N13).
-- An operand that lives in the batch is measured on a batch out of
-  the caches, on CPU as on GPU, sized from the caches that the probe
-  reads (N34, N35, N96).
-- A probe reads the machine at start, sizes the run and fills the
-  context of the records (N46 to N48).
-- The reference campaigns run on three kinds of machines (3.6).
-- The infrastructure comes first. No campaign is selected yet.
-- The records are CSV files in `benchmarks/results/`, ignored by Git
-  and kept on the machine that ran the campaign (N70, N71).
-- No other solver is compared for now (N4).
-- The inlining is an axis through the knob `inline_functions` of the
-  library, not through a build option (3.5).
-- Only `-O3` is measured. The suggested reference compilers are GCC 15
-  and Clang 22 on CPU, and on GPU the latest CUDA or ROCm version that
-  the driver of the machine accepts (N44).
-- The entry points with several right-hand sides are swept from 2 to
-  6 right-hand sides and from 1 to 6 columns per pass (N15).
-- The design holds on every target machine. It does not rest on the
-  measurements of one machine (3.6).
-- The cell units are generated sources of one target per family and
-  backend (N75).
-- The roles of the axes for the autotuner are decided with the
-  autotuner.
-- Any combination of the space can be measured and any combination
-  excluded. The cells are generated: no compile-time axis becomes a
-  run-time parameter (N10).
-- The Dynamic solver is covered exactly as the Static one. One of its
-  cells is generated for one dimension and hides it from the compiler
-  (N88).
-- On GPU the last wave is full. The default block size maximises the
-  occupancy and the fill of the waves, the smallest among equals, and
-  both are recorded (N35).
-- On GPU the default batch is the smallest whole number of waves
+- **[N35]** The batch is a whole number of waves, and many of them: the
+  size of a wave comes from the occupancy query of the runtime. No wave
+  is partly filled.
+- **[N35]** By default the batch is the smallest whole number of waves
   whose operands reach 16 times the last cache of the device, and
-  4 GiB at least (N35).
-- On GPU the first launch of a kernel is never measured (N36).
-- The clocks of the machine, CPU and GPU, are recorded with each
-  measurement (N43).
-- The CPU reference is built for the architecture of the machine that
-  runs (N44).
-- A single tile of the Static solver is one cell under each row
-  interchange, whatever the tile size and the schedule (N15).
-- A cell is timed inside the program, with the idiom of its backend.
-  On GPU the reference is the host clock after a synchronisation, and
-  the events of the runtime are a control (N89).
-- The harness runs on Linux only (N90).
-- Every campaign records the machine read by the probe, the compilers
-  and their flags, and the compile time of each cell (N43, N46, N70).
-- There are two harnesses. The pure LU harness isolates the solve and
-  stands for no use. The law harness runs the solver inside a kernel
-  of constitutive law (N91).
-- In the pure LU harness the accesses of the solve to the place of an
-  operand are measured. What only brings the operand there, or takes
-  the result out, is masked (N92).
-- A masked transfer goes through a table that stays in the cache, of
-  256 systems at least, renewed at each sample. A measurement holds
-  8192 different systems at least (N93 to N95).
-- A CPU measurement has no minimal duration: 0.5 to 2 % of noise
-  with 32 short samples is accepted.
-- The harness measures on any set that it is given. Which set decides
-  for the autotuner is left to #7.
+  4 GiB at least. At most one sixteenth of the batch can then come from
+  the cache, on any device. The floor is 16 times the largest cache of
+  a device known in 2026, 256 MiB, and covers a reading that is missing
+  or wrong (12.1). A fixed number of systems or of waves does not work:
+  the smallest systems then fit the cache of the device.
+- **[N35]** When the device cannot hold that batch, the batch is
+  reduced as on CPU, and the record says so. The plan counts every
+  copy, as in 10.2, the stacks of 11.5 and the largest amount that a
+  helper process holds (9.3). Where the host and the device share one
+  memory, both plans draw on it.
+- **[N35]** The default block size maximises O + W, with O the
+  theoretical occupancy and W the average fill of the waves, and is the
+  smallest one among equals. W is 1 when the batch is a whole number of
+  waves, so it counts only for a reduced batch. O and W are recorded
+  with each visit. The block size is computed at run time, on the
+  kernel as it was compiled.
+- **[N10, N35, D36, D47]** The block size stays a run-time value that a
+  request can sweep, in multiples of the warp size, up to the launch
+  bound of the cell: 256 threads by default. A block size that a cell
+  cannot launch is not run, and the record says so.
+- **[D37]** There is no setting for the number of resident blocks. The
+  block size stays an axis and the occupancy is recorded. The highest
+  occupancy is not always the fastest (section 18.7): the reader has
+  the block sizes to find out.
+- In a batch that mixes places, the operands that live in the batch
+  count alone in its size.
+- With SoA in the batch on a device, the stride in bytes is a multiple
+  of 256 for every operand of floating-point type. A whole number of
+  waves gives it in `double`; in `float` the batch takes an even
+  number of waves where one wave does not give it (section 18.5). The
+  stride of SoA in shared memory was not measured.
 
-Decided on 2026-12-24:
+### 11.4 The table
 
-- The tile sizes 3 to 6 are swept on every dimension. A single tile
-  is swept too, up to N = 16 in `float` and N = 12 in `double` (N97).
-- `unroll_loops` and `inline_functions` are swept over `Forced` and
-  `CompilerChoice` (N8).
-- `runtime_indices` is swept over its two values by the Static
-  solver. On several tiles with remote vectors both values are one
-  cell (N8, N15).
-- A record of a GPU cell holds a hash of its device code (N98).
+- **[N93]** A cell whose operands are all masked reads the table: the
+  thread of rank i reads system i modulo K and stores its result in
+  slot i modulo K (7.3).
+- **[N93, D34, D49]** By default its launch has as many systems as the
+  batch of 11.3 would have for the same cell with all its operands in
+  the batch. The launch then holds many waves, and the slow start of a
+  launch does not show (section 18.7). The row records the number of
+  whole waves.
+- **[D34]** The length of such a launch is an option of the request: a
+  shorter launch, in whole waves. It makes a run cheaper and can read
+  too long: with fewer than 64 waves the excess passed 2.7 % on one
+  card.
+- A launch on a table that the device never read lasts as long as the
+  next launch on the same table.
 
-Still open, each with a recommendation where there is one. A closed
-question keeps its number: Q1, the default batch on GPU, is closed by
-N35, and Q6, what the default batch measures, by N91 to N96.
+### 11.5 Shared memory and the stacks
 
-- Q2. Stored sets. Recommendation: the `.npy` format of NumPy, read in
-  C++ by a short header parser and natively in Python. Hosting to
-  decide: release assets, Zenodo or a data repository.
-- Q3. The language of the tools. Recommendation: Python with its
-  standard library for the launch and the merge (N65).
-- Q4. The first sources of captured sets, and the license question.
-- Q5. The form of a selection, to fix with the generator.
-  Recommendation: the matrix form of Spack environments and of GitHub
-  Actions. A block lists values for each axis and stands for their
-  product, an `exclude` list removes combinations from it, and a
-  campaign is the union of its blocks.
+- **[N12]** Shared memory is sized at launch, from the size of one
+  thread, known at compile time, and the block size. Its limit is read
+  on the device.
+- A kernel whose local arrays do not fit the registers has a stack
+  frame. One runtime then reserves device memory for the largest frame
+  launched in the process, 1024 bytes at least, times every thread
+  that the multiprocessors can hold, whatever the kernel: 960 MiB for
+  one Dynamic cell. The memory plan counts it. The memory of the
+  device is recorded before the process touches it, after its first
+  launch and at its end.
+- **[D45]** The process sets the size of the stacks of the device
+  before its first launch, to the frame of its cell, where the runtime
+  has such a limit. The size is recorded. The time of a kernel depends
+  on the place of these stacks when they nearly fill the last cache
+  (section 18.7): the row holds the bytes of the stacks of the resident
+  threads beside the size of that cache.
 
-## 8. Proposed order of work
+### 11.6 The launch bound
 
-1. Agree on this document.
-2. Write the cell interface and the form of the identifier on paper.
-3. Build a skeleton: the core with its probe, the OpenMP backend, one
-   entry point and one sequence of TiledLUpp, one synthetic set, a
-   dozen cells, a baseline cell, a control cell, records and
-   verification. Add the smoke subset to the CI.
-4. Add the declaration of the space, the selection, the shards and the
-   compile budget.
-5. Add the CUDA and HIP backends.
-6. Add every case, the designed synthetic kinds and the
-   characterisation of a set.
-7. Write the presets of the three machines.
-8. Only then, select and run a first campaign.
-9. Then the captured sets, the other families and the law harness
-   (N91).
+- **[D36, D47]** By default every kernel announces the launch bound
+  with two arguments, `__launch_bounds__(256, 1)`, with CUDA and with
+  HIP.
+- **[D47]** A request can build a cell with another bound of two
+  arguments, or with none. The bound is then in the name of the cell
+  (6.1). Nothing is swept by default.
+- **[D36]** The one-argument form is never used. With it, one
+  assembler cut the registers of a kernel to a fraction, and the kernel
+  ran many times slower.
+- The bound is a constant ceiling of the build; the block size is a
+  run-time value up to it. The bound is recorded with each cell.
+
+### 11.7 The two GPU backends
+
+- **[D4, D8]** CUDA and HIP share their sources: one header for the
+  two runtimes, and no branch on the vendor in a cell.
+- **[D22, D52]** The default width of AoSoA and the packs of the table
+  follow the warp size that the device reports.
+- **[D39]** The state of a device (clocks, performance state, power,
+  temperature, display, memory in use) is read through the library of
+  its vendor, NVML or AMD SMI, when that library is present at run
+  time. There is no dependency at the build. A value that cannot be
+  read is recorded as unknown.
+
+## 12. The probe, and what a run records
+
+### 12.1 The probe
+
+- **[N46, D45]** The probe reads the machine at the start of each cell
+  process, and its state around each visit.
+- **[N47]** It has two uses. It sizes the visits: threads, batch,
+  blocks, waves. And it is the context written in the records.
+- **[N48, D39]** The probe depends on nothing at the build: the
+  affinity mask and `sysfs` on CPU, the CUDA or HIP runtime and the
+  files of the kernel driver on GPU, and the library of the vendor when
+  it is present at run time. hwloc is not required. A value that cannot
+  be read is recorded as unknown.
+- A size that the probe cannot read, or reads wrong, can be given in
+  the preset of the machine. A record states each size with its source:
+  read, given or unknown.
+- No rule depends on the name or the vendor of a machine. A size is
+  either read by the probe, or the same on every machine.
+
+Where the cache sizes come from (read in the documentation and the
+sources of the runtimes and of the Linux kernel, 2026-12-21):
+
+- CPU: `/sys/devices/system/cpu/cpu*/cache/index*/` gives the level,
+  the type and the size of each cache, and the CPUs that share it. The
+  sizes, the sharing and the number of levels can differ from one core
+  to the next: the probe reads every measured core. An arm64 machine
+  whose firmware does not describe its caches shows no size there. A
+  virtual machine may show sizes that are not those of its host.
+- NVIDIA: `cudaDeviceProp::l2CacheSize` is the whole second-level cache
+  of the device, in bytes. No other level can be read.
+- AMD: the kernel driver lists the caches of each device in
+  `/sys/devices/virtual/kfd/kfd/topology/nodes/*/caches/*/properties`,
+  in KiB, readable without privilege. It lists the second level of one
+  die, the number of dies (`num_xcc`), and the third level when the
+  device has one. `hipDeviceProp_t::l2CacheSize` is the same second
+  level of one die, in bytes: HIP gives no third level. A node is
+  matched to a HIP device by its PCI address.
+- Known wrong readings for one family of AMD devices with several
+  dies: Linux 6.5 and 6.6 list 8 MiB and no third level; Linux 6.7
+  lists the second level already multiplied by the number of dies; the
+  driver packages of ROCm 5.7 to 6.1 do the same. Before Linux 5.14 no
+  second level is listed for any device. A container can be denied
+  these files. This is why the batch of 11.3 has a floor of 4 GiB and
+  why the preset can give a size.
+
+### 12.2 Nothing is left in the dark
+
+- **[D44]** Every run records all that can be read of the hardware, of
+  its state, of the software and of the build. A value that cannot be
+  read is recorded as unknown, never left out and never guessed.
+- **[D44]** A value that can only be read with administrator rights is
+  not asked for.
+
+The list below is the floor, not the ceiling. It is the one list:
+section 13 cites it.
+
+- **Processor.** Model, stepping and microcode; sockets, cores, threads
+  and their kinds; caches; memory nodes; allowed cores; frequency
+  limits, governor and its driver, boost. Around each visit: the
+  frequencies of the cores used, the load of the machine, the
+  temperatures and the throttling counters.
+- **Memory.** Total, available, the limit of the control groups, huge
+  pages and their policy, swap.
+- **Card.** Name, architecture, an identity that survives a reboot
+  (UUID or PCI address), memory, multiprocessors, the threads that one
+  can hold, warp size, limits, caches; driver and firmware; power
+  limit, modes, whether it drives a display, other programs on it.
+  Around each visit: its clocks, its performance state, its
+  temperature, its power, its memory in use and its throttling reasons.
+- **System.** Kernel, distribution, C library, boot options that touch
+  the cores, mitigations, container or virtual machine, job of the
+  scheduler.
+- **Software.** Path and full version of each compiler and linker, of
+  the binary tools, of the C++ library, of the OpenMP library, of the
+  CUDA and ROCm toolkits and runtimes, of CMake and of Python. The
+  packages of the environment with their versions, when a package
+  manager gives them. The environment variables of a closed list,
+  those that can change a build or a run: never the whole environment,
+  which can hold a secret.
+- **Build of each cell.** The whole command lines, the compile time,
+  the peak memory, the size and the hash of the code, the functions
+  left out of line, the instructions where they can be counted; on a
+  card the registers, the stack frame, the spills, the loads and
+  stores of local memory where they can be counted, and the
+  occupancy; whether fixed addresses were applied; the launch bound;
+  the size of the local arrays of a Dynamic cell; the warnings.
+- **Library and harness.** Commit of the repository, clean tree or not,
+  version of the harness and of the schema of the records, the request
+  as it was sent, and every setting with its value, the defaults too.
+- **Run.** Dates of start and end, binding of the threads, sizes of the
+  batch and of the blocks, number of processes, seed of the order, the
+  copy of the executable that ran, the memory that the helper process
+  held.
+
+## 13. Records
+
+### 13.1 The files
+
+- **[N71]** The records are written in `benchmarks/results/`, which Git
+  ignores. They exist on the machine that ran and are never pushed.
+- Each run has a folder of its own there, named after the run. The
+  name of a run is given by the one who drives, or made by the driver
+  from the date and a random suffix. No two runs share a name.
+- **[N70, D31]** The records are CSV files of two kinds: one row per
+  visit, and one row per sample. A sample names its visit.
+- **[N70, W]** Beside them, in the folder of the run: the context,
+  written once (the machine, the software, the request and every
+  setting, section 12), and one row per cell for what its build gave.
+- The driver is the only writer of these files. A cell process hands
+  its rows to the driver, which appends them. Each job of a run (5.7)
+  has its own driver and its own pair of files, so no file has two
+  writers.
+- Every file states the version of its schema.
+- **[N70]** Each row names its run.
+- Numbers are written so that reading them back gives the same bits.
+
+### 13.2 A row of the visits
+
+At least these columns. The names are **[free]**.
+
+- **Key.** Run, round, rank in the round, cell name, target, build of
+  the cell, hash of the code.
+- **Run-time values.** Set: kind, parameters, seed. Threads, or block
+  size and device. Batch: systems, bytes, and how it was sized (read,
+  given, reduced). Size K of the table.
+- **What happened.** Status and marks (13.5). Warm-up: passes, time,
+  and whether it ended on its cap. Samples asked and taken. Time
+  limit, if any. Dates of start and end, and the duration of the whole
+  visit. The copy of the executable. On CPU the control time that
+  closed the visit.
+- **Times.** Per system: mean, median, smallest and largest sample.
+  Systems per second. On CPU with several threads, two times per
+  system: of a thread, and of the machine (9.1).
+- **Check.** Smallest, median, mean and worst backward error; systems
+  checked; solutions that are not finite; the counters of section 8;
+  for a prescribed set the shares asked and counted; for a baseline
+  the values that differ.
+- **State, before and after the samples.** Section 12.2: frequencies,
+  clocks, performance state, temperature, power, memory in use, and on
+  GPU whether the device drives a display.
+- **On GPU.** Registers per thread, stack frame, occupancy O, fill W,
+  size of a wave, whole waves of a launch, resident blocks and threads
+  per multiprocessor, the bytes of the stacks of the resident threads
+  and the last cache of the device, the size set for the stacks,
+  shared memory per block, memory of the device before the process
+  touched it, after its first launch and at its end, the memory that
+  the helper process held, launch bound.
+- **On CPU.** Kind of the cores, binding, whether the batch of a thread
+  fits its caches [N58], the bytes of the batch on huge pages, the
+  stride of SoA.
+- **Knobs.** The values of the stability knobs [N9], and every axis of
+  the cell in a column of its own, so that a reader filters without
+  parsing the name.
+
+### 13.3 A row of the samples
+
+Run, round, rank of the visit, rank of the sample, rank of its table,
+and the idle time before the sample. On GPU: the time between the
+events, and the host time. On CPU: median, mean and extremes over the
+threads, and the slowest thread. The figures of the check for this
+pass (section 8).
+
+### 13.4 A run that stops, and `resume`
+
+- The command `run` always makes a new run. The command `resume`
+  takes the name of a run and goes on with it: it does the visits that
+  have no row, in the folder of that run, with its seed and its
+  settings.
+- **[N69]** The rows of a visit are appended as soon as it ends: its
+  samples first, then its row.
+- **[D30]** A visit that is absent from the file did not happen and is
+  done again. A crash loses the visit in progress and nothing else.
+  When it starts, `resume` removes a last line that was cut and the
+  samples of a visit that has no row.
+- A cell process that `resume` starts again still allocates for the
+  largest visit of its cell (9.1), then runs the visits that are
+  missing.
+- **[D30]** A run never mixes two builds: `resume` goes on only
+  with the builds that the run recorded. A cell whose build changed is
+  refused there, with its reason.
+- A cell process that ends abnormally is started once more. A second
+  failure is recorded with its signal or its exit code, and the run
+  goes on.
+
+### 13.5 Statuses and marks
+
+- **[N18]** Every cell that a request names has a status, and so has
+  every visit.
+- The statuses and the marks are closed lists, written in one place. A
+  new value is added to the list, never invented in the code.
+- Status of a cell: built; over the compile limit; failed to compile;
+  refused by the check of the link (5.4); not valid in the space;
+  stood for by another cell, which it names.
+- Status of a visit: measured; cut by the time limit, with the samples
+  kept; not launched, with its reason (the block size cannot be
+  launched, the cell does not fit the memory or the shared memory, the
+  threads asked were not obtained); not applicable, with its reason (a
+  set that does not serve this cell); the process ended abnormally;
+  the process was stopped by the safety stop [D53]; not run, since the
+  cell was not built.
+- Marks, several can apply: batch reduced; warm-up ended on its cap;
+  table above a quarter of the cache; fixed addresses refused; display
+  active on the device [D50]; no helper process could hold memory; the
+  result of a baseline differs [D56]; measured for its hash, with the
+  name of the cell that was measured.
+- **[D26]** There is no status for a result of the check: the check
+  gives figures, not a verdict.
+
+### 13.6 Merging and reading
+
+- **[N72, W]** Records merge across the jobs of a run, build trees and
+  machines, by the names of their columns, for one major version of
+  the schema. There is no state outside a row, its run and its build.
+- **[N73]** The whole measured space is kept. A tuning strategy is then
+  evaluated offline against it, without running anything again.
+- **[N85]** Two versions of the library are compared from two sets of
+  records joined on the cell name, and split by placement, by batch
+  layout, by matrix layout and by target: each axis has its column
+  for that. An option of the build tree names
+  the directory of the library to measure (5.3). A knob that one
+  version does not have takes there the value that the declaration
+  states for older versions.
+- **[N86]** The autotuner reads the measurements with their noise, so
+  that the cost of a choice against the best one is computed.
+
+## 14. Requests, queries and reading
+
+### 14.1 A request
+
+- **[D32]** A request can be a plain list of cell names. This is the
+  form that an AI writes when it explores.
+- A request is a JSON file. It holds:
+  - its target, one of the four of D4. A request has one target;
+  - the cells: a list of names, or parts. A part lists values for each
+    axis and stands for their product; `"*"` stands for every value of
+    an axis; an `exclude` list removes from the product the cells that
+    match all its values. The cells of a request are the union of its
+    names and of its parts. This is the matrix of Spack environments
+    and of GitHub Actions, the form that the design recommends;
+  - the run-time values: sets, threads, block sizes, batch;
+  - the settings of the protocol that differ from their defaults
+    (section 15).
+- In a part, a knob left out takes the default of the library. Any
+  other axis left out is an error, unless the other values fix it: the
+  number of right-hand sides of `solve_inplace`, the batch layout of
+  local operands.
+- A product can hold points that are not cells: shared memory on CPU,
+  a canonical case with more columns than N. They are dropped, and the
+  driver says how many. A name given alone that is not a cell is an
+  error.
+- **[D55]** A request that names no set gets `uniform`.
+- **[D52]** `aosoa_warp` in a request is resolved by the driver to the
+  width of the device, a number.
+- **[D18]** A request can ask for one measurement per hash. The cells
+  of one hash are then all built, one is measured where 4.5 allows it,
+  and the rows of the others name it.
+
+An example, one cell with its default protocol:
+
+```json
+{
+  "target": "cpu_one_thread",
+  "cells": [
+    "tiled_lupp/static/solve_inplace/dimension_12/double/right_hand_sides_1/pass_width_any/tile_size_4/schedule_right_looking/row_interchange_logical/unroll_loops_forced/inline_functions_compiler_choice/runtime_indices_tested/layout_row_major/matrix_local/right_hand_side_local/pivots_local/batch_layout_any"
+  ]
+}
+```
+
+The same with a part, two sets and five rounds:
+
+```json
+{
+  "target": "cuda",
+  "parts": [
+    {
+      "family": "tiled_lupp", "solver": "static",
+      "case": "solve_inplace", "dimension": [8, 12, 16],
+      "precision": "*", "tile_size": [4, "single"],
+      "matrix": "local", "right_hand_side": "local", "pivots": "local"
+    }
+  ],
+  "sets": ["uniform", "prescribed(0.25, 1, 0, 1)"],
+  "rounds": 5
+}
+```
+
+The spelling of the keys is **[free]**; the content is not.
+
+### 14.2 Queries
+
+- **[D32]** Queries on the space need no build. The driver answers
+  from the declaration alone, for a target that the query names:
+  - is this name a valid cell;
+  - which cell stands for it (4.5);
+  - which cells does this request name, and how many;
+  - which of them are built, and which are measured, in a given tree.
+- The declaration also gives, for a cell, the C++ spelling of its
+  solver and of its configuration, so that a reader can paste it.
+
+### 14.3 Commands, estimate and guards
+
+- The commands of the driver: list the cells of a request; describe
+  one cell; estimate; build; run; resume; show the status of a run;
+  merge records; read (14.4). Their names and their options are
+  **[free]**.
+- Every command can print its answer in JSON, and ends with an exit
+  code from a list written in the guide: the one who drives is a
+  program.
+- **[D53]** The command that estimates launches nothing. It gives the
+  number of cells, the time of the build and the time of the
+  measurements, from the records already there for near cells, and
+  from a rough model where there are none. It says which of the two it
+  used. Above one hour of machine time, the AI that drives shows the
+  estimate to the author and waits for his go.
+- A cap on the number of cells of one request stops a mistake (section
+  15). A request can raise it.
+- **[N51]** The preset of a machine gives the architecture flags of its
+  CPU and of its devices, and the sizes that cannot be read on the
+  build host: caches, warp size (5.3).
+- `benchmarks/README.md` is the guide of the one who drives: the
+  commands, the format of a request, the columns, the exit codes, and
+  what a default run can and cannot tell (14.4).
+
+### 14.4 Reading the records
+
+- **[N6, D7]** A small reader comes with the harness, in
+  `benchmarks/tools/`. It concludes nothing: it computes.
+- **[D46]** Its statistic for one cell and one set of run-time values:
+  - on tables: for each table the median over the rounds, then the
+    mean over the tables;
+  - on a batch: the median of the passes of each round, then the
+    median over the rounds;
+  - never the mean over the rounds, and never the minimum;
+  - the spread over the rounds is always shown beside.
+- It also joins two cells table by table, for a comparison on the same
+  systems, and joins records on the cell name.
+- What a default run can tell: a time per cell, protected against one
+  bad draw of the place of the code or of the memory, with its spread
+  over three rounds. What it cannot tell: a gap of a few percent
+  between two cells. Before a choice on such a gap: five rounds,
+  twins, two sets, and a look at the state of the machine in the rows.
+- The spread of the 32 samples of a visit on tables is not a noise:
+  each sample solves other systems (9.2).
+
+## 15. Table of the settings
+
+Every value is recorded with each run, the defaults too. Four kinds:
+
+- locked: a rule. Changing one is the author's;
+- of the declaration of the space: a part of the identity of the
+  cells. A change makes other cells;
+- of a machine or of a build tree: set by a preset or at the
+  configuration;
+- of a request.
+
+The defaults without a mark N or D are the writer's: change them when a
+measurement says so, and say so in your report.
+
+### 15.1 Locked
+
+| What | Value | From |
+|---|---|---|
+| optimisation level | `-O3` | N44 |
+| fixed addresses for the compilers | on, where the system allows | D41 |
+| contraction in the generators and in the support unit | off | D25, W |
+| form of the launch bound | two arguments, never one | D36 |
+| reference clock on GPU | the events of the runtime | D33 |
+| process | one per cell and per round, with all its visits | D45 |
+| table | the most systems within 1 MiB, a power of two, 256 at least | N93 |
+| time of a cell on tables | the whole cell; the baseline beside, never subtracted | D27, D51 |
+| check | figures, no verdict, no threshold | D26 |
+| OpenMP affinity variables | refused | D38 |
+
+### 15.2 The declaration of the space
+
+| What | Value | From |
+|---|---|---|
+| dimensions | 1 to 32; optional list 36 to 128 | N7 |
+| tile sizes | 3, 4, 5, 6, and a single tile up to N = 20 | N97, D20 |
+| right-hand sides | 2 to 6 | N13 |
+| pass widths | 0 to 6 | D40 |
+| AoSoA widths on CPU | 4, 8, 16, 32 | N11 |
+| AoSoA width on GPU | the warp size of the device, or a number of the request | D22, D52 |
+| local arrays of a Dynamic cell | 32 per side up to N = 32, 128 for the optional list | W |
+
+### 15.3 A machine or a build tree
+
+| What | Default | From |
+|---|---|---|
+| host compiler, GPU backends, families | given at the configuration | N30, D16 |
+| architecture flags | those of the preset; without one, of the machine that builds | N51 |
+| directory of the library | the repository that holds the harness | N85 |
+| compile limit of a unit | 180 s of processor time, 4 GiB | N80, W |
+| jobs of a build | the allowed cores, fewer when the memory asks | N49, W |
+| lock file of the timings | one path for the machine | W |
+| sizes that cannot be read | none; a preset gives them | N51 |
+| helper process on GPU | holds 0, then 1 GiB, then 3 GiB; to be set from a first run | D46, W |
+
+### 15.4 A request
+
+| What | Default | From |
+|---|---|---|
+| target | none: a request names it | D4 |
+| sets | `uniform` | D55 |
+| rounds | 3 | D46 |
+| samples of a visit on tables, per round | 32 | N95, D48 |
+| passes of a visit on a batch, per round | 5 | D48 |
+| time limit of a visit | none | D42 |
+| safety stop of a cell process | 1 hour; can be turned off | D53 |
+| estimate above which the author is asked | 1 hour of machine time | D53 |
+| end of the CPU warm-up | 9.2; cap 3 s | N36, W |
+| end of the GPU warm-up | 9.2; cap 3 s, two launches at least | N36, W |
+| twins | none | D7 |
+| one measurement per hash | off | D18 |
+| systems checked | a table at each sample, a batch once, every system | W |
+| errors per decade | off | W |
+| threads on CPU | 1, or every allowed physical core, by the target | D4 |
+| kind of cores | the one of highest capacity | N57, W |
+| batch of a CPU thread | 16 times its reach; 256 MiB when unread | N34 |
+| huge pages asked for the batch | on | W |
+| window of a CPU thread | a quarter of its share of the second-level cache; 256 KiB when unread | N94 |
+| batch on GPU | whole waves, 16 times the last cache, 4 GiB at least | N35 |
+| block size on GPU | the smallest that maximises O + W | N35 |
+| launch of a cell on tables, GPU | the size of the batch | D34, D49 |
+| launch bound | `(256, 1)` | D36, D47 |
+| device | the first of the visible set | N60, W |
+| cap on the cells of a request | 10 000 | W |
+## 16. Order of work
+
+This order follows the one of the design, with the four targets from
+the start [D4]. The first two steps test the design before anything is
+built in number.
+
+After each step, report to the author: what was built, what passed,
+what was awkward, and your questions. Do not go to the next step with
+an open question on a rule marked N or D.
+
+### Step 1. One CPU cell through the whole chain
+
+- One cell name: `solve_inplace` of the Static solver, local operands,
+  the `uniform` set. It is the first example of 14.1. Two requests
+  hold it, one for each CPU target.
+- The whole chain: query, estimate, generation, build, run with one
+  thread and with every core, check, records, reading the records
+  back.
+- Two build trees: GCC and Clang.
+- What this step must already have, each in its smallest form:
+  - the declaration of the space with every axis, able to name and to
+    check the cells of steps 1 and 2;
+  - the probe for what sizes a visit: allowed cores, caches, memory.
+    A column that nothing reads yet holds `unknown`;
+  - the two record files, the context and the build row, with their
+    final keys;
+  - the commands `run` and `resume`.
+- The chain, in order, for this cell:
+  1. CMake configures the tree, builds the core and writes the
+     toolchain file.
+  2. The query says that the name is a cell.
+  3. The driver writes two small files under the path of the name: the
+     timed unit and the support unit. It compiles them under fixed
+     addresses, links them with the core, checks the link, takes the
+     hash and writes the build row.
+  4. `run` makes three rounds. In each one it copies the executable
+     and starts it. The process reads the machine, allocates, makes
+     the tables, warms up by the long form, takes 32 samples, checks,
+     and hands its rows.
+  5. The reader gives the time per system and its spread over the
+     rounds.
+- Self-tests that plant a fault and see it:
+  - a wrong solution shows in the worst backward error;
+  - a cell that stores nothing shows as solutions that are not finite;
+  - a function shared by the timed unit and the support unit is caught
+    after the link;
+  - a name that is not in the space is refused by the query;
+  - a process that is killed in a visit: `resume` does that visit
+    again, and no other one;
+  - an OpenMP affinity variable makes the harness refuse to run;
+  - an edit of a case header rebuilds the cell.
+- Measure here what the support unit costs to compile (6.5).
+- It passes when: no column of the records is empty unless its value is
+  unknown; the same request sent again rebuilds nothing; the name of
+  the cell read in the records is the name that was asked.
+
+### Step 2. The cells that stress the interface, and the two GPU backends
+
+- On CPU, about a dozen cells, one of each hard kind: a substitution
+  that needs factors made in advance, a sequence, several right-hand
+  sides, a batch placement and the local one, AoS, SoA and AoSoA, a
+  Dynamic cell, a baseline cell, a twin.
+- One CUDA cell and one HIP cell, with what is specific to a device:
+  the fresh process, the events, the launch bound, the occupancy rule,
+  the table, shared memory, the stacks, the state of the device, the
+  helper process.
+- The notes of the machine say which toolchains and which devices it
+  has. If a backend has no device there, tell the author before this
+  step.
+- One mock cell of each other family, compiled against
+  `core/cell.hpp` and not measured: a group of threads on one system,
+  and a system with a shape of four integers.
+- A second request that adds a few cells to the same tree. It must show
+  that no old cell was rebuilt. A second `run` of the first request
+  must give a second run beside the first.
+- It passes when: the hash of a twin is the hash of its cell; the
+  baseline passes its check bit for bit, and a baseline with a planted
+  dead load does not; the bits of the set are the same on the host and
+  on each device.
+- Then stop and report on the interface: `core/cell.hpp`, the names,
+  the columns. The author answers, the interface is corrected once,
+  and it is frozen: from there a change of it is the author's.
+
+### Step 3. The space and the driver
+
+- The declaration of the whole space of TiledLUpp, with the equalities
+  and the queries. The self-test that builds both sides of each
+  declared equality (4.5).
+- Parts and exclusions in a request, the count, the cap and the
+  estimate.
+- The compile limits, every status, the jobs of a run for the
+  scheduler of a cluster.
+- The reader (14.4) and the guide `benchmarks/README.md`. The guide is
+  tried by a fresh session on ten cells before step 4.
+- The smoke subset in the CI.
+
+### Step 4. Every placement, on every backend
+
+- The 7 forms on CPU and the 43 forms on each GPU backend.
+- The probe in full, with the presets, and everything of section 12.2.
+- The sizes of the batch, of the table and of the window, from the
+  probe.
+
+### Step 5. Every case and both solvers
+
+- The 13 entry points and the two sequences, with their preparation.
+- The Dynamic solver.
+- The generator of the prescribed family, and the other synthetic
+  kinds.
+
+### Step 6. The first requests
+
+- Only on the word of the author: the first requests of an AI that
+  explores, on the workstation, then on the clusters.
+- On each new machine, first a request of 20 cells with ten rounds: it
+  shows the spread of that machine, and on GPU it sets the amounts
+  that the helper process holds.
+
+### Tests
+
+- The self-tests live in `benchmarks/tests/`. They are registered with
+  CTest and run with the tests of the library when the harness is on.
+- Two kinds, told apart by a label:
+  - tests that need no quiet machine and no device: the declaration,
+    the names, the generated files, the rebuild rule, the hashes of
+    the declared equalities and of the twins, the format of the
+    records, `resume`, and the planted faults of step 1. They run in
+    the CI, on CPU with GCC and with Clang. Where a GPU toolkit is
+    present the GPU cells are built and not run;
+  - tests that need a device or a machine at rest: the bits of a set
+    on each device, the baseline on each device, the clocks. They are
+    run by hand.
+- **[N84]** The smoke subset is small enough for the CI. It guards the
+  harness against rot and measures no performance. Its content: one
+  cell per case, per placement and per batch layout at one small
+  dimension, a baseline, a twin, a cell over a compile limit set very
+  low, a name that is not in the space, and a pair of equal cells.
+- **[N52]** One job of the CI builds the core and one cell with the
+  oldest compilers that the library supports.
+
+## 17. Later, and out of scope
+
+Later, each on the word of the author:
+
+- **The law harness [N91, D28, D55].** It runs the solver inside a
+  kernel of constitutive law, as MFront generates it: the kernel reads
+  its state in memory, builds its operands and solves, and nothing is
+  isolated. It holds several laws: a simple one, a moderate one and a
+  really complicated one. Its inputs are the variables of MFront, its
+  outputs the stress and the tangent operator. Its check is the
+  convergence of Newton, and the number of Newton iterations is
+  recorded. It is specified apart. Whether the default launch bound
+  holds there is decided with it.
+- **A layer of the autotuner by registers.** Said by the author, not a
+  decision of this harness: the autotuner could be told whether the
+  calling kernel uses few, some or many registers. The pure LU harness
+  measures with every register free, and each GPU row records the
+  registers per thread. The data of such a layer come from the law
+  harness.
+- **Captured and stored sets [N22 to N24].** The format of a stored set
+  and its hosting are open. The design recommends the `.npy` format of
+  NumPy, read in C++ by a short header parser. Candidate sources, none
+  examined: the behaviours of the TFEL tests and of MFrontGallery, run
+  by MTest; the cases of `mfem-mgis-examples` and of `mm-opera-hpc`;
+  NEML, NEML2, ExaCMech, DAMASK; for larger dimensions, the Jacobians
+  of chemical kinetics.
+- **CooperativeLUpp and ArrowheadLUpp [N1, D11].** They use the same
+  cell interface. Their spaces are declared when their turn comes. The
+  streamed entry points of ArrowheadLUpp have no form without the
+  counter [D12].
+- **A mixed form on CPU**: the matrix and the right-hand side in the
+  batch with local pivots, which an OpenMP example of the library uses.
+- **The stability benchmark, issue #18 [N87].**
+- **The autotuner, issue #7 [N86].** Which axes it takes as given and
+  which it chooses is decided with it. The harness measures on any set
+  that it is given; which set decides for the autotuner is left to #7.
+- **Another solver, compared as a family of its own [N4].**
+- **Timings on server cards**, NVIDIA and AMD: they wait for a cluster.
+- **A second figure for a cell on tables [D51]**: the cost of one more
+  solve in a thread that keeps its operands. It was tried and set
+  aside (section 18.7).
+
+Open on the side of the writer, with no decision asked:
+
+- On CPU the code may also run at another speed by its shift of a few
+  bytes inside its file, which a fresh copy keeps. It was seen on a
+  loaded machine and not separated from the place of the pages. A
+  short trial would say whether each round should also link with
+  another padding.
+- With one compiler, fresh copies of one executable differed more
+  than with the other (section 18.6). Three rounds may be few there.
+
+Not harness work: ideas for the library itself, such as an exchange of
+rows by selects or tiles above 6.
+
+Never, by the rules above:
+
+- no verdict, no threshold, no choice made by the harness [D7, D26];
+- no value written per architecture [D8];
+- no root, no lock of the clocks of a device [N62];
+- no MPI in the runner [N67];
+- no other programming model [N27], no benchmark library;
+- no code of one GPU architecture run on another (0.4).
+## 18. Evidence
+
+Facts that explain the rules. They bind nobody: a new measurement
+replaces them.
+
+- Every timing comes from one workstation: Ryzen 7 9800X3D, RTX 5080,
+  GCC 15.3, Clang 22.1.8, nvcc 13.0.88, hipcc of ROCm 10.1, unless a
+  line says otherwise. Dates are in December 2026.
+- No server card was timed, NVIDIA or AMD, and no second processor.
+  With HIP, programs ran on the RTX 5080 and on an integrated AMD GPU
+  only. The author does not hold that integrated GPU for reliable.
+- Every GPU timing was taken while the card drove a display, unless
+  its line says "display off". With an active display, launches above
+  about 2 ms read 4 to 14 % too long and shorter ones do not (18.7).
+  The large gaps below hold. A gap under about 15 % between two GPU
+  cells is then not established: the first requests of the harness
+  will say.
+- "Design" below is the deprecated design. The notes named in brackets
+  are in the folder of the preparation, which the author hands with
+  this document: `10-dossier/`, `20-measurements/`, `30-audits/`,
+  `81-outlier-question/`. They are not in the repository.
+- A line with "computed" was derived and not measured.
+
+### 18.1 A cell alone in its unit and in its program
+
+- GCC decides what to inline with budgets on the size of the whole
+  unit. The same cell among 48 others runs 1.14 to 1.19 times slower
+  than alone, for three configurations of four; the gap is a difference
+  of code, the same in three runs (GCC 13.3, N = 12, `double`; design,
+  3.5). Clang 20 gives the same code in the four units.
+- On CPU the linker keeps one copy of a function that two units leave
+  out of line. Two cells of one solver shared their 6 functions with
+  Clang 22; with GCC 15, 13 cells of 64 held 1 or 2 such functions
+  (`10-dossier/cell-interface.md`, 3.3). On the devices nothing is
+  shared: 273 cells of 273 keep their bytes in one executable. There
+  the reason for one process per cell is the state of the device.
+- Inside one program, a timed unit and a support unit of the same
+  solver: with Clang 22 and `CompilerChoice`, 6 functions of the 7 of
+  the timed unit are defined under one name in both. With the
+  namespace renamed in the support unit: none, with GCC 15 and
+  Clang 22. Tried on one CPU cell, `substitute_inplace`, N = 12,
+  `double`; its results were checked with Clang, and with GCC under
+  `Forced`. Not run with CUDA or HIP
+  (`20-measurements/data/support-unit-isolation.txt`).
+- A linker that folds identical functions undoes the rename, and a
+  check on names cannot see it: hence no folding at the link (5.4).
+- A link costs 22 ms with a small main, against 1.1 s (GCC) and 2.9 s
+  (nvcc) for the compilation of the cell. The executables are 29 kB
+  and 130 kB. Not measured with a whole core, hipcc or Clang
+  (`20-measurements/data/link-one-cell-per-executable.txt`).
+- A unit of several cells does not always give the code of the cell
+  alone: with hipcc one cell of five has another code when eight cells
+  share a unit, in builds of the device code alone. With nvcc 73
+  random cells of 73 keep their code by eight
+  (`10-dossier/equivalence-census-gpu.md`).
+- One measurement per hash [D18]. No timing has checked that two cells
+  of one hash give one time. Equal kernels in two programs differed by
+  0.4 % in median, 5.7 % at 99 % and 13 % at most, over 1032 pairs:
+  another kernel ran before the timed one and was not the same in the
+  two programs (`10-dossier/measurement-protocol.md`, G9).
+
+### 18.2 The overload, the strides, the header
+
+- With and without the counter are two codes, in 48 pairs of 48 on CPU
+  (`10-dossier/cell-interface-verified.md`, 3.4).
+- A stride hidden from the compiler is another code in 32 pairs of 32,
+  with up to 3.8 times the instructions with GCC and 1.85 with Clang.
+  A literal and a template argument give one code in 32 pairs of 32
+  with GCC and 29 with Clang
+  (`10-dossier/design-review-verified.md`, 3.4).
+- Including the whole library instead of the header of one solver
+  costs 0.8 s more per unit with GCC and Clang and 2.7 s more with
+  nvcc, and 0.60 GB instead of 0.25. A Static cell compiles in 0.72 s
+  with GCC, 0.33 s with Clang and 1.99 s with nvcc on average, on a
+  machine under load (`10-dossier/design-proposals.md`, 2.27).
+
+### 18.3 Compiling
+
+- None of 2110 units drawn at random, 70 of them with hipcc, exceeded
+  60 s or 2 GB, on a busy machine where a single time is known within
+  40 %. The heaviest took 1.6 GB and 52 s, under hipcc: `factorize`
+  then several canonical columns at once, N = 32 in `double`, tiles of
+  4. A single tile at N = 20 takes 34.6 s with nvcc. GCC at N = 64 on
+  a single tile passed 4.7 GB in 7 s. Hence a limit in processor time
+  with a margin (`10-dossier/campaign-cost-model.md`).
+- Computed: the build of one case of the Static solver, N = 1 to 32,
+  is 12.5 core-hours with GCC, 5.7 with Clang and 263 with nvcc (same
+  note).
+- A first harness was written in August 2026, for CUDA and
+  `solve_inplace` only. It had 5832 units, with a median compile time
+  of 2.5 s under nvcc. 72 cells exceeded a limit of 300 s. A change in
+  one header shared by every cell forced a rebuild of 2 h 30 to 3 h,
+  which a shutdown interrupted. A few cells ran 12 to 29 s per sample
+  (design, 6).
+- One `Physical` cell on a single tile at N = 32 took 39.8 s with
+  GCC 13.3 and 1.27 s with Clang 20.1 (design, 3.9).
+- Fixed addresses. With nvcc one source gave two codes under random
+  addresses, 25 and 15 builds of 40, and always the first under fixed
+  addresses. hipcc gave one code in 24 builds of 24 for each of 8
+  units, in builds of the device code alone; GCC and Clang gave one
+  object file in 20 builds of 20 for each of 6 units
+  (`20-measurements/nvcc-fixed-addresses.md`).
+- On CPU two values of `oot_pivot_threshold` give one hash of the
+  instructions alone: the constant lies elsewhere in the object. Hence
+  the constants in the hash (`10-dossier/cell-interface-verified.md`,
+  3.3).
+- With hipcc, a build of the device code alone is not the code of an
+  ordinary build: of 21 cells built both ways, not drawn at random,
+  none kept its code (`10-dossier/equivalence-census-gpu.md`, 2.2).
+  Hence the hash on the object that is linked (5.6).
+- Where `inline_functions` and `unroll_loops` both vary, timing once
+  per hash would save 57 % of the timings with nvcc and 39 % with
+  hipcc, the second in builds of the device code alone
+  (`10-dossier/design-proposals.md`, 2.41).
+- A defect of Clang. Clang 22.1.8 and 23.1.6 return wrong solutions,
+  with success, in two kinds of cells in `double`, built with the
+  flags of two recent x86 processors: several tiles of 5 with
+  `inline_functions` and `unroll_loops` both `Forced` (21.1.8 is wrong
+  there too), and a single tile of 5 unknowns under `Indexed` with the
+  matrix in memory (21.1.8 is right there). Clang 15 to 20 and GCC
+  15.3 are right. With the default knobs no wrong code was found. The
+  flag `-fno-slp-vectorize` gave right results in every case run, and
+  times that were faster or equal in every case timed: it is a choice
+  for a Clang build tree, to be recorded as any flag. LLVM fixed the
+  defect on its main branch on 2026-12-23
+  (`30-audits/clang-wrong-results.md`).
+- A defect of nvcc. nvcc 13.0.88 compiled 1 kernel of 15 318 with a
+  wrong address; 13.1 to 13.3 did not
+  (`10-dossier/measurement-protocol.md`).
+- When GCC fuses operations in the solver, it accepts some singular
+  matrices that the unfused code refuses: 115 per million at N = 9
+  (same note). The counts of refused systems then differ between two
+  compilers with no fault of the harness.
+
+### 18.4 The knobs
+
+- Inlining. Clang 16 to 20, 22 and 23 leave 5 to 9 functions of the
+  Static solver out of line, the entry point included. Over 64 cases,
+  forcing the inlining is 1.8 times faster in median and 32 % slower in
+  one case. With GCC 12 and 14, forcing changes the time by -25 to
+  +27 %, with no rule (design, 3.5).
+- `runtime_indices`, single tile on the RTX 5080, N = 4, 6, 8 and 12
+  in both precisions: `Indexed` takes 0.92 to 1.45 times the time of
+  `Tested`, in geometric means over 56 cases each. The 0.92 is one
+  point, `double` at N = 12.
+- `runtime_indices`, several tiles on the RTX 5080, substitution from
+  stored factors, matrix in the batch and local vectors, `float`,
+  N = 12 and 16: under `Logical`, `Indexed` takes 0.60 to 0.72 of the
+  time of `Tested`; under `Physical`, 0.98 and 1.03.
+- `runtime_indices`, single tile on CPU, factorization and solves,
+  uniform systems, default inlining: `Indexed` over `Tested` at
+  N = 3, 4, 5, 6, 7, 8 and 12 is 1.09, 1.30, 1.39, 1.11, 1.00, 0.93
+  and 0.86 with GCC; 0.70, 1.01, 1.04, 0.95, 1.02, 1.13 and 0.98 with
+  Clang. With Clang under `Forced` the ratio goes from 3.23 to 0.99
+  (`10-dossier/design-change-log.md`, C44, C45, C48).
+- Single tile against tiles of 4, time per system in ns, local
+  operands, uniform systems, each side under its faster row
+  interchange. Factorization on the RTX 5080 in `float`: 0.079 against
+  0.294 at N = 8, 0.386 against 0.800 at N = 12, 8.778 against 1.703
+  at N = 16. These are best times of 15 launches with the time of a
+  generation in the kernel taken off, which is not sound for a small
+  gap: N = 13, at 1.099 against 1.044, is not decided. `solve` on CPU
+  with GCC 15.3 in `double`: 92.9 against 76.8 at N = 8, 306 against
+  162 at N = 12, where 306 is the mean of two runs 15 % apart
+  (`10-dossier/design-change-log.md`, C43).
+- Single tile above 16, for `substitute` alone, N = 18 and 20. On CPU
+  with GCC and local operands it wins by 17 to 21 % in `float` and by
+  5 to 14 % in `double`, and by 34 to 37 % in `float` when no row
+  moves. In a batch it loses on CPU. On the RTX 5080 in `float`, at
+  N = 17 and 18, it wins by 20 to 28 % with the systems one after the
+  other, and loses with one array per entry. The entry points that
+  factorize lose there: 2.2 to 10 times the time of several tiles on
+  CPU (`10-dossier/design-proposals.md`, 2.40).
+- Pass width. In the Dynamic solver the widths 0 to 6 are 7 codes for
+  3 columns, with GCC and with Clang. In the Static solver the widths
+  0, 3, 4 and 6 are one code for 3 columns
+  (`10-dossier/design-review-verified.md`, 3.4).
+- Dynamic solver. With remote operands its code is the same at every
+  dimension (26 cells of 26). With local arrays sized by N the code
+  changes with N: GCC in 4 pairs of 12. Each tile size is another code
+  (`10-dossier/design-change-log.md`, C34).
+
+### 18.5 Places and layouts
+
+- CPU, N = 12, `double`, 256 systems, GCC 13.3, time per system in ns,
+  as AoS, SoA and local arrays: 341, 716 and 353 for the default
+  configuration; 246, 1236 and 224 for tiles of 3 (design, 3.2). The
+  SoA column also holds the effect of its stride.
+- SoA stride on CPU. The cost follows the multiples of 4 KiB, 2 KiB
+  and 1 KiB of the stride in bytes: 2 to 14 times more, 3045 against
+  246 ns at N = 12; 256 systems more than 4096 still cost 1030 ns. Two
+  runs, one thread, `double`
+  (`10-dossier/cell-interface-verified.md`, 3.7).
+- SoA stride on the RTX 5080. A power of two costs 1.1 % at most. A
+  stride that is no multiple of 256 bytes costs up to 27 %: the rows
+  of a warp are then not aligned
+  (`10-dossier/cell-interface-device-verified.md`).
+- No clean timing of the places on a GPU exists yet. The table of the
+  design that compared local operands with shared memory included the
+  transfers that the harness masks, and one of its rows ran blocks of
+  half a warp: it is left out.
+- AoSoA on the RTX 5080, operands in the batch, three cases with tiles
+  of 4 under `Logical`: the widths 32 and 64 are equal within 2 % at
+  every block size from 32 to 256 threads. Against the width 32: 8
+  costs up to 14 %, 4 up to 46 %, 256 up to 13 %; AoS takes 1.7 to 4.3
+  times. Single cells moved by up to 16 % between two passes. The card
+  has a warp of 32: the rule "the warp size" on a device with a warp
+  of 64 is an extrapolation
+  (`20-measurements/aosoa-width-on-gpu.md`).
+- Local arrays held in a structure lose the alignment of a plain local
+  array. nvcc then stops pairing the accesses to local memory: 260
+  loads and 203 stores instead of 166 and 134 at N = 8 in `double`
+  with tiles of 4, and up to 12 % more time. With `alignas(16)` the
+  counts are those of the plain kernel
+  (`10-dossier/cell-interface-device-verified.md`, 3.1).
+
+### 18.6 The batch, the table, the warm-up and the rounds
+
+From the design, 3.5, measured on 2026-12-21, with GCC 14.2 on CPU:
+
+- On CPU with 8 threads, a batch solved in place out of the caches is
+  read at 3 GB/s per thread and written back at the same rate, for
+  every N from 1 to 16. Out of the caches the time of a small system is
+  the time of its loads and stores.
+- On GPU, in place in the batch, the cell and its baseline agree within
+  1 % at N = 2.
+- On GPU, copying the operands to local arrays costs more when they
+  come from the batch than from a table that stays in the cache: 1.0
+  to 2.0 times in `double`; in `float` 4.2 times at N = 2, 2.8 at
+  N = 4, then 1.0 to 1.9 from N = 6 to 32.
+- On GPU, the same system for every thread is 15 to 26 % faster from
+  N = 4 to 8 than a table: the threads of a warp then follow one path.
+  The diversity inside a warp is what counts, and a table keeps it.
+- On CPU a system solved again is solved faster than a new one: 5 to
+  12 % from N = 8 to 32, 41 % at N = 6, up to 3.2 times at N = 4.
+- On CPU a batch solved in place out of the caches costs 1.2 to 2.8
+  times the time of a batch in the caches with 8 threads, and the same
+  within 2 % with one thread up to N = 16: the cores share the memory.
+  In the caches, 8 bound threads give the times of one thread within
+  1 %, in median over 48 cells. Two busy hardware threads per core
+  cost 56 %.
+- On CPU the time per system stops moving when the batch of a thread
+  reaches 16 times its reach: within 1.2 % with 8 threads and with 4.
+  At 8 times it is still 3 to 6 % below. The factor was set on one
+  machine.
+- On GPU a launch on a table that the device never read lasts as long
+  as the next one, within 0.5 %.
+- With one cell per unit, twins ran within 1 % of each other, under
+  GCC and under Clang. Another build on the workstation moved the times
+  of a program by 30 to 60 % from one minute to the next.
+- The mean of 32 tables of 256 systems stays within 0.5 % of the one of
+  tables of 4096 (N = 8 to 24). A table of 256 systems costs under 2 %
+  against a table within 1 MiB up to N = 64; one of 4096 costs 11 to
+  18 % from N = 16.
+- On GPU a table in packs of 32 systems costs 5 to 19 % less than a
+  table that holds one system after the other, from N = 4 to 16.
+
+The CPU warm-up (`10-dossier/measurement-protocol.md`, one core):
+
+- After a rest of 0.3 s or more a core starts at a low clock, where a
+  loop takes 1.27 times longer, for 0.14 to 0.77 s.
+- Three readings that agree within 1 % do not prove a settled clock.
+  On 32 traces that start low, the rule ends at the low clock 32 times
+  with readings of 1 ms, 28 times with 10 ms, 18 times with 100 ms,
+  never with 0.3 s.
+- Computed on the same traces, never run: readings of 10 ms that must
+  also agree with a reference end in 30 to 50 ms from a settled clock,
+  and wait by themselves from a low one. Every core busy was not
+  tried.
+- `scaling_cur_freq` read on an idle core gave 2985 MHz for a core
+  that runs at 5.1 GHz: a request, not a speed.
+
+The place of the code on CPU, and the rounds:
+
+- Two identical copies of a program ran at 344 ns and at 590 or 852
+  ns, each stable on every core, with or without random addresses.
+  The cause is the place of the code: its physical pages and its
+  alignment. 1 fresh copy of 32 was slow, and 40 placements of 400
+  drawn at random. A twin sees it, a repetition does not: a new
+  process of the same file keeps its pages
+  (`10-dossier/measurement-protocol.md`, C2).
+- The same assembly shifted by 0, 16, 32 and 48 bytes: 1.1 % apart in
+  median, 7 % at 90 %, on a loaded machine.
+- On the 400 placements, the share of results more than 5 % off: one
+  draw 12.5 %; the mean of three 17.8 %; the median of three 2.9 %;
+  the median of five 0.8 %. Hence three rounds and a median, never a
+  mean (`81-outlier-question/`, three studies of one brief).
+- Fresh copies of one executable differed by 0.4 % in median and 9 %
+  at most with GCC, and by 7 % in median and up to 35 % with Clang
+  (`20-measurements/repeated-solve-differencing.md`, 5).
+- Between two runs the ratio of two CPU configurations moved by 9 to
+  45 % at 99 %.
+
+Baselines and the rest of a masked transfer:
+
+- With no protection nvcc keeps 4, 8 or 12 loads of 20, 72 and 156.
+  A count in the object read 92 loads for 156 executed where a loop
+  stayed. A use value by value forbids vector loads on CPU: 38 ns
+  against 9 at N = 12
+  (`10-dossier/cell-interface-device-verified.md`, 3.3).
+- A baseline is not a lower bound of its cell: on the RTX 5080 it is
+  slower than the single tile in six lines of seven, and two forms
+  with the same loads and stores differ by -34 to +25 %.
+- Display off, 16 cases, N = 4 to 16
+  (`20-measurements/repeated-solve-differencing.md`). At N = 4 in
+  `float` the baseline takes 0.049 ns per system and the cell 0.031.
+  A thread that solves several times must keep its operands: its
+  registers go from 39 to 56, from 147 to 203, from 161 to 253, and
+  the cost of one more solve is the one of a heavier kernel, 0.65 to
+  1.35 times the plain cell. A clock read in the thread gives another
+  value again. On CPU the baseline is 1 to 11 % of its cell.
+
+### 18.7 On a device
+
+- Launch bound (`20-measurements/launch-bounds-nvidia.md`). 16 cases,
+  blocks of 128 threads, local operands from a table, one card.
+  `(128, 1)` and `(256, 1)` give one code, never more than 1 % slower
+  than no bound, and faster in six cases, all on several tiles: by 6,
+  7, 13, 30, 36 and 37 %. The same code read 6 % apart inside one
+  pass, so the first two are not established. Most of the 37 % comes
+  from the number of resident threads, not from better code. A
+  one-argument bound of 128 makes 3 cases of 16 run 11 to 21 times
+  slower: the assembler drops the kernel from 255 registers to 40.
+  With `(512, 1)` and `(1024, 1)` the registers are capped and the
+  large kernels slow down by up to 13 times. Without a bound, 11
+  kernels of 12 cannot be launched with blocks of 1024 threads. Not
+  tried: operands in the batch, the default block size, another card.
+- The same note: the smallest block at the highest occupancy is 32
+  threads for 16 kernels of 18 and 64 for the others, so a bound of 256
+  never limits the default block.
+- On AMD the bound was read, not timed: without one a HIP kernel is
+  prepared for blocks of 1024 threads, and a bound raises the registers
+  that it may use.
+- Resident blocks [D37]. Without a bound one kernel takes 3.70 ns with
+  blocks of 128 threads and 2.45 ns with blocks of 384. Under
+  `(256, 1)` it stays within 4 % from 128 to 256 threads. The highest
+  occupancy is not always the fastest: in `float` at N = 16 with tiles
+  of 4 and local operands, three resident blocks per multiprocessor
+  beat five by 1.55 to 1.82 times with the same code; with operands in
+  global memory, fewer resident threads gained on 7 cells of 20, 1.2
+  times at most; with local operands at N = 4, 8 and 12, nothing on 11
+  cells (`10-dossier/design-proposals.md`, 2.30).
+- A fresh process (`20-measurements/gpu-context-reset-trial.md`). Gap
+  of a cell to itself in a fresh process, median, 95 % and worst, with
+  CUDA: 0.06, 0.53 and 1.3 % for a fresh process again; 0.79, 15 and
+  25 % with nothing between two cells, and the gap follows the order
+  of the cells. A device reset gives 0.07, 0.52 and 1.2 % with CUDA,
+  and cleans nothing with HIP on the integrated AMD device. With HIP
+  on that device: 0.24, 0.9 and 2.1 % on seven cells; two others have
+  two levels, 14 and 8 % apart, drawn by the process: of 24 new
+  processes, 8 took the rarer one. One round cannot see it.
+- One process for all the visits of a cell
+  (`20-measurements/process-per-visit-trial.md`): 0.07 % in median and
+  1.3 % at most against one process per visit, on 7 cells and 720
+  visits per arm, under the two conditions of 9.1. CUDA only, 15
+  visits at most, no Dynamic cell. A buffer that grows between two
+  visits moves, and the later visits with it.
+- The place of the stacks. The same machine code ran from 14 % faster
+  to 31 % slower in another process or an hour later, while all the
+  launches of one process agree. The runtime keeps one pool of stacks
+  per process, and its place depends on the memory already held on
+  the card. It matters when the stacks of the resident threads nearly
+  fill the last cache: at risk when their ratio r is between 0.5 and
+  1.5. 0 of 61 kernels without a frame moved by more than 1 %. No call
+  sets the place: it is sampled by the rounds
+  (`10-dossier/measurement-protocol.md`, G1). Memory held by another
+  process moved times by -14 to +29 %, and the ratio of two
+  configurations by up to 18.5 %. Amounts of 16 or 64 MiB act like
+  none; 0, 130 and 1000 MiB missed a cell that 3000 MiB showed.
+- The reservation of the stacks, with CUDA: the largest frame launched
+  in the process, 1024 bytes at least, times 1536 threads for each of
+  the 84 multiprocessors, whatever the kernel. A Dynamic cell with a
+  frame of 8832 bytes took 960 MiB. Lowering the limit gave them back
+  in 2.4 ms (`10-dossier/cell-interface-device-verified.md`).
+- What runs before a launch. Where another kernel ran just before the
+  timed one, equal kernels differed by up to 13 % between two
+  programs; with a plain copy before each launch, one program started
+  twice gave 0.03 % in median and 1.0 % at most
+  (`10-dossier/measurement-protocol.md`, G9).
+- The GPU warm-up. On one cell four launches took 7.52 ms, then 8.0 to
+  8.1 ms until the end: the card lowers its clock at its power limit,
+  after 30 to 38 ms of load. Two equal launches end before it. The
+  clock that the vendor library reports lags by up to half a second.
+- Clocks. The host clock reads 4 us above the events: 0.4 % of a
+  launch of 1 ms, 0.1 % at 5 ms. With another program on the core of
+  the host thread, the host read 6.0 ms for 4.3, and the events stayed
+  right (`10-dossier/cell-interface-device-verified.md`, 3.4).
+- The length of a launch, display off, 15 cells on tables
+  (`20-measurements/launch-length-whole-waves.md`). An empty launch
+  costs 1.4 to 2.8 us. The first 4 to 16 waves of a launch are slower
+  than the steady rate: an excess of 5 us to 0.92 ms, up to about two
+  steady waves, cause not found. One wave alone reads 3 to 117 % too
+  long in 14 cells of 15. A launch of 2 ms reads 1.4 to 39 % too long
+  in 7 cells of 15. The number of waves is what counts: 64 waves leave
+  2.7 % at most, 128 leave 1.2 %, 256 leave 0.6 %. The size of 4 GiB
+  is within 0.4 % of the longest launch in 14 cells and within 1.4 %
+  in the last, with 24 to 417 waves. No rule that is right costs less:
+  one sample of the 15 cells takes 358 ms at 4 GiB, 439 ms with "64
+  waves and 1 ms". Known limit: 4 GiB is a size in bytes and gives 24
+  waves only at N = 32 in `double`.
+- The display, same note. With the display of the card active,
+  launches above 2.1 ms read 4 to 14 % too long, 8.5 % in median above
+  4 ms; launches under 1.9 ms are not touched. With the display off
+  the steps vanish. Inferred cause, not proven: time slices shared
+  with the desktop. With the display off an interruption of about
+  1 ms still falls about every 100 ms, cause unknown; every sample is
+  kept, so a reader can set it aside.
+- The cost of a run, computed with an older protocol: one Static case,
+  one set and one round took about 11 h on the CPU of the workstation
+  and more than 100 h on its GPU. The whole space is out of reach;
+  the estimate of the driver (14.3) replaces these figures.
+
+### 18.8 Systems and their generation
+
+- Entries that are only drawn with the hash have the same bits with
+  GCC 15.3, Clang 22, nvcc on the RTX 5080, HIP on the integrated AMD
+  GPU and HIP on the RTX 5080 (with nvcc 13.3.73). Arithmetic after
+  the draw does not: b = A x from GCC differs from the four others in
+  31 to 66 % of the entries at N = 12 and 32, by fused multiply-add.
+  With contraction off, GCC, Clang, nvcc and HIP on the AMD GPU agree;
+  HIP on the RTX 5080 was not tried that way
+  (`20-measurements/generator-bits-and-check-cost.md`).
+- Cost on one core, per system, from N = 4 to 32, with GCC 14:
+  generating a uniform system with the hash 7 to 130 ns; solving 20 to
+  1858 ns; the backward error 5 to 566 ns when it is written with
+  comparisons, and 27 to 1836 ns with `std::fmax`. Write it with
+  comparisons (same note).
+- What the kinds ask of TiledLUpp, default configuration, 100 000
+  systems per kind, N = 4 to 32 (design, 3.3):
+  - uniform entries: no system searches below the tile in `double`,
+    0.02 to 0.05 % in `float`; 5.3 to 6.2 % of the steps choose another
+    row;
+  - with 10, 25, 50 and 75 % of zero entries: 0.07, 3.5, 44 and 98 % of
+    the systems search below the tile, and many are singular at small
+    dimensions: 6.7 % at N = 8 with half of the entries zero;
+  - identity-dominated systems: no row moves;
+  - on CPU a factorization of uniform systems takes 5 times the one of
+    dominant systems at N = 4, 2.1 times at N = 8 and 1.1 times at
+    N = 32.
+- The moves of the rows on a device, single tile, `float`, RTX 5080,
+  time over the still set: rows exchanged at every step and alike in
+  the whole set 1.0 to 2.5 times; `uniform` 1.9 to 3.1 times; rows
+  exchanged at every step and each thread its own 2.4 to 5.9 times.
+  Groups for the search below the tile were not timed
+  (`10-dossier/data-sets.md`).
+- The set chooses the winner. In `float`, N = 13 to 16, a choice made
+  on `uniform` alone loses up to 55 % on the still set, and the
+  reverse loses up to 37 %. A set with searches below the tile on a
+  quarter of the steps is the only one that changes the choice in
+  `double` up to N = 9: 25 % lost without it
+  (`20-measurements/gpu-row-behaviour.md`).
+- With tiles of 3 a set of prescribed moves had 15 % of its steps
+  inside the tile; with tiles of 6 at N = 7, 9 %: the split follows
+  the tile size.
+- The Jacobians of real MFront behaviours do move rows, on a single
+  tile under `RowMajor`: in 37 % of the systems for `Norton` and for
+  `Chaboche`, in 89 % for `UO2`, in every system for `BetaRule`, which
+  also searches below the tile. They belong to the law harness
+  (`10-dossier/design-change-log.md`, C13).
+- Right cells with several tiles reach large errors on `uniform` at
+  N = 12: near 1e-8 in `double`, and 1.5e-3 in `float` by growth
+  alone. For the Clang defect of 18.3, 1e-8 separates wrong from right
+  in `double` (`30-audits/clang-wrong-results.md`).
+
+### 18.9 Threads
+
+- With the OpenMP library of GCC, `OMP_PLACES` or `OMP_PROC_BIND`
+  reduces the affinity mask to one core before `main`. With the one of
+  LLVM, these two, `GOMP_CPU_AFFINITY` and `KMP_AFFINITY` do the same
+  at the first call of OpenMP (`10-dossier/detection-layer.md`, 2.1).
+- The files of the system ignore the memory limit of a job: under a
+  limit of 512 MiB, the available memory still read 26 GB (same note).
