@@ -553,10 +553,10 @@ faster: beyond 3 %.
 
 | Size | Laws | K | ns, default | ns, TDLS | gain | range | slower | faster | share, default | share, TDLS | registers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 4-5 | 2 | 1.4 | 1.46 | 1.65 | 0.88 | 0.85, 0.92 | 2 | 0 | 58 | 43 | 82, 80 |
-| 6 | 65 | 1.0 | 2.03 | 1.64 | 1.20 | 0.95-1.42 | 13 | 46 | 65 | 57 | 72, 96 |
-| 7 | 223 | 3.4 | 3.58 | 3.56 | 0.99 | 0.92-1.12 | 88 | 71 | 65 | 51 | 108, 116 |
-| 8 | 45 | 3.3 | 6.37 | 5.84 | 1.03 | 0.93-1.17 | 7 | 22 | 47 | 29 | 126, 128 |
+| 4-5 | 2 | 1.4 | 1.39 | 1.59 | 0.87 | 0.85, 0.89 | 2 | 0 | 58 | 43 | 82, 80 |
+| 6 | 65 | 1.0 | 2.03 | 1.61 | 1.20 | 0.95-1.39 | 13 | 46 | 65 | 57 | 72, 96 |
+| 7 | 223 | 3.4 | 3.46 | 3.38 | 0.99 | 0.92-1.12 | 88 | 72 | 65 | 50 | 108, 116 |
+| 8 | 45 | 3.3 | 6.37 | 5.84 | 1.04 | 0.93-1.17 | 7 | 23 | 47 | 29 | 126, 128 |
 | 9-10 | 27 | 3.3 | 5.87 | 4.03 | 1.43 | 1.07-1.60 | 1 | 26 | 88 | 64 | 114, 128 |
 | 11-15 | 36 | 3.2 | 20 | 10.4 | 1.74 | 1.05-2.52 | 2 | 32 | 86 | 59 | 137, 128 |
 | 18-21 | 66 | 3.9 | 85.7 | 36.6 | 2.27 | 1.10-3.02 | 0 | 65 | 78 | 36 | 203, 221 |
@@ -688,11 +688,15 @@ L: `Logical`, P: `Physical`.
   the medians match those of the night within 2 %, and the gain of one
   law moves by 12 % at worst. A few percent on one law are not
   established. 38 rows of the first campaign, 31 of them laws of the
-  table of section 6.2, were timed with the display on, and
-  `gpu_status` says so: 12 were timed again with it off (section
-  6.5), and 11 are 8 to 21 % faster, with gains within 0.05 and
-  shares within 1.2 points of those of the table. Their times in the
-  table are too high by about 10 %. A display in use costs 7 to
+  table of section 6.2, had been timed with the display on. They were
+  timed again with the screen in power save, same kernels and same
+  states: the first times were 11 % higher at the median, from 5 %
+  lower to 27 % higher. The gains move by 0.09 at most; the shares
+  move by less than half a point at the median and by 12 points at
+  most (`C0351`, not explained). The table holds the second times,
+  and `gpu_status` gives the distance to the first. A second run of
+  these laws agrees with them within 2 % on 69 of the 76 times and
+  within 8 % on all. A display in use costs 7 to
   17 %: the 11 last laws of the second campaign were timed while the
   screen was used, then with the display off, and the times kept are
   the second ones; their gains move by 0.09 at most between the two.
@@ -803,11 +807,10 @@ without, both from that run.
   and are 3.0 to 3.8 times slower: the share of the systems goes
   from 13 to 17 % to 65 to 72 %.
 - The law timed in that run gives the times of its row within 5 % for
-  126 of the 168 laws. 13 differ by more than 10 %: five for the
-  states left out (`C1010`, `C0512`, `C0554`, `C0555`, `C0556`), five
-  whose row was timed with the display on (section 6.4), three
-  without a known cause (`C0038`, `C0567`, `C0610`). The shares of
-  the default solver agree within 2 points for 162 laws.
+  135 of the 168 laws. 8 differ by more than 10 %: five for the
+  states left out (`C1010`, `C0512`, `C0554`, `C0555`, `C0556`),
+  three without a known cause (`C0038`, `C0567`, `C0610`). The shares
+  of the default solver agree within 2 points for 158 laws.
 
 **What it changes in section 6.2.** The medians of its table, as
 timed, then with the figures of the copy for the 168 laws:
@@ -815,13 +818,13 @@ timed, then with the figures of the copy for the 168 laws:
 | Size | Laws | with a copy | share, default | share, TDLS | gain |
 |---|---|---|---|---|---|
 | 6 | 65 | 4 | 65, 65 | 57, 57 | 1.20, 1.20 |
-| 7 | 223 | 69 | 65, 68 | 51, 55 | 0.99, 0.97 |
-| 8 | 45 | 14 | 47, 64 | 29, 51 | 1.03, 1.07 |
+| 7 | 223 | 69 | 65, 68 | 50, 55 | 0.99, 0.97 |
+| 8 | 45 | 14 | 47, 64 | 29, 51 | 1.04, 1.07 |
 | 9-10 | 27 | 20 | 88, 89 | 64, 65 | 1.43, 1.38 |
 | 11-15 | 36 | 6 | 86, 88 | 59, 62 | 1.74, 1.84 |
 | 18-21 | 66 | 46 | 78, 87 | 36, 51 | 2.27, 2.10 |
 | 24-60 | 10 | 8 | 65, 78 | 27, 47 | 2.05, 1.96 |
-| all | 474 | 168 | 68, 70 | 49, 55 | 1.06, 1.07 |
+| all | 474 | 168 | 67, 70 | 48, 55 | 1.07, 1.07 |
 
 - The gains by size hold within 0.17. The shares of the systems are
   too low as timed, by 9 to 22 points at the median from size 18 up
@@ -1153,6 +1156,10 @@ error of each solve was computed.
   equal. The 864 rows of the times with and without `double` were
   compared with the raw records of the runs, and the time of the law
   in these runs with the time of its row (section 6.5).
+- **Rows timed with the display on.** The comparison above showed
+  them. The 76 times taken again were compared with the raw records
+  of the runs, and their states, iterations and registers with those
+  of the first campaign: the same.
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -1197,8 +1204,6 @@ error of each solve was computed.
 - On the card the `float` kernel of 178 laws computes a part in
   `double`, which this card runs slowly: their share is too low as
   timed. Section 6.5 gives it without these operations for 168 laws.
-- On the card the times of 38 rows of the first campaign, timed with
-  the display on, are too high by about 10 % (section 6.4).
 - The settings of TDLS were tried on samples of 17 to 29 laws, one
   knob at a time, then a few together. They are not a tuning.
 - Of the 384 laws of size 1 to 3 or without a system, 77 were timed on
@@ -1263,7 +1268,8 @@ near copies carry their own figures when they were measured.
   `gpu_tdls_share_without_double`, `gpu_tdls_gain_with_double`,
   `gpu_tdls_gain_without_double` (the law and its copy in that run;
   section 6.5), `gpu_status` (with any change made to the law or to
-  its states, the states left out of that run, a display on).
+  its states, the states left out of that run, a first time taken
+  with the display on).
 - **NVIDIA, compiled only** (section 7), `double`, no launch bound.
   For `sm120`, `sm90` and `sm80`: `<card>_registers`,
   `<card>_frame_bytes`, `<card>_code_bytes`; with TDLS for `sm120` and
