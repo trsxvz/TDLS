@@ -2559,8 +2559,10 @@ Later, each on the word of the author:
   really complicated one. Its inputs are the variables of MFront, its
   outputs the stress and the tangent operator. Its check is the
   convergence of Newton, and the number of Newton iterations is
-  recorded. It is specified apart. Whether the default launch bound
-  holds there is decided with it.
+  recorded. It is specified apart. The ready-made behaviours of
+  MFront are listed in `benchmarks/MFRONT_BEHAVIOURS.md`, with the
+  size of their linear systems and what was measured on them. Whether
+  the default launch bound holds there is decided with it.
 - **A layer of the autotuner by registers.** Said by the author, not a
   decision of this harness: the autotuner could be told whether the
   calling kernel uses few, some or many registers. The pure LU harness
