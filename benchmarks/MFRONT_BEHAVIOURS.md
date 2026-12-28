@@ -477,7 +477,7 @@ of points.
   the one with the most iterations. These are not the points of MTest.
   All the threads of a block get the same state, except in the runs of
   mixed states. 41 laws were then given other states, which leave the
-  elastic regime (section 6.4), and 24 laws were timed in a second
+  elastic regime (section 6.4), and 35 laws were timed in a second
   campaign on states made for each of them (section 6.1);
   `gpu_loading_detail` describes the states of each law.
 - **Time.** Median of launches of 1 to 60 ms, the two solvers in turn,
@@ -490,17 +490,17 @@ of points.
 
 ### 6.1 Coverage
 
-461 of the 508 laws are measured. The others: 29 do not compile, 11
-are emptied by the compiler (section 9), 3 are not generated, 2 fail
-at launch (`C0017`, size 60: illegal memory access; `C0440`, size 210:
-out of memory, with a frame of 187 kB for each thread), 2 are written
-to fail (`C0168`, `C0648`).
+472 of the 508 laws are measured. The others: 29 do not compile, 3
+are not generated, 2 fail at launch (`C0017`, size 60: illegal memory
+access; `C0440`, size 210: out of memory, with a frame of 187 kB for
+each thread), 2 are written to fail (`C0168`, `C0648`).
 
-21 of the 461 come from a second campaign, which took up 23 laws that
+32 of the 472 come from a second campaign, which took up 34 laws that
 the first one had left without a time: the 17 without a converging
-state, 4 whose build had failed for an unclear cause and 2 that had
-not been tried. 15 run as published, 6 only with a change, which
-`gpu_status` names, and 2 are written to fail.
+state, the 11 whose kernel the compiler empties (section 9), 4 whose
+build had failed for an unclear cause and 2 that had not been tried.
+19 run as published, 13 only with a change, which `gpu_status` names,
+and 2 are written to fail.
 
 - **The 17 without a converging state.** For 13 the states were at
   fault, not `float`: they do not converge in `double` either. Each
@@ -522,6 +522,15 @@ not been tried. 15 run as published, 6 only with a change, which
   taken out of the generated code, as the `throw` are. `C1205` does
   not compile for any target: its residual uses a name declared
   nowhere. It runs once the name is corrected.
+- **The 11 emptied kernels.** `tfel::raise_if` alone empties 4
+  (`C0547`, `C0549`, `C0958`, `C0959`): they run as published once it
+  is taken out, as `C1219`. 6 call functions of their own text that
+  have no device mark (`C0222`, `C0310`, `C1002`, `C1003`, `C1198`,
+  `C1200`), and `C0080` two functions of TFEL that have none
+  (`regularisedFischerBurmeisterFunction` and its derivatives): they
+  run once these functions are marked. `C0310` also needs a
+  convergence criterion of `3e-7`: its own, `1e-10`, is out of reach
+  in `float`.
 
 Three laws of the first campaign were timed again on corrected states
 (`C0036`, `C0533`, `C0535`: section 6.4).
@@ -534,7 +543,7 @@ overflows a `float`, and 2 whose test is written in MPa (`C0532`,
 
 ### 6.2 Default solver and TDLS at its defaults
 
-Medians on 463 laws: the 459 measured laws that iterate, and four
+Medians on 474 laws: the 470 measured laws that iterate, and four
 laws without 3D. Size: that of the system that ran (one law of size 19
 ran in plane stress, at size 14). Share: counters, at the K of the
 loading, in %. Range: 10th to 90th percentile of the gain. Slower,
@@ -543,21 +552,21 @@ faster: beyond 3 %.
 | Size | Laws | K | ns, default | ns, TDLS | gain | range | slower | faster | share, default | share, TDLS | registers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 4-5 | 2 | 1.4 | 1.46 | 1.65 | 0.88 | 0.85, 0.92 | 2 | 0 | 58 | 43 | 82, 80 |
-| 6 | 64 | 1.0 | 2.03 | 1.64 | 1.23 | 0.95-1.42 | 13 | 45 | 65 | 58 | 72, 96 |
-| 7 | 219 | 3.5 | 3.61 | 3.56 | 0.99 | 0.92-1.12 | 88 | 68 | 65 | 51 | 108, 116 |
-| 8 | 41 | 3.3 | 6.2 | 5.55 | 1.05 | 0.93-1.18 | 7 | 22 | 55 | 42 | 106, 128 |
+| 6 | 65 | 1.0 | 2.03 | 1.64 | 1.20 | 0.95-1.42 | 13 | 46 | 65 | 57 | 72, 96 |
+| 7 | 223 | 3.4 | 3.58 | 3.56 | 0.99 | 0.92-1.12 | 88 | 71 | 65 | 51 | 108, 116 |
+| 8 | 45 | 3.3 | 6.37 | 5.84 | 1.03 | 0.93-1.17 | 7 | 22 | 47 | 29 | 126, 128 |
 | 9-10 | 27 | 3.3 | 5.87 | 4.03 | 1.43 | 1.07-1.60 | 1 | 26 | 88 | 64 | 114, 128 |
-| 11-15 | 35 | 3.2 | 20 | 10.4 | 1.64 | 1.05-2.53 | 2 | 31 | 86 | 54 | 137, 128 |
-| 18-21 | 65 | 4.0 | 86.8 | 37.1 | 2.25 | 1.10-3.02 | 0 | 64 | 78 | 34 | 202, 221 |
+| 11-15 | 36 | 3.2 | 20 | 10.4 | 1.74 | 1.05-2.52 | 2 | 32 | 86 | 59 | 137, 128 |
+| 18-21 | 66 | 3.9 | 85.7 | 36.6 | 2.27 | 1.10-3.02 | 0 | 65 | 78 | 36 | 203, 221 |
 | 24-60 | 10 | 2.4 | 152 | 76.3 | 2.05 | 1.87-2.96 | 0 | 10 | 65 | 27 | 225, 243 |
 
 - **From size 9 up TDLS gains on nearly every law**, up to 4.8
   (`C0566`, a crystal law of size 30).
 - **At size 7, half of the laws, TDLS at its defaults brings nothing**
-  at the median and loses more than 3 % on 88 laws of 219. By the
+  at the median and loses more than 3 % on 88 laws of 223. By the
   counters its solves are 1.5 times faster there, and the rest of the
   integration 1.3 times slower. The cause was not found. It is neither
-  the registers nor the iterations: on the 140 laws of size 7 that
+  the registers nor the iterations: on the 144 laws of size 7 that
   iterate alike with both solvers, within 1 %, the median gain is 0.99
   too.
 - Largest losses: `C1105` (size 8, where the systems are 8 % of the
@@ -568,12 +577,15 @@ faster: beyond 3 %.
   states: at size 7, 36 laws iterate more with TDLS, by more than
   1 %, and 43 fewer.
 - Without the tangent operator the time falls by 21 to 42 %.
-- **The laws of the second campaign weigh less at size 18.** Seven
-  crystal laws with dislocation densities spend 6 to 34 % of their
-  time in the systems, where the median of sizes 18 to 21 was 79 %,
-  and TDLS gains 1.04 to 1.25 on them. One integration takes 85 to
-  934 ns: the rest of the law dominates. With them the median gain of
-  sizes 18 to 21 goes from 2.37 to 2.25.
+- **Laws of the second campaign weigh less at sizes 8 and 18.** At
+  size 18, seven crystal laws with dislocation densities spend 6 to
+  34 % of their time in the systems, where the median of sizes 18 to
+  21 was 79 %, and TDLS gains 1.04 to 1.25 on them. One integration
+  takes 85 to 934 ns: the rest of the law dominates. With the second
+  campaign the median gain of sizes 18 to 21 goes from 2.37 to 2.27.
+  At size 8, its six laws, five of them of the Cam-clay family, spend
+  12 to 17 % of their time in the systems and gain 1.02 to 1.04: the
+  median share of the size falls from 56 to 47 %.
 
 ### 6.3 Settings, blocks, mixed states
 
@@ -634,8 +646,9 @@ L: `Logical`, P: `Physical`.
   flow at 2.05 iterations or fewer. The 271 other laws of the first
   campaign all iterate more and were not examined; 1 law of the 15
   drawn had stayed elastic. The states of the second campaign follow
-  the same rule: 23 of its 24 laws leave the elastic regime on 75 to
-  100 % of the states, and one has a single regime. For 3 of the 41
+  the same rule: 33 of its 35 laws leave the elastic regime, on 75 to
+  100 % of the states but for 2 laws at 59 %, and 2 have a single
+  regime. For 3 of the 41
   laws the new states do not run the law as published: a convergence
   criterion set to `3e-7` (`C0038`, `C0574`), a build without fused
   multiply-add (`C1010`); `gpu_status` says so.
@@ -652,19 +665,33 @@ L: `Logical`, P: `Physical`.
   most. No other build of the card has an external variable in the
   place of the temperature.
 - **Matrices with NaN.** In `float`, three crystal laws of the second
-  campaign (`C0576`, `C0583`, `C0585`) build some matrices that hold
-  NaN. TDLS refuses them and the integration fails; with the default
-  solver it goes on. 81 to 89 % of the states tried converge. The
-  states that converge with one solver only, nearly always the default
-  one, are left out: 7 to 10 % of the converged states.
+  campaign (`C0576`, `C0583`, `C0585`) build matrices that hold NaN on
+  a part of their states, and the two solvers then part. When a matrix
+  of the Newton loop holds NaN, TDLS refuses it, the step is halved
+  and the loop goes on; the default solver returns a solution that is
+  not finite, and the state is lost. When the matrix of the tangent
+  operator holds NaN, TDLS refuses it and the integration fails; the
+  default solver reports a success, with a tangent operator that is
+  not finite. At the amplitude kept, of 204 to 270 states tried, both
+  solvers converge on 167 to 239, the default solver alone on 3 or 4,
+  each time with such a tangent operator, and TDLS alone on 14 to 16.
+  Only the states where both converge are timed. TDLS refused no
+  matrix without NaN on these states, and its pivot threshold plays
+  no part. Whether other laws report a success with a tangent
+  operator that is not finite was not looked for.
 - **Load and display.** 57 laws were timed again on the quiet machine:
   the medians match those of the night within 2 %, and the gain of one
   law moves by 12 % at worst. A few percent on one law are not
-  established. An active display costs 8 to 10 %. The 24 laws of the
-  second campaign were timed twice: the two passes agree within 0.5 %
-  on 19 laws and within 2.3 % on all, the smallest kernels moving
-  most. The display was on for the second pass, and for 5 laws of the
-  first (`C0036`, `C0532`, `C0533`, `C0535`, `C1092`).
+  established. A display in use costs 7 to 17 %: the 11 last laws of
+  the second campaign were timed while the screen was used, then with
+  the display off, and the times kept are the second ones; their
+  gains move by 0.09 at most between the two. The 35 laws of that
+  campaign were timed twice in a row: the two passes agree within
+  2.3 %, the smallest kernels moving most. The display was on for 5
+  of them (`C0036`, `C0532`, `C0533`, `C0535`, `C1092`): timed again
+  with the display off, four give the same times within 1 %. The
+  fifth, `C0535`, built again, gives a gain of 0.97 in place of 1.02:
+  the sign of its gain is not established.
 - **A second measure.** 16 laws were built and timed again apart,
   without sight of the table, on states recorded from MTest runs and
   shuffled over the points. Registers are the same for the 32 kernels,
@@ -881,9 +908,12 @@ bytes, code in kB.
   from a kernel through a template, nvcc only warns, and the kernel
   comes out empty: it returns success and writes nothing. The compile
   figures above were taken with that warning turned into an error. 11
-  laws were found emptied in the timed builds and are left out; 29
-  measured laws were checked sound, the others were not checked one
-  by one.
+  laws were found emptied in the timed builds of the first campaign.
+  `tfel::raise_if` alone empties 4 of them; 6 call a function of
+  their own text without a device mark, and one calls two functions
+  of TFEL without one. They are timed now, the 4 as published and the
+  7 once the functions are marked (section 6.1). 29 measured laws
+  were checked sound, the others were not checked one by one.
 - **On CPU.** 25 of the 508 laws do not build, are not generated or
   cannot run as published (section 5.1). 3 more run only once their
   file is corrected: a misspelt constant (`C0086`, `C1095`), and an
@@ -903,10 +933,11 @@ bytes, code in kB.
   (`C0169`, `C0701`, `C0702`, `C1205`). Three crystal laws take the
   exponential of an activation energy over kT: at the 50 K of their
   test it is zero in `float` and nothing flows. Three build matrices
-  that hold NaN (section 6.4). With `C1010`, when the compiler fuses
-  multiplications and additions, only the elastic states converge in
-  `float` (one iteration at every amplitude); without the fusion its
-  plastic states converge, in 17 iterations. About 20 others mix
+  that hold NaN, which the default solver accepts (section 6.4). With
+  `C1010`, when the compiler fuses multiplications and additions,
+  only the elastic states converge in `float` (one iteration at every
+  amplitude); without the fusion its plastic states converge, in 17
+  iterations. About 20 others mix
   `double` literals with the numerical type and do not compile in
   `float` as written.
 
@@ -972,14 +1003,15 @@ error of each solve was computed.
   could not time on CPU were taken up one by one: 23 are timed now,
   the 27 others have their cause (section 5.1). The new rows were
   compared with the raw records, the corrections with the sources.
-- **The laws without a time on the card.** 23 laws that the first
-  campaign could not time on the card were taken up one by one: 15
-  are timed as published, 6 with a change, 2 are written to fail
+- **The laws without a time on the card.** 34 laws that the first
+  campaign could not time on the card were taken up one by one: 19
+  are timed as published, 13 with a change, 2 are written to fail
   (section 6.1). Three laws were timed again on corrected states. The
-  192 new rows were compared with the raw records of the runs, the
+  280 new rows were compared with the raw records of the runs, the
   fraction of the states in the other regime was computed a second
-  time for 22 laws, and a second pass of the whole campaign gave the
-  same times within 2.3 %.
+  time for 33 laws, and a second pass of the whole campaign gave the
+  same times within 2.3 %. The matrices with NaN of section 6.4 were
+  counted again from the records kept for each matrix.
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -1000,12 +1032,12 @@ error of each solve was computed.
   On the card likewise (section 6.4, `gpu_regime`): the 271 laws that
   were not examined all run above 2.05 iterations, and 1 law in 15 of
   a sample of them had stayed elastic.
-- On the card the new states of 6 laws leave the elastic regime on
-  56 to 73 % of the states only, and 17 laws have a property, an
+- On the card the new states of 8 laws leave the elastic regime on
+  56 to 73 % of the states only, and 20 laws have a property, an
   initial value or a time step set by hand (`gpu_loading_detail`).
-- On the card 6 laws are timed with a change of their text or of
-  their constants (section 6.1), and 3 with a parameter or a flag
-  changed (section 6.4). `gpu_status` names each change.
+- On the card 13 laws are timed with a change of their text, of
+  their constants or of TFEL (section 6.1), and 3 with a parameter or
+  a flag changed (section 6.4). `gpu_status` names each change.
 - For 10 of the 23 laws timed last on CPU, a property, an initial
   value or an external variable was chosen by hand, no file giving
   one: their share depends on it (`cpu_loading_detail`).
