@@ -459,7 +459,9 @@ of points.
   with 80 % of converged states and three iterations on average, else
   the one with the most iterations. These are not the points of MTest.
   All the threads of a block get the same state, except in the runs of
-  mixed states.
+  mixed states. 41 laws were then given other states, which leave the
+  elastic regime (section 6.4); `gpu_loading_detail` describes the
+  states of each law.
 - **Time.** Median of launches of 1 to 60 ms, the two solvers in turn,
   two passes, 0.3 to 0.5 s of launches for each solver.
 - **Share.** A copy of the kernel reads a clock around each solve.
@@ -476,11 +478,12 @@ compiler (section 9), 3 are not generated, 2 fail at launch (`C0017`,
 size 60: illegal memory access; `C0440`, size 210: out of memory, with
 a frame of 187 kB for each thread), 2 were not tried. 49 of the
 measured laws hold constants that are zero in `float` (`8e-67`): they
-ran with stresses in MPa.
+ran with stresses in MPa. So do 3 others (`C0169`, `C0701`, `C0702`),
+where the third power of a stress in Pa overflows a `float`.
 
 ### 6.2 Default solver and TDLS at its defaults
 
-Medians on 440 laws: the 436 measured laws that iterate, and four
+Medians on 442 laws: the 438 measured laws that iterate, and four
 laws without 3D. Size: that of the system that ran (one law of size 19
 ran in plane stress, at size 14). Share: counters, at the K of the
 loading, in %. Range: 10th to 90th percentile of the gain. Slower,
@@ -489,30 +492,30 @@ faster: beyond 3 %.
 | Size | Laws | K | ns, default | ns, TDLS | gain | range | slower | faster | share, default | share, TDLS | registers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 4-5 | 2 | 1.4 | 1.46 | 1.65 | 0.88 | 0.85, 0.92 | 2 | 0 | 58 | 43 | 82, 80 |
-| 6 | 61 | 1.0 | 2.02 | 1.64 | 1.28 | 0.94-1.42 | 10 | 46 | 66 | 58 | 71, 96 |
-| 7 | 214 | 3.5 | 3.66 | 3.71 | 0.99 | 0.92-1.12 | 89 | 63 | 65 | 51 | 108, 116 |
-| 8 | 39 | 3.3 | 6.03 | 5.54 | 1.05 | 0.92-1.20 | 7 | 22 | 56 | 44 | 106, 128 |
-| 9-10 | 24 | 3.2 | 5.57 | 3.79 | 1.44 | 1.12-1.64 | 1 | 23 | 88 | 64 | 114, 128 |
-| 11-15 | 34 | 3.2 | 19.7 | 10.3 | 1.74 | 1.07-2.53 | 2 | 32 | 86 | 59 | 136, 128 |
-| 18-21 | 57 | 4.2 | 83.6 | 34.4 | 2.37 | 1.19-3.22 | 0 | 56 | 79 | 43 | 202, 221 |
-| 24-60 | 9 | 1.0 | 148 | 84.6 | 1.99 | 1.36-2.62 | 0 | 9 | 76 | 44 | 226, 244 |
+| 6 | 62 | 1.0 | 2.03 | 1.64 | 1.23 | 0.95-1.42 | 13 | 43 | 65 | 58 | 72, 96 |
+| 7 | 214 | 3.5 | 3.66 | 3.71 | 0.99 | 0.92-1.12 | 87 | 65 | 65 | 50 | 108, 116 |
+| 8 | 39 | 3.4 | 6.2 | 5.55 | 1.05 | 0.92-1.20 | 7 | 21 | 56 | 43 | 106, 128 |
+| 9-10 | 25 | 3.3 | 5.87 | 4.03 | 1.44 | 1.10-1.63 | 1 | 24 | 88 | 64 | 114, 128 |
+| 11-15 | 34 | 3.2 | 20 | 10.4 | 1.74 | 1.07-2.53 | 2 | 31 | 86 | 59 | 136, 128 |
+| 18-21 | 57 | 4.4 | 83.6 | 34.4 | 2.37 | 1.19-3.22 | 0 | 56 | 79 | 40 | 202, 221 |
+| 24-60 | 9 | 2.6 | 176 | 84.6 | 2.03 | 1.87-3.17 | 0 | 9 | 65 | 27 | 226, 244 |
 
 - **From size 9 up TDLS gains on nearly every law**, up to 4.8
   (`C0566`, a crystal law of size 30).
 - **At size 7, half of the laws, TDLS at its defaults brings nothing**
-  at the median and loses more than 3 % on 89 laws of 214. By the
+  at the median and loses more than 3 % on 87 laws of 214. By the
   counters its solves are 1.5 times faster there, and the rest of the
   integration 1.3 times slower. The cause was not found. It is neither
-  the registers nor the iterations: on the 136 laws of size 7 that
+  the registers nor the iterations: on the 135 laws of size 7 that
   iterate alike with both solvers, within 1 %, the median gain is 0.99
   too.
 - Largest losses: `C1105` (size 8, where the systems are 8 % of the
   time) and `C0939` (size 12), 0.78.
 - At size 7 the share of the default solver is 27 % with a numerical
-  Jacobian and 70 % with an analytical one.
+  Jacobian and 69 % with an analytical one.
 - In `float` the two solvers do not always iterate alike on the same
   states: at size 7, 36 laws iterate more with TDLS, by more than
-  1 %, and 42 fewer.
+  1 %, and 43 fewer.
 - Without the tangent operator the time falls by 21 to 42 %.
 
 ### 6.3 Settings, blocks, mixed states
@@ -552,6 +555,30 @@ L: `Logical`, P: `Physical`.
   takes 0.17 ns at size 7 and 7.9 ns at size 18 when no row moves,
   0.97 and 43 ns when every row must be swapped; TDLS 0.22 and 2.3 ns,
   then 0.29 and 2.7 ns.
+- **The regime of the states.** 109 laws were examined as on CPU
+  (section 5.4): the 75 that ran at 2.05 iterations or fewer on the
+  card and have more than one regime, the 19 whose first CPU loading
+  had stayed elastic, and 15 drawn among the others. The states of 68
+  leave the elastic regime, on 62 % of the states or more. Those of
+  35 did not leave it, and those of 6 left it on less than half of the
+  states. The causes, for the 39 that stayed elastic or almost: a
+  guessed property in the wrong unit or of the wrong order (19) or out
+  of range (4), an external variable kept constant (7), `float` (4),
+  the amplitude (4), the time step (1). These 41 laws were timed again
+  on states that leave the elastic regime on 56 to 100 % of the
+  states, 81 % at the median, the first states in the same launches.
+  From the first states to the new ones, at the median: K from 1.0 to
+  2.3, share of the default solver from 72 to 65 %, share with TDLS
+  from 55 to 40 %, gain from 1.10 to 1.09. One law moves much more:
+  the gain of `C0038` goes from 1.15 to 2.76, the share of `C0938`
+  falls by 58 points. Over all the laws of the table of section 6.2
+  the median share goes from 69 to 68 % and the median gain stays at
+  1.07. A low K is not a sign of an elastic state: 35 of the 75 laws
+  flow at 2.05 iterations or fewer. The 274 other laws all iterate
+  more and were not examined; 1 law of the 15 drawn had stayed
+  elastic. For 3 of the 41 laws the new states do not run the law as
+  published: a convergence criterion set to `3e-7` (`C0038`, `C0574`),
+  a build without fused multiply-add (`C1010`); `gpu_status` says so.
 - **Load and display.** 57 laws were timed again on the quiet machine:
   the medians match those of the night within 2 %, and the gain of one
   law moves by 12 % at worst. A few percent on one law are not
@@ -787,7 +814,12 @@ bytes, code in kB.
   laws have no state that converges in `float` with the states tried:
   they were not taken up.
 - **`float`.** 49 of the laws measured on the card hold constants
-  that are zero in `float`, with no message. About 20 others mix
+  that are zero in `float`, with no message. In 3 others the third
+  power of a stress in Pa overflows a `float` near the yield stress
+  (`C0169`, `C0701`, `C0702`). With `C1010`, when the compiler fuses
+  multiplications and additions, only the elastic states converge in
+  `float` (one iteration at every amplitude); without the fusion its
+  plastic states converge, in 17 iterations. About 20 others mix
   `double` literals with the numerical type and do not compile in
   `float` as written.
 
@@ -843,6 +875,12 @@ error of each solve was computed.
   5.4), then their operations counted again. The new rows were
   compared with the raw records of the runs, and the first loading,
   counted a second time, gave the counts of the table to the unit.
+- **The regime of the states of the card.** 109 laws were examined
+  state by state and 41 timed again on states that leave their
+  elastic regime (section 6.4). The new rows were compared with the
+  raw records of the runs, and the fraction of the first states in
+  the other regime was computed a second time for 96 laws: equal but
+  for 2 laws, where the criterion is another variable of the law.
 - **The laws without a time.** The 50 laws that the first campaign
   could not time on CPU were taken up one by one: 23 are timed now,
   the 27 others have their cause (section 5.1). The new rows were
@@ -864,8 +902,12 @@ error of each solve was computed.
 - A share and a gain belong to the regime that the loading reaches.
   On CPU the regime was examined for the laws that iterate little and
   for a sample of the others (section 5.4): `cpu_regime` says which.
-  On the card the states were not examined: 132 of the 440 laws ran at
-  2.05 iterations or fewer, of which 60 have a single regime.
+  On the card likewise (section 6.4, `gpu_regime`): the 274 laws that
+  were not examined all run above 2.05 iterations, and 1 law in 15 of
+  a sample of them had stayed elastic.
+- On the card the new states of 6 laws leave the elastic regime on
+  56 to 73 % of the states only, and 6 laws have properties set by
+  hand (`gpu_loading_detail`).
 - For 10 of the 23 laws timed last on CPU, a property, an initial
   value or an external variable was chosen by hand, no file giving
   one: their share depends on it (`cpu_loading_detail`).
@@ -890,7 +932,7 @@ error of each solve was computed.
 ## 13. The table
 
 `mfront_behaviours.tsv`: tab-separated, one header line, one row for
-each of the 1222 texts, 132 columns. `unknown`: the value is not
+each of the 1222 texts, 135 columns. `unknown`: the value is not
 known. `not_applicable`: it has no meaning for that row. The rows of
 near copies carry their own figures when they were measured.
 
@@ -929,7 +971,9 @@ near copies carry their own figures when they were measured.
   `gpu_share_at_3`, `gpu_share_second_method`, `gpu_tdls_ns`,
   `gpu_tdls_iterations`, `gpu_tdls_share`, `gpu_tdls_gain`,
   `gpu_registers`, `gpu_frame_bytes`, `gpu_tdls_registers`,
-  `gpu_tdls_frame_bytes`, `gpu_status`.
+  `gpu_tdls_frame_bytes`, `gpu_loading_detail` (the states and where
+  the properties come from), `gpu_regime` and `gpu_regime_states` (as
+  `cpu_regime`, in % of the states), `gpu_status`.
 - **NVIDIA, compiled only** (section 7), `double`, no launch bound.
   For `sm120`, `sm90` and `sm80`: `<card>_registers`,
   `<card>_frame_bytes`, `<card>_code_bytes`; with TDLS for `sm120` and
