@@ -587,9 +587,10 @@ faster: beyond 3 %.
   campaign the median gain of sizes 18 to 21 goes from 2.37 to 2.27.
   At size 8, its six laws, five of them of the Cam-clay family, spend
   12 to 17 % of their time in the systems and gain 1.02 to 1.04: the
-  median share of the size falls from 56 to 47 %. These laws were not
-  yet examined for the `double` operations of section 6.5, which
-  lower the share of other laws of these sizes.
+  median share of the size falls from 56 to 47 %. Operations in
+  `double` are a large part of it (section 6.5): without them the
+  five Cam-clay laws spend 65 to 72 % of their time in the systems,
+  and the seven crystal laws 17 to 58 %.
 
 ### 6.3 Settings, blocks, mixed states
 
@@ -686,16 +687,21 @@ L: `Logical`, P: `Physical`.
 - **Load and display.** 57 laws were timed again on the quiet machine:
   the medians match those of the night within 2 %, and the gain of one
   law moves by 12 % at worst. A few percent on one law are not
-  established. A display in use costs 7 to 17 %: the 11 last laws of
-  the second campaign were timed while the screen was used, then with
-  the display off, and the times kept are the second ones; their
-  gains move by 0.09 at most between the two. The 35 laws of that
-  campaign were timed twice in a row: the two passes agree within
-  2.3 %, the smallest kernels moving most. The display was on for 5
-  of them (`C0036`, `C0532`, `C0533`, `C0535`, `C1092`): timed again
-  with the display off, four give the same times within 1 %. The
-  fifth, `C0535`, built again, gives a gain of 0.97 in place of 1.02:
-  the sign of its gain is not established.
+  established. 38 rows of the first campaign, 31 of them laws of the
+  table of section 6.2, were timed with the display on, and
+  `gpu_status` says so: 12 were timed again with it off (section
+  6.5), and 11 are 8 to 21 % faster, with gains within 0.05 and
+  shares within 1.2 points of those of the table. Their times in the
+  table are too high by about 10 %. A display in use costs 7 to
+  17 %: the 11 last laws of the second campaign were timed while the
+  screen was used, then with the display off, and the times kept are
+  the second ones; their gains move by 0.09 at most between the two.
+  The 35 laws of that campaign were timed twice in a row: the two
+  passes agree within 2.3 %, the smallest kernels moving most. The
+  display was on for 5 of them (`C0036`, `C0532`, `C0533`, `C0535`,
+  `C1092`): timed again with the display off, four give the same
+  times within 1 %. The fifth, `C0535`, built again, gives a gain of
+  0.97 in place of 1.02: the sign of its gain is not established.
 - **A second measure.** 16 laws were built and timed again apart,
   without sight of the table, on states recorded from MTest runs and
   shuffled over the points. Registers are the same for the 32 kernels,
@@ -722,95 +728,117 @@ against 0.003 for `pow`.
 
 **Counted.** The additions, multiplications and fused operations in
 `double` of the kernel with the default solver, read in its
-disassembly (`gpu_double_operations`), for the 442 laws of the table
-of section 6.2 that the first campaign timed:
+disassembly (`gpu_double_operations`), for the 474 laws of the table
+of section 6.2:
 
 | Size | Laws | 1 | 2 to 20 | 21 to 200 | above 200 | median | largest |
 |---|---|---|---|---|---|---|---|
 | 4-5 | 2 | 1 | 1 | 0 | 0 | 4 | 6 |
-| 6 | 62 | 50 | 6 | 2 | 4 | 1 | 1569 |
-| 7 | 214 | 113 | 35 | 51 | 15 | 1 | 1667 |
-| 8 | 39 | 26 | 3 | 1 | 9 | 1 | 2025 |
-| 9-15 | 59 | 31 | 3 | 21 | 4 | 1 | 1535 |
-| 18-21 | 57 | 14 | 2 | 11 | 30 | 281 | 2364 |
-| 24-60 | 9 | 1 | 1 | 2 | 5 | 395 | 1901 |
-| all | 442 | 236 | 51 | 88 | 67 | 1 | 2364 |
+| 6 | 65 | 52 | 6 | 2 | 5 | 1 | 1569 |
+| 7 | 223 | 116 | 36 | 53 | 18 | 1 | 2780 |
+| 8 | 45 | 26 | 3 | 2 | 14 | 1 | 2025 |
+| 9-15 | 63 | 32 | 3 | 22 | 6 | 1 | 7631 |
+| 18-21 | 66 | 16 | 2 | 11 | 37 | 291 | 2364 |
+| 24-60 | 10 | 1 | 1 | 2 | 6 | 395 | 1901 |
+| all | 474 | 244 | 52 | 92 | 86 | 1 | 7631 |
 
 - Every kernel holds one, in the interface, where the scaling factor
   of the time step is a `double`. A count of 1 means none in the law.
-- 155 laws hold more than 20: 16 of the 205 written with the brick
-  `StandardElastoViscoPlasticity`, 44 of 107 with
-  `StandardElasticity`, 76 of 106 without a brick. At sizes 18 and
-  more, half of the laws hold more than 200.
+- 178 laws hold more than 20: 17 of the 206 written with the brick
+  `StandardElastoViscoPlasticity`, 50 of 120 with
+  `StandardElasticity`, 92 of 123 without a brick. At sizes 18 and
+  more, 43 laws of 76 hold more than 200.
 - None belongs to a linear solver, by the source line of each
-  instruction. The count is the same with TDLS for 476 kernels of 524.
-- Main origin, for the 175 kernels above 20, near copies included: a
-  `double` literal of the law (81), `pow` with an integer or `double`
-  exponent (38), a variable declared `double` or made so by a literal
-  (27), `sinf`, `cosf` and `tanf`, whose path for large arguments is
+  instruction. The count is the same with TDLS for 501 kernels of 556.
+- Main origin, for the 198 kernels above 20, near copies included: a
+  `double` literal of the law (93), `pow` with an integer or `double`
+  exponent (39), a variable declared `double` or made so by a literal
+  (35), `sinf`, `cosf` and `tanf`, whose path for large arguments is
   in `double` (17), a material property of another file generated in
-  `double` (5), the shared code of the `double` division and square
+  `double` (7), the shared code of the `double` division and square
   root (4), code written by MFront (3).
-- With literals, exponents and variables typed `float`, 142 of these
-  kernels keep only the operation of the interface, and the 33 others
+- With literals, exponents and variables typed `float`, 162 of these
+  kernels keep only the operation of the interface, and the 36 others
   only the path of the three functions.
+- `C1092` does not run so: no state converges. The copy that was
+  timed keeps 407 of its 710 operations.
 
-**Timed.** 143 laws against such a copy without `double`, in the same
-run and on the states of their row; the iterations of the two agree
-within 5 % and their stresses within 5e-3. Time ratio: the law as
-published over its copy. Shares in %, as timed then without `double`.
+**Timed.** 168 laws against such a copy without `double`: the law and
+its copy in one run, with both solvers, on the states of the row of
+the law. A state where one of the four kernels fails is left out: 15
+laws are timed on a part of their states, which `gpu_status` gives
+(`C1010`: 84 of 383, `C0512`: 20 of 48, `C0310`: 256 of 280, the
+others more than 95 %). The iterations of the law and of its copy
+agree within 5 % and their stresses within 5e-3. Time ratio: the law
+as published over its copy. Shares in % and gain: with `double`, then
+without, both from that run.
 
 | Double, size | Laws | ratio, default | ratio, TDLS | share, default | share, TDLS | gain |
 |---|---|---|---|---|---|---|
-| above 200, size below 12 | 20 | 2.25 | 2.62 | 21, 65 | 10, 49 | 1.02, 1.07 |
-| above 200, size 12 and more | 33 | 1.37 | 1.39 | 67, 82 | 27, 52 | 1.92, 1.96 |
-| 21 to 200 | 84 | 1.02 | 1.00 | 71, 82 | 53, 61 | 1.06, 1.02 |
-| 2 to 20 | 6 | 1.00 | 1.00 | 81, 81 | 65, 65 | 1.54, 1.54 |
+| above 200, size below 12 | 32 | 2.38 | 2.85 | 17, 65 | 8, 49 | 1.02, 1.04 |
+| above 200, size 12 and more | 42 | 1.49 | 1.49 | 59, 75 | 24, 46 | 1.77, 1.83 |
+| 21 to 200 | 89 | 1.02 | 1.00 | 72, 80 | 53, 61 | 1.05, 1.02 |
+| 2 to 20 | 5 | 1.00 | 1.00 | 73, 73 | 64, 64 | 1.50, 1.50 |
 
 - The `double` operations cost the default solver more than 10 % on
-  56 of the 137 laws above 20, and a factor of 2 or more on 16, up to
-  4.0 (`C0556`, `C0554`).
+  77 of the 163 laws above 20, and a factor of 2 or more on 27, up to
+  6.4 (`C0036`). `C0136`, which holds 7631, is 5.3 times slower for
+  them with the default solver and 9.6 times with TDLS.
 - The count is a poor guide: the cost is that of the operations that
   the states run. `C0689` holds 640: they cost 2 % on elastic states
   and a factor of 1.7 once the law flows. `C0442` holds 635, which
   cost the default solver nothing (ratio 0.94).
 - Without them the share of the default solver is higher by more than
-  10 points for 60 laws, by 56 points at most (`C0554`: 15 to 71 %).
-- The gain of one law can move either way: from 1.82 to 2.85 for
-  `C0132`, from 1.05 to 0.72 for `C0689`: without them its time falls
+  10 points for 74 laws, by 60 points at most (`C0548`: 10 to 70 %).
+- The gain of one law can move either way: from 1.03 to 1.84 for
+  `C0136`, from 1.04 to 0.72 for `C0689`: without them its time falls
   by a factor of 1.71 with the default solver and of 1.18 with TDLS.
   The second case is not explained.
+- The seven crystal laws of size 18 of the second campaign hold 307
+  to 681 and are 1.5 to 2.8 times slower for them. Without them the
+  systems take 17 to 23 % of the time for four of these laws and 55
+  to 58 % for the three others, against 6 to 34 % as timed: `double`
+  explains a part of their low share, not all.
+- The five Cam-clay laws of size 8 of that campaign hold 941 to 1025
+  and are 3.0 to 3.8 times slower: the share of the systems goes
+  from 13 to 17 % to 65 to 72 %.
+- The law timed in that run gives the times of its row within 5 % for
+  126 of the 168 laws. 13 differ by more than 10 %: five for the
+  states left out (`C1010`, `C0512`, `C0554`, `C0555`, `C0556`), five
+  whose row was timed with the display on (section 6.4), three
+  without a known cause (`C0038`, `C0567`, `C0610`). The shares of
+  the default solver agree within 2 points for 162 laws.
 
 **What it changes in section 6.2.** The medians of its table, as
-timed, then with the figures of the copy for the 143 laws:
+timed, then with the figures of the copy for the 168 laws:
 
 | Size | Laws | with a copy | share, default | share, TDLS | gain |
 |---|---|---|---|---|---|
-| 6 | 65 | 3 | 65, 65 | 57, 57 | 1.20, 1.20 |
-| 7 | 223 | 62 | 65, 68 | 51, 55 | 0.99, 0.97 |
-| 8 | 45 | 7 | 47, 57 | 29, 46 | 1.03, 1.05 |
-| 9-10 | 27 | 18 | 88, 89 | 64, 65 | 1.43, 1.38 |
-| 11-15 | 36 | 5 | 86, 88 | 59, 62 | 1.74, 1.74 |
-| 18-21 | 66 | 39 | 78, 87 | 36, 51 | 2.27, 2.10 |
-| 24-60 | 10 | 8 | 65, 78 | 27, 46 | 2.05, 1.98 |
-| all | 474 | 143 | 68, 70 | 49, 54 | 1.06, 1.07 |
+| 6 | 65 | 4 | 65, 65 | 57, 57 | 1.20, 1.20 |
+| 7 | 223 | 69 | 65, 68 | 51, 55 | 0.99, 0.97 |
+| 8 | 45 | 14 | 47, 64 | 29, 51 | 1.03, 1.07 |
+| 9-10 | 27 | 20 | 88, 89 | 64, 65 | 1.43, 1.38 |
+| 11-15 | 36 | 6 | 86, 88 | 59, 62 | 1.74, 1.84 |
+| 18-21 | 66 | 46 | 78, 87 | 36, 51 | 2.27, 2.10 |
+| 24-60 | 10 | 8 | 65, 78 | 27, 47 | 2.05, 1.96 |
+| all | 474 | 168 | 68, 70 | 49, 55 | 1.06, 1.07 |
 
 - The gains by size hold within 0.17. The shares of the systems are
-  too low as timed, by 9 to 19 points at the median from size 18 up
+  too low as timed, by 9 to 22 points at the median from size 18 up
   and at size 8.
-- The losses of TDLS at size 7 do not come from there: 70 of the 88
+- The losses of TDLS at size 7 do not come from there: 71 of the 88
   laws that lose more than 3 % hold 20 or fewer, and 86 still lose
   with the figures of the copy.
-- For one law the table gives both: `gpu_share` and
-  `gpu_share_without_double`, `gpu_tdls_gain` and
-  `gpu_tdls_gain_without_double`, with the two time ratios.
+- For one law the table gives both, from the same run:
+  `gpu_share_with_double` and `gpu_share_without_double`,
+  `gpu_tdls_gain_with_double` and `gpu_tdls_gain_without_double`,
+  with the two time ratios.
 
-**Not known.** The 32 laws added by the second campaign are not
-counted yet. 45 laws that hold 2 to 20 were not timed against a copy,
-nor 18 laws above 20 (near copies apart): their copy does not iterate
-alike, or was timed on other states than those of their row. No other
-card was measured: where `double` is not slowed as it is here, these
-operations cost less.
+**Not known.** 47 laws that hold 2 to 20 were not timed against a
+copy, nor 15 laws above 20: their copy does not iterate alike or
+gives other stresses, or was timed on other states than those of the
+row (`C0566`). No other card was measured: where `double` is not
+slowed as it is here, these operations cost less.
 
 ## 7. Compile-time figures for NVIDIA cards
 
@@ -1044,7 +1072,7 @@ bytes, code in kB.
   amplitude); without the fusion its plastic states converge, in 17
   iterations. About 20 others mix
   `double` literals with the numerical type and do not compile in
-  `float` as written. 155 of the laws timed on the card compute more
+  `float` as written. 178 of the laws timed on the card compute more
   than 20 operations in `double` in their `float` kernel, most often
   because of a literal without a suffix (section 6.5).
 
@@ -1119,11 +1147,12 @@ error of each solve was computed.
   time for 33 laws, and a second pass of the whole campaign gave the
   same times within 2.3 %. The matrices with NaN of section 6.4 were
   counted again from the records kept for each matrix.
-- **Double precision in the `float` kernels.** The 1048 counts of
+- **Double precision in the `float` kernels.** The 1112 counts of
   section 6.5 were compared with the instructions recorded for each
   kernel, and with a count made apart on other builds of 117 laws:
-  equal. The 760 rows of the times with and without `double` were
-  compared with the raw records of the runs.
+  equal. The 864 rows of the times with and without `double` were
+  compared with the raw records of the runs, and the time of the law
+  in these runs with the time of its row (section 6.5).
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -1165,10 +1194,11 @@ error of each solve was computed.
   of the second campaign were looked at.
 - On the card, the share of the linear systems is poorly known below
   size 9 (section 6.4).
-- On the card the `float` kernel of 155 laws computes a part in
+- On the card the `float` kernel of 178 laws computes a part in
   `double`, which this card runs slowly: their share is too low as
-  timed. Section 6.5 gives it without these operations for 143 laws.
-  The 32 laws of the second campaign are not counted yet.
+  timed. Section 6.5 gives it without these operations for 168 laws.
+- On the card the times of 38 rows of the first campaign, timed with
+  the display on, are too high by about 10 % (section 6.4).
 - The settings of TDLS were tried on samples of 17 to 29 laws, one
   knob at a time, then a few together. They are not a tuning.
 - Of the 384 laws of size 1 to 3 or without a system, 77 were timed on
@@ -1183,7 +1213,7 @@ error of each solve was computed.
 ## 13. The table
 
 `mfront_behaviours.tsv`: tab-separated, one header line, one row for
-each of the 1222 texts, 141 columns. `unknown`: the value is not
+each of the 1222 texts, 144 columns. `unknown`: the value is not
 known. `not_applicable`: it has no meaning for that row. The rows of
 near copies carry their own figures when they were measured.
 
@@ -1228,10 +1258,12 @@ near copies carry their own figures when they were measured.
   (additions, multiplications and fused operations in `double` in the
   kernel with the default solver), `gpu_double_time_ratio` and
   `gpu_tdls_double_time_ratio` (time of the law over that of a copy
-  without `double`), `gpu_share_without_double`,
-  `gpu_tdls_share_without_double`, `gpu_tdls_gain_without_double`
-  (the figures of that copy; section 6.5), `gpu_status` (with any
-  change made to the law or to its states).
+  without `double`, in one run), `gpu_share_with_double`,
+  `gpu_share_without_double`, `gpu_tdls_share_with_double`,
+  `gpu_tdls_share_without_double`, `gpu_tdls_gain_with_double`,
+  `gpu_tdls_gain_without_double` (the law and its copy in that run;
+  section 6.5), `gpu_status` (with any change made to the law or to
+  its states, the states left out of that run, a display on).
 - **NVIDIA, compiled only** (section 7), `double`, no launch bound.
   For `sm120`, `sm90` and `sm80`: `<card>_registers`,
   `<card>_frame_bytes`, `<card>_code_bytes`; with TDLS for `sm120` and
