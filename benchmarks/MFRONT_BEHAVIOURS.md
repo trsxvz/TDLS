@@ -256,57 +256,79 @@ time stamp counter.
   3 points.
 - **Second method of the share.** The calls counted, times the cost of
   the solver timed alone on matrices captured in the law.
-- **Loadings.** 137 laws replay the points of an MTest file. The 321
+- **Loadings.** 137 laws replay the points of an MTest file. The 344
   others have a synthetic monotonic loading, with properties taken
   from the prototype, from the law, from another law, or guessed by
   name. For 35 of them it is a second loading: the first did not
-  leave the elastic regime of the law (section 5.4).
+  leave the elastic regime of the law (section 5.4). For 23 others it
+  was made for the law, the first ones giving no time (section 5.1).
+  The column `cpu_loading_detail` describes the loading of each law.
 - **Operations.** Floating-point operations of each part, counted by
   stepping through the machine code of the GCC build (columns
   `flops_*`).
 
 ### 5.1 Coverage
 
-458 of the 508 laws are measured, each with both solvers and both
-compilers. The others: 25 do not compile (a header of their project is
-missing for 17), 21 have no state that converges with the loadings
-tried, 3 are not generated, 1 gives unstable runs. One measured law
-never iterates (`C0264`: its residual holds no term) and is left out
-below. One iterates without solving a system (`C0357`, which updates
-an inverse): its share is zero. Outside the 508, 77 smaller laws were
-timed with the default solver; for the 5 of them that invert a 6x6
-matrix at each integration (logarithmic strains), that inverse takes
-29 % of the time at the median.
+481 of the 508 laws are measured, each with both solvers and both
+compilers. 23 of them had no time after the first campaign and were
+taken up one by one:
+
+- 19 had no state that converges. The cause was a property guessed by
+  its name (10 laws), an initial variable left at 0 (8), a pressure or
+  an external variable left at 0 (2); one law is in two groups. With
+  values from a file of the law, of a twin law, or chosen by hand,
+  they converge, and all leave their elastic regime on 74 % of their
+  points or more.
+- 3 needed a correction of their file: a misspelt constant (`C0086`,
+  `C1095`), an integration variable that never gets a value (`C0221`).
+- 1 needed the path of a header of its own project (`C0757`).
+
+One law already measured was timed again: `C0533` ran on properties
+guessed by their name, and now runs on the state of a test of the law.
+
+The 27 others: 11 call a neural network library that is not
+installed, 8 are listings or templates that are not complete laws, 3
+use a name or a header that exists nowhere (`C0085`, `C0093`,
+`C0368`), 2 are refused by the installed MFront (`C0568`, `C1082`), 2
+are written to fail (`C0168`, `C0648`), 1 builds with TDLS only
+(`C1016`). `cpu_status` gives the cause of each.
+
+One measured law never iterates (`C0264`: its residual holds no term)
+and is left out below. One iterates without solving a system (`C0357`,
+which updates an inverse): its share is zero. Outside the 508, 77
+smaller laws were timed with the default solver; for the 5 of them
+that invert a 6x6 matrix at each integration (logarithmic strains),
+that inverse takes 29 % of the time at the median.
 
 ### 5.2 Default solver and TDLS at its defaults
 
-Medians on 457 laws. Share: part of the linear systems at the K of the
+Medians on 480 laws. Share: part of the linear systems at the K of the
 loading, in %. Gain: default solver over TDLS, at equal K, with the
 range of 8 laws in 10 (10th to 90th percentile).
 
 | Size | Laws | K | GCC: share, default | share, TDLS | gain, `solve` | gain, whole | Clang: share, default | share, TDLS | gain, `solve` | gain, whole |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 4 to 6 | 64 | 1.0 | 78 | 52 | 2.34 | 2.20 (1.19 to 2.63) | 64 | 60 | 0.71 | 0.87 (0.83 to 0.94) |
-| 7 to 9 | 286 | 2.8 | 58 | 40 | 1.83 | 1.39 (1.12 to 1.72) | 39 | 42 | 0.71 | 0.90 (0.82 to 0.99) |
-| 10 to 13 | 35 | 2.6 | 78 | 67 | 1.44 | 1.32 (1.16 to 1.46) | 62 | 59 | 1.06 | 1.01 (0.94 to 1.06) |
+| 4 to 6 | 66 | 1.0 | 78 | 51 | 2.34 | 2.18 (1.18 to 2.63) | 64 | 60 | 0.71 | 0.87 (0.84 to 0.94) |
+| 7 to 9 | 294 | 2.8 | 58 | 40 | 1.83 | 1.39 (1.12 to 1.72) | 40 | 43 | 0.71 | 0.90 (0.82 to 0.99) |
+| 10 to 13 | 36 | 2.7 | 76 | 67 | 1.44 | 1.32 (1.12 to 1.46) | 62 | 59 | 1.06 | 1.01 (0.94 to 1.06) |
 | 14 to 17 | 5 | 4.4 | 86 | 79 | 1.44 | 1.32 (1.25 to 1.47) | 76 | 72 | 1.14 | 1.09 (1.08 to 1.11) |
-| 18 to 21 | 56 | 4.1 | 61 | 50 | 1.43 | 1.22 (1.04 to 1.52) | 56 | 47 | 1.29 | 1.13 (1.03 to 1.29) |
-| 22 to 36 | 9 | 2.9 | 55 | 52 | 1.56 | 1.28 (1.14 to 1.88) | 56 | 48 | 1.36 | 1.19 (1.09 to 1.46) |
+| 18 to 21 | 67 | 3.5 | 57 | 47 | 1.42 | 1.20 (1.04 to 1.49) | 55 | 45 | 1.27 | 1.12 (1.03 to 1.28) |
+| 22 to 36 | 10 | 2.8 | 52 | 46 | 1.52 | 1.26 (1.14 to 1.82) | 56 | 48 | 1.33 | 1.19 (1.10 to 1.44) |
 | 60, 210 | 2 | 12.7 | 88 | 88 | 1.54 | 1.36 | 86 | 86 | 1.75 | 1.58 |
-| all | 457 | 2.6 | 63 | 44 | 1.80 | 1.37 (1.11 to 1.85) | 48 | 48 | 0.73 | 0.93 (0.83 to 1.10) |
+| all | 480 | 2.7 | 62 | 43 | 1.79 | 1.37 (1.10 to 1.83) | 48 | 48 | 0.73 | 0.93 (0.83 to 1.11) |
 
 - **The share is large and spread.** With the default solver and GCC
-  the linear systems take 25 to 84 % of the integration for 8 laws in
-  10, 63 % at the median; with Clang 15 to 72 %, 48 % at the median.
-  Size does not order it: the median is as high at sizes 4 to 6 as at
-  sizes 10 to 13.
+  the linear systems take 23 to 84 % of the integration for 8 laws in
+  10, 62 % at the median; with Clang 16 to 72 %, 48 % at the median.
+  Size does not order it: the median is 78 % at sizes 4 to 6 and 76 %
+  at sizes 10 to 13.
 - **The Jacobian separates the laws more than the size.** With GCC, an
   analytical Jacobian gives a share of 68 % and a gain on the whole of
-  1.46; a numerical one, 30 % and 1.19.
+  1.45; a numerical one, 30 % and 1.19.
 - **The compiler changes the answer.** With GCC, TDLS wins on `solve`
   for every law. With Clang, TDLS at its defaults loses up to size 9:
-  on `solve` for every law, and by more than 3 % on the whole for 295
-  laws of 350. From size 14 up it wins on 71 laws of 72. GCC makes the
+  on `solve` for every law, and by more than 3 % on the whole for 302
+  laws of 360. From size 14 up it wins on 83 laws of 84. GCC makes the
   default solver slow and Clang makes the defaults of TDLS slow: on
   71 laws timed on the quiet machine, the default solver built by
   Clang takes 1.23 times longer on the whole than TDLS built by GCC.
@@ -404,17 +426,23 @@ last column is the gain on the whole. One knob changed at a time.
   reached it on 12 % of their points, were timed again on a synthetic
   loading that reaches it on 50 to 100 % of its points; the table
   holds these times, and `cpu_status` names these laws. Their
-  operation counts still describe the first loading. For the 13
-  porous laws of the family of `C0917`, with both loadings timed in
-  the same calls, K goes from 2.0 to 6.8, the share from 74 to 42 %
-  with GCC and from 69 to 21 % with Clang, the gain on the whole from
-  1.58 to 1.25 with GCC and from 0.70 to 0.93 with Clang. The share at
+  operations were counted again on it. For the 13 porous laws of the
+  family of `C0917`, with both loadings timed in the same calls, K
+  goes from 2.0 to 6.8, the share from 74 to 42 % with GCC and from 69
+  to 21 % with Clang, the gain on the whole from 1.58 to 1.25 with GCC
+  and from 0.70 to 0.93 with Clang. Their residual counts 13 to 21
+  times more operations, one solve as many as before. The share at
   K = 3 does not protect from this: it keeps the cheap residual. Over
-  all the laws the medians hardly moved: the share from 64 to 63 %
-  with GCC and from 50 to 48 % with Clang, the gain from 1.39 to 1.37
-  and from 0.92 to 0.93. Of the 263 other measured laws, 20 were drawn
-  and examined: all are in their other regime on 83 % of their points
-  or more. The 243 left were not examined.
+  the 457 laws then measured the medians hardly moved: the share from
+  64 to 63 % with GCC and from 50 to 48 % with Clang, the gain from
+  1.39 to 1.37 and from 0.92 to 0.93. Of the 263 other laws of the
+  first campaign, 20 were drawn and examined: all are in their other
+  regime on 83 % of their points or more. The 243 left were not
+  examined.
+- **A law that prints.** `C1079` writes a tensor on the standard
+  output at each integration: 47 % of its cycles with GCC are in the
+  part that holds it, for 276 operations. Its times do not describe
+  the law, and `cpu_status` says so.
 - The single knobs and `-O2` were timed on a loaded machine.
 
 ## 6. Times on the RTX 5080
@@ -747,12 +775,17 @@ bytes, code in kB.
   laws were found emptied in the timed builds and are left out; 29
   measured laws were checked sound, the others were not checked one
   by one.
-- **On CPU.** 25 of the 508 laws do not compile as published, 17 for a
-  missing header.
-- **No converging state.** 21 laws on CPU and 17 on the card have no
-  state that converges with the loadings tried. Some are written to
-  fail; the others need properties that were not found. Nothing is
-  said of these laws.
+- **On CPU.** 25 of the 508 laws do not build, are not generated or
+  cannot run as published (section 5.1). 3 more run only once their
+  file is corrected: a misspelt constant (`C0086`, `C1095`), and an
+  integration variable that never gets a value (`C0221`), with which
+  two runs of the same states do not iterate alike.
+- **No converging state.** On CPU, 2 laws are written to fail. 19
+  others had no converging state with the first loadings and have one
+  now: each time a property, an initial variable or an external
+  variable had no meaningful value (section 5.1). On the card, 17
+  laws have no state that converges in `float` with the states tried:
+  they were not taken up.
 - **`float`.** 49 of the laws measured on the card hold constants
   that are zero in `float`, with no message. About 20 others mix
   `double` literals with the numerical type and do not compile in
@@ -807,7 +840,13 @@ error of each solve was computed.
 - **The regime of the loadings.** On CPU, the loadings of the laws
   that iterate little were examined point by point, and 35 laws were
   timed again on a loading that leaves their elastic regime (section
-  5.4). The new rows were compared with the raw records of the runs.
+  5.4), then their operations counted again. The new rows were
+  compared with the raw records of the runs, and the first loading,
+  counted a second time, gave the counts of the table to the unit.
+- **The laws without a time.** The 50 laws that the first campaign
+  could not time on CPU were taken up one by one: 23 are timed now,
+  the 27 others have their cause (section 5.1). The new rows were
+  compared with the raw records, the corrections with the sources.
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -819,7 +858,7 @@ error of each solve was computed.
 - No time on an AMD card, nor on an NVIDIA card other than the RTX
   5080: for them the inventory gives what the compiler needs, which is
   not a time.
-- The loadings are synthetic for 321 laws on CPU and for every law on
+- The loadings are synthetic for 344 laws on CPU and for every law on
   the card. A share depends on the loading through K; the parts let it
   be computed for another K.
 - A share and a gain belong to the regime that the loading reaches.
@@ -827,6 +866,14 @@ error of each solve was computed.
   for a sample of the others (section 5.4): `cpu_regime` says which.
   On the card the states were not examined: 132 of the 440 laws ran at
   2.05 iterations or fewer, of which 60 have a single regime.
+- For 10 of the 23 laws timed last on CPU, a property, an initial
+  value or an external variable was chosen by hand, no file giving
+  one: their share depends on it (`cpu_loading_detail`).
+- Two laws do not declare the temperature among their external state
+  variables, and the states of the card wrote it there all the same.
+  For `C0533`, 293.15 went into the first phase ratio: the law divides
+  by the sum of the ratios, so the stress is that of a ratio of 1. For
+  `C0036`, it went into the capillary pressure. `gpu_status` says so.
 - On the card, the share of the linear systems is poorly known below
   size 9 (section 6.4).
 - The settings of TDLS were tried on samples of 17 to 29 laws, one
@@ -843,7 +890,7 @@ error of each solve was computed.
 ## 13. The table
 
 `mfront_behaviours.tsv`: tab-separated, one header line, one row for
-each of the 1222 texts, 131 columns. `unknown`: the value is not
+each of the 1222 texts, 132 columns. `unknown`: the value is not
 known. `not_applicable`: it has no meaning for that row. The rows of
 near copies carry their own figures when they were measured.
 
@@ -856,7 +903,9 @@ near copies carry their own figures when they were measured.
   `nested`, `state_bytes_3d`, `mtest_files`, `generates`,
   `generates_gpu`.
 - **CPU** (section 5), in cycles. `cpu_loading` (`mtest` or
-  `synthetic`), `cpu_iterations` (mean K), `cpu_regime` (`single
+  `synthetic`), `cpu_loading_detail` (the test file, or the amplitude
+  and where the properties come from), `cpu_iterations` (mean K),
+  `cpu_regime` (`single
   regime`, `reached`: the loading goes through the other regime of the
   law, or `not checked`), `cpu_regime_points` (points of the loading
   in the other regime, in %). Then for `gcc` and `clang`,
