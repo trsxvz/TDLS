@@ -467,7 +467,9 @@ last column is the gain on the whole. One knob changed at a time.
 `float`, `nvcc -O3 -std=c++20 -DNDEBUG -DTFEL_NO_RUNTIME_CHECK_BOUNDS
 --expt-relaxed-constexpr -arch=sm_120`, blocks of 64 threads, no launch
 bound. The times are in `float` because this card computes slowly in
-`double`, which would inflate the arithmetic. The unit is the
+`double`, which would inflate the arithmetic. Some `float` kernels
+still compute a part in `double`: section 6.5 says which, and what it
+costs. The unit is the
 nanosecond for one integration: the time of a launch over its number
 of points.
 
@@ -585,7 +587,9 @@ faster: beyond 3 %.
   campaign the median gain of sizes 18 to 21 goes from 2.37 to 2.27.
   At size 8, its six laws, five of them of the Cam-clay family, spend
   12 to 17 % of their time in the systems and gain 1.02 to 1.04: the
-  median share of the size falls from 56 to 47 %.
+  median share of the size falls from 56 to 47 %. These laws were not
+  yet examined for the `double` operations of section 6.5, which
+  lower the share of other laws of these sizes.
 
 ### 6.3 Settings, blocks, mixed states
 
@@ -706,6 +710,107 @@ L: `Logical`, P: `Physical`.
   range of the second measure, or within 7 points of it, for five of
   the six laws that can be compared. At sizes 6 to 8 the share on the
   card is not established.
+
+### 6.5 Double precision left in the `float` kernels
+
+A kernel generated in `float` is not all in `float`. A literal without
+a suffix is a `double` in C++: in the text of a law, `1.5*s/seq` or
+`a/1.5` is computed in `double`, and so is what an `auto` variable
+keeps of it. On this card a `double` operation takes 30 to 80 times
+its `float` form: 0.024 ns against 0.00075 for a division, 0.21 ns
+against 0.003 for `pow`.
+
+**Counted.** The additions, multiplications and fused operations in
+`double` of the kernel with the default solver, read in its
+disassembly (`gpu_double_operations`), for the 442 laws of the table
+of section 6.2 that the first campaign timed:
+
+| Size | Laws | 1 | 2 to 20 | 21 to 200 | above 200 | median | largest |
+|---|---|---|---|---|---|---|---|
+| 4-5 | 2 | 1 | 1 | 0 | 0 | 4 | 6 |
+| 6 | 62 | 50 | 6 | 2 | 4 | 1 | 1569 |
+| 7 | 214 | 113 | 35 | 51 | 15 | 1 | 1667 |
+| 8 | 39 | 26 | 3 | 1 | 9 | 1 | 2025 |
+| 9-15 | 59 | 31 | 3 | 21 | 4 | 1 | 1535 |
+| 18-21 | 57 | 14 | 2 | 11 | 30 | 281 | 2364 |
+| 24-60 | 9 | 1 | 1 | 2 | 5 | 395 | 1901 |
+| all | 442 | 236 | 51 | 88 | 67 | 1 | 2364 |
+
+- Every kernel holds one, in the interface, where the scaling factor
+  of the time step is a `double`. A count of 1 means none in the law.
+- 155 laws hold more than 20: 16 of the 205 written with the brick
+  `StandardElastoViscoPlasticity`, 44 of 107 with
+  `StandardElasticity`, 76 of 106 without a brick. At sizes 18 and
+  more, half of the laws hold more than 200.
+- None belongs to a linear solver, by the source line of each
+  instruction. The count is the same with TDLS for 476 kernels of 524.
+- Main origin, for the 175 kernels above 20, near copies included: a
+  `double` literal of the law (81), `pow` with an integer or `double`
+  exponent (38), a variable declared `double` or made so by a literal
+  (27), `sinf`, `cosf` and `tanf`, whose path for large arguments is
+  in `double` (17), a material property of another file generated in
+  `double` (5), the shared code of the `double` division and square
+  root (4), code written by MFront (3).
+- With literals, exponents and variables typed `float`, 142 of these
+  kernels keep only the operation of the interface, and the 33 others
+  only the path of the three functions.
+
+**Timed.** 143 laws against such a copy without `double`, in the same
+run and on the states of their row; the iterations of the two agree
+within 5 % and their stresses within 5e-3. Time ratio: the law as
+published over its copy. Shares in %, as timed then without `double`.
+
+| Double, size | Laws | ratio, default | ratio, TDLS | share, default | share, TDLS | gain |
+|---|---|---|---|---|---|---|
+| above 200, size below 12 | 20 | 2.25 | 2.62 | 21, 65 | 10, 49 | 1.02, 1.07 |
+| above 200, size 12 and more | 33 | 1.37 | 1.39 | 67, 82 | 27, 52 | 1.92, 1.96 |
+| 21 to 200 | 84 | 1.02 | 1.00 | 71, 82 | 53, 61 | 1.06, 1.02 |
+| 2 to 20 | 6 | 1.00 | 1.00 | 81, 81 | 65, 65 | 1.54, 1.54 |
+
+- The `double` operations cost the default solver more than 10 % on
+  56 of the 137 laws above 20, and a factor of 2 or more on 16, up to
+  4.0 (`C0556`, `C0554`).
+- The count is a poor guide: the cost is that of the operations that
+  the states run. `C0689` holds 640: they cost 2 % on elastic states
+  and a factor of 1.7 once the law flows. `C0442` holds 635, which
+  cost the default solver nothing (ratio 0.94).
+- Without them the share of the default solver is higher by more than
+  10 points for 60 laws, by 56 points at most (`C0554`: 15 to 71 %).
+- The gain of one law can move either way: from 1.82 to 2.85 for
+  `C0132`, from 1.05 to 0.72 for `C0689`: without them its time falls
+  by a factor of 1.71 with the default solver and of 1.18 with TDLS.
+  The second case is not explained.
+
+**What it changes in section 6.2.** The medians of its table, as
+timed, then with the figures of the copy for the 143 laws:
+
+| Size | Laws | with a copy | share, default | share, TDLS | gain |
+|---|---|---|---|---|---|
+| 6 | 65 | 3 | 65, 65 | 57, 57 | 1.20, 1.20 |
+| 7 | 223 | 62 | 65, 68 | 51, 55 | 0.99, 0.97 |
+| 8 | 45 | 7 | 47, 57 | 29, 46 | 1.03, 1.05 |
+| 9-10 | 27 | 18 | 88, 89 | 64, 65 | 1.43, 1.38 |
+| 11-15 | 36 | 5 | 86, 88 | 59, 62 | 1.74, 1.74 |
+| 18-21 | 66 | 39 | 78, 87 | 36, 51 | 2.27, 2.10 |
+| 24-60 | 10 | 8 | 65, 78 | 27, 46 | 2.05, 1.98 |
+| all | 474 | 143 | 68, 70 | 49, 54 | 1.06, 1.07 |
+
+- The gains by size hold within 0.17. The shares of the systems are
+  too low as timed, by 9 to 19 points at the median from size 18 up
+  and at size 8.
+- The losses of TDLS at size 7 do not come from there: 70 of the 88
+  laws that lose more than 3 % hold 20 or fewer, and 86 still lose
+  with the figures of the copy.
+- For one law the table gives both: `gpu_share` and
+  `gpu_share_without_double`, `gpu_tdls_gain` and
+  `gpu_tdls_gain_without_double`, with the two time ratios.
+
+**Not known.** The 32 laws added by the second campaign are not
+counted yet. 45 laws that hold 2 to 20 were not timed against a copy,
+nor 18 laws above 20 (near copies apart): their copy does not iterate
+alike, or was timed on other states than those of their row. No other
+card was measured: where `double` is not slowed as it is here, these
+operations cost less.
 
 ## 7. Compile-time figures for NVIDIA cards
 
@@ -939,7 +1044,9 @@ bytes, code in kB.
   amplitude); without the fusion its plastic states converge, in 17
   iterations. About 20 others mix
   `double` literals with the numerical type and do not compile in
-  `float` as written.
+  `float` as written. 155 of the laws timed on the card compute more
+  than 20 operations in `double` in their `float` kernel, most often
+  because of a literal without a suffix (section 6.5).
 
 ## 10. Accuracy of the solvers on the systems of the laws
 
@@ -1012,6 +1119,11 @@ error of each solve was computed.
   time for 33 laws, and a second pass of the whole campaign gave the
   same times within 2.3 %. The matrices with NaN of section 6.4 were
   counted again from the records kept for each matrix.
+- **Double precision in the `float` kernels.** The 1048 counts of
+  section 6.5 were compared with the instructions recorded for each
+  kernel, and with a count made apart on other builds of 117 laws:
+  equal. The 760 rows of the times with and without `double` were
+  compared with the raw records of the runs.
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -1053,6 +1165,10 @@ error of each solve was computed.
   of the second campaign were looked at.
 - On the card, the share of the linear systems is poorly known below
   size 9 (section 6.4).
+- On the card the `float` kernel of 155 laws computes a part in
+  `double`, which this card runs slowly: their share is too low as
+  timed. Section 6.5 gives it without these operations for 143 laws.
+  The 32 laws of the second campaign are not counted yet.
 - The settings of TDLS were tried on samples of 17 to 29 laws, one
   knob at a time, then a few together. They are not a tuning.
 - Of the 384 laws of size 1 to 3 or without a system, 77 were timed on
@@ -1067,7 +1183,7 @@ error of each solve was computed.
 ## 13. The table
 
 `mfront_behaviours.tsv`: tab-separated, one header line, one row for
-each of the 1222 texts, 135 columns. `unknown`: the value is not
+each of the 1222 texts, 141 columns. `unknown`: the value is not
 known. `not_applicable`: it has no meaning for that row. The rows of
 near copies carry their own figures when they were measured.
 
@@ -1108,8 +1224,14 @@ near copies carry their own figures when they were measured.
   `gpu_registers`, `gpu_frame_bytes`, `gpu_tdls_registers`,
   `gpu_tdls_frame_bytes`, `gpu_loading_detail` (the states and where
   the properties come from), `gpu_regime` and `gpu_regime_states` (as
-  `cpu_regime`, in % of the states), `gpu_status` (with any change
-  made to the law or to its states).
+  `cpu_regime`, in % of the states), `gpu_double_operations`
+  (additions, multiplications and fused operations in `double` in the
+  kernel with the default solver), `gpu_double_time_ratio` and
+  `gpu_tdls_double_time_ratio` (time of the law over that of a copy
+  without `double`), `gpu_share_without_double`,
+  `gpu_tdls_share_without_double`, `gpu_tdls_gain_without_double`
+  (the figures of that copy; section 6.5), `gpu_status` (with any
+  change made to the law or to its states).
 - **NVIDIA, compiled only** (section 7), `double`, no launch bound.
   For `sm120`, `sm90` and `sm80`: `<card>_registers`,
   `<card>_frame_bytes`, `<card>_code_bytes`; with TDLS for `sm120` and
