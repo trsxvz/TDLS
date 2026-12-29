@@ -2563,6 +2563,19 @@ Later, each on the word of the author:
   MFront are listed in `benchmarks/MFRONT_BEHAVIOURS.md`, with the
   size of their linear systems and what was measured on them. Whether
   the default launch bound holds there is decided with it.
+- **Warning for the law harness: the slowest states drag the time.**
+  The time of a law over a set of states follows its slowest states,
+  those where Newton iterates the most. On a GPU, a launch lasts as
+  long as its slowest threads. Seen on one law of the inventory, on the
+  RTX 5080 in `float`, over 365 states and 12 settings of the solver:
+  the median state takes 2.3 to 3.6 ms alone and the slowest 34 to
+  137 ms. One state makes up to half of the time of the set, and ten
+  make half to three quarters of it. Which states are slow changes
+  with the setting. A ratio between two settings can then be the
+  effect of a few states, and not a cost of the code. No answer is
+  given here. It must be kept in mind when the law harness is
+  specified, and wherever the work of a timed case depends on its
+  data.
 - **A layer of the autotuner by registers.** Said by the author, not a
   decision of this harness: the autotuner could be told whether the
   calling kernel uses few, some or many registers. The pure LU harness

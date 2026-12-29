@@ -97,7 +97,8 @@ Contents:
   behaviour). Closed formulas for sizes 1 to 3 are counted apart.
 - **K** is the number of Newton iterations of one integration. When
   the tangent operator factorizes again, the generated code makes
-  K + 1 factorizations and K + 6 substitutions in 3D.
+  K + 1 factorizations, K substitutions of one column, and one
+  substitution of all the columns of the tangent operator, 6 in 3D.
 - **The parts** of the time of one integration:
   - `fixed`: what does not depend on K, tangent operator left out;
   - `residual`: one evaluation of the residual and of the Jacobian
@@ -242,6 +243,20 @@ each column. Nothing was built nor run for them.
 - **Scope.** The 508 laws with a system of size 4 or more in 3D, four
   laws without 3D in their largest hypothesis, then the near copies.
   The tangent operator is requested.
+- **The tangent operator in one call.** TFEL `master` solves the
+  columns of the tangent operator in one call since 2026-12-21 (option
+  `simultaneous_substitutions` of `@LinearSystemSolver`, true by
+  default): one substitution whose right-hand side is a matrix with the
+  default solver, one call of `substitute_canonical` with TDLS. The
+  prototype solves them one at a time. The call of `master` was put in
+  the place of that loop in the generated code, and nothing else was
+  changed. The functions that solve the columns were then compared,
+  statement by statement, with those that the MFront of `master`
+  (commit `5055890f1`) writes for the same files, with both solvers: no
+  difference, on the 546 texts timed on CPU that solve several columns
+  or take an inverse, and on the 514 texts of the card whose code
+  changes. Section 5.5 tells what this changed. The figures that were
+  not taken again say so where they stand, and section 12 lists them.
 - **TDLS at its defaults**: tiles of 4, right-looking, `Logical` row
   interchange. Other settings were tried on samples (sections 5.3, 6.3
   and 7.3). `Physical` and the code generation knobs are not options
@@ -252,8 +267,20 @@ each column. Nothing was built nor run for them.
 - **A time is taken on code built for the device that runs it.** The
   figures for other GPUs (sections 7 and 8) are read at compile time:
   nothing built for them was run.
-- **Load.** Most times were taken at night on a loaded machine. A
-  sample was taken again on the quiet machine (sections 5.4 and 6.4).
+- **Load.** The times with the single call were taken in one series of
+  runs: on CPU under a load of 1 to 8, on the card with the display
+  off. The rows of the CPU whose code does not change were timed again
+  in the same series, a part of them under a load of up to 29 (section
+  5.4): the table holds no older time of the CPU. On the card 42 rows,
+  31 of them laws, keep an earlier time, for their code did not change:
+  15 had the single call from the start, 27 solve no column or take an
+  inverse. The samples that were not timed again say so where they
+  stand. These older times were taken on a loaded machine. Sections 5.4
+  and 6.4 say what this does to them. "The first campaign" is the one
+  whose times were published first, with the columns of the tangent
+  operator solved one at a time; laws that it left without a time were
+  taken up later (section 5.1). On the card "the second campaign" is
+  the one that took them up (section 6.1).
 
 ## 5. Times on CPU
 
@@ -261,15 +288,24 @@ each column. Nothing was built nor run for them.
 -DTFEL_NO_RUNTIME_CHECK_BOUNDS`, one core. The unit is the cycle of the
 time stamp counter.
 
-- **Total.** Time of one integration with no clock inside: three
-  passes, about 1 s in all, the smallest kept. Some laws were timed
-  again later; when one solver has a later pass that the other lacks,
-  both totals are taken on the passes they share.
+- **The tangent operator.** 526 rows of the table were timed again
+  with its columns solved in one call; `cpu_status` names them. The
+  175 others were timed again as they were, for nothing changes in
+  their code: 15 had the single call from the start, 5 take an
+  inverse, 12 of sizes 1 to 3 have a single right-hand side, and 143
+  have no tangent system.
+- **Total.** Time of one integration with no clock inside: six passes
+  in two runs, nine in three runs for 89 rows whose runs differed by
+  more than 4 %, the smallest kept.
 - **Parts.** A clock read at each change of phase, its own cost
-  removed. On 107 laws, `fixed + (K + 1) residual + K solve +
-  tangent_solve + tangent_rest + other_solve` gives the time of the
-  points with K of 2 or more within -8 to 0 %, and their share within
-  3 points.
+  removed. On 107 laws of the first campaign, `fixed + (K + 1)
+  residual + K solve + tangent_solve + tangent_rest + other_solve`
+  gives the time of the points with K of 2 or more within -8 to 0 %,
+  and their share within 3 points. On 11 rows (`C0311` to `C0313`,
+  `C0317` to `C0319`, `C0527`, `C0552`, `C0554`, `C0555`, `C0758`) the
+  parts fall 10 to 28 % under the total with GCC, and on all of them
+  but `C0527` 12 to 30 % with Clang: a share computed there from the
+  parts is up to 12 points above that of the table.
 - **Second method of the share.** The calls counted, times the cost of
   the solver timed alone on matrices captured in the law.
 - **Loadings.** 137 laws replay the points of an MTest file. The 344
@@ -326,47 +362,60 @@ range of 8 laws in 10 (10th to 90th percentile).
 
 | Size | Laws | K | GCC: share, default | share, TDLS | gain, `solve` | gain, whole | Clang: share, default | share, TDLS | gain, `solve` | gain, whole |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 4 to 6 | 66 | 1.0 | 78 | 51 | 2.34 | 2.18 (1.18 to 2.63) | 64 | 60 | 0.71 | 0.87 (0.84 to 0.94) |
-| 7 to 9 | 294 | 2.8 | 58 | 40 | 1.83 | 1.39 (1.12 to 1.72) | 40 | 43 | 0.71 | 0.90 (0.82 to 0.99) |
-| 10 to 13 | 36 | 2.7 | 76 | 67 | 1.44 | 1.32 (1.12 to 1.46) | 62 | 59 | 1.06 | 1.01 (0.94 to 1.06) |
-| 14 to 17 | 5 | 4.4 | 86 | 79 | 1.44 | 1.32 (1.25 to 1.47) | 76 | 72 | 1.14 | 1.09 (1.08 to 1.11) |
-| 18 to 21 | 67 | 3.5 | 57 | 47 | 1.42 | 1.20 (1.04 to 1.49) | 55 | 45 | 1.27 | 1.12 (1.03 to 1.28) |
-| 22 to 36 | 10 | 2.8 | 52 | 46 | 1.52 | 1.26 (1.14 to 1.82) | 56 | 48 | 1.33 | 1.19 (1.10 to 1.44) |
-| 60, 210 | 2 | 12.7 | 88 | 88 | 1.54 | 1.36 | 86 | 86 | 1.75 | 1.58 |
-| all | 480 | 2.7 | 62 | 43 | 1.79 | 1.36 (1.10 to 1.83) | 48 | 48 | 0.73 | 0.93 (0.83 to 1.11) |
+| 4 to 6 | 66 | 1.0 | 59 | 44 | 2.32 | 1.40 (1.08 to 1.77) | 53 | 60 | 0.69 | 0.85 (0.81 to 0.95) |
+| 7 to 9 | 294 | 2.8 | 47 | 36 | 1.80 | 1.18 (1.06 to 1.42) | 33 | 41 | 0.69 | 0.90 (0.80 to 0.97) |
+| 10 to 13 | 36 | 2.7 | 65 | 63 | 1.50 | 1.11 (1.02 to 1.27) | 56 | 56 | 1.06 | 0.99 (0.92 to 1.03) |
+| 14 to 17 | 5 | 4.4 | 81 | 78 | 1.43 | 1.16 (1.15 to 1.19) | 71 | 67 | 1.13 | 1.01 (0.97 to 1.06) |
+| 18 to 21 | 67 | 3.5 | 53 | 44 | 1.42 | 1.09 (1.01 to 1.25) | 50 | 43 | 1.25 | 1.06 (1.01 to 1.18) |
+| 22 to 36 | 10 | 2.8 | 46 | 38 | 1.54 | 1.17 (1.08 to 1.44) | 46 | 45 | 1.31 | 1.07 (1.01 to 1.37) |
+| 60, 210 | 2 | 12.7 | 88 | 88 | 1.55 | 1.36 | 86 | 86 | 1.75 | 1.55 |
+| all | 480 | 2.7 | 52 | 40 | 1.76 | 1.17 (1.04 to 1.45) | 42 | 45 | 0.72 | 0.92 (0.81 to 1.05) |
 
 - **The share is large and spread.** With the default solver and GCC
-  the linear systems take 23 to 84 % of the integration for 8 laws in
-  10, 62 % at the median; with Clang 16 to 72 %, 48 % at the median.
-  Size does not order it: the median is 78 % at sizes 4 to 6 and 76 %
-  at sizes 10 to 13.
+  the linear systems take 18 to 71 % of the integration for 8 laws in
+  10, 52 % at the median; with Clang 13 to 62 %, 42 % at the median.
+  Size does not order it: the median is 59 % at sizes 4 to 6, 47 % at
+  sizes 7 to 9 and 65 % at sizes 10 to 13.
 - **The Jacobian separates the laws more than the size.** With GCC, an
-  analytical Jacobian gives a share of 68 % and a gain on the whole of
-  1.45; a numerical one, 30 % and 1.19.
+  analytical Jacobian gives a share of 58 % and a gain on the whole of
+  1.23; a numerical one, 21 % and 1.09.
 - **The compiler changes the answer.** With GCC, TDLS wins on `solve`
-  for every law. With Clang, TDLS at its defaults loses up to size 9:
-  on `solve` for every law, and by more than 3 % on the whole for 303
-  laws of 360. From size 14 up it wins on 83 laws of 84. GCC makes the
-  default solver slow and Clang makes the defaults of TDLS slow: on
-  71 laws timed on the quiet machine, the default solver built by
-  Clang takes 1.23 times longer on the whole than TDLS built by GCC.
+  for the 478 laws that have one, and by more than 3 % on the whole for
+  434 of the 480. With Clang, TDLS at its defaults loses up to size 9:
+  on `solve` for the 358 laws of 360 that have one, and by more than
+  3 % on the whole for 327. From size 14 up it wins on 76 laws of 84,
+  by more than 3 % on 52. Up to size 9 GCC makes the `solve` of the
+  default solver slow, 1.5 times that of Clang at the median, and Clang
+  makes the defaults of TDLS slow, 1.8 times that of GCC. On the whole
+  the default solver built by Clang takes 1.28 times the time of TDLS
+  built by GCC at the median of the 480 laws, and 1.03 times that of
+  the default solver built by GCC.
 - **The gain is not in the operations.** At sizes 7 to 9 one solve
   counts 349 operations with the default solver and 313 with TDLS.
-- **Two laws lose on the whole with GCC** (`C0459`, 0.91; `C0469`,
-  0.96): their `solve` is faster, but their `residual` is 1.4 times
-  slower in the build that holds TDLS. The cause was not looked for.
-  A second measure, on another build, does not find the loss of
-  `C0459`; a third one, on the build of the table, does (section 5.4).
-- **K can differ between the solvers** on the same states (25 laws with
-  GCC, 24 with Clang), when a state converges with one and not with
-  the other. The gains above are then taken from the parts, at the K
-  of the default solver, and `cpu_status` says so. They are the least
-  sure: the parts of the two solvers then come from different states.
+- **Six laws lose more than 3 % on the whole with GCC**: `C0469`
+  (0.84), `C0459` (0.90), `C0330` (0.92), `C0672` (0.94), `C0327`
+  (0.95) and `C0532` (0.96), every pass with TDLS above every pass of
+  the default solver. Their `solve` is faster, but their `residual` is
+  slower in the build that holds TDLS: 1.2 to 1.4 times, and 1.06 for
+  `C0532`, where it weighs most. For `C0469` and `C0532` the systems
+  of the tangent operator are slower too, 1.28 and 1.16 times. The
+  cause was not looked for. A second measure, on another build, does
+  not find the loss of `C0459`; two others, on the build of the table,
+  do (section 5.4).
+- **K can differ between the solvers** on the same states, by more than
+  1 % on 25 laws with GCC and 24 with Clang, when a state converges
+  with one and not with the other. The gains above are then taken from
+  the parts, at the K of the default solver, and `cpu_status` says so.
+  They are the least sure: the parts of the two solvers then come from
+  different states.
 
 ### 5.3 Settings of TDLS
 
 Gain on `solve` over the defaults of TDLS, medians, GCC, 28 laws; the
-last column is the gain on the whole. One knob changed at a time.
+last column is the gain on the whole. One knob changed at a time. One
+`solve` does not depend on how the tangent operator is solved. Every
+gain on the whole of this section was taken with its columns solved
+one at a time and was not taken again.
 
 | Setting | 4-6 | 7-9 | 10-13 | 14-17 | 18-21 | 22-36 | all | whole |
 |---|---|---|---|---|---|---|---|---|
@@ -397,65 +446,107 @@ last column is the gain on the whole. One knob changed at a time.
 
 ### 5.4 How far to trust them
 
-- **The clock.** With GCC, the parts explain 0.98 to 1.07 of the change
-  of the total between the two solvers: the shares are right. With
-  Clang up to size 9, the clock over-reads the small solves of the
-  default solver: its share is an upper bound, and the second method
-  is nearer. The rows concerned say so.
-- **The load.** 71 laws were timed again on the quiet machine. From the
-  night to the quiet machine, the gain on the whole moves by 2.1 % at
-  the median with GCC and by 1.3 % with Clang, the share by 0.3 point.
-  The two compilers were not timed under the same load at night: the
-  table compares the solvers under one compiler, not the compilers.
+- **The clock.** With GCC, the parts explain 1.02 times the change of
+  the total between the two solvers at the median, 0.91 to 1.17 for 8
+  laws in 10 (308 laws whose code changed, whose totals differ by more
+  than 10 % and whose K is the same with both solvers): the shares are
+  right. With Clang the clock read the small solves of the default
+  solver too high while the columns of the tangent operator were solved
+  one at a time: on the 195 rows where this was seen the parts summed
+  to 1.21 times the total at the median. With the single call they sum
+  to 0.99 times the total, and with Clang to more than 1.10 times on no
+  row of the table, with the K of its own runs, which the table does
+  not give. The two methods are 2.6 points apart at the median with GCC
+  and 0.9 with Clang.
+- **The state of the machine.** The 526 rows were timed in both forms
+  in one series. The old form then gives the gain of the first table
+  on the whole at the median, with either compiler (1.00; 0.96 to 1.04
+  for 8 rows in 10 with GCC, 0.98 to 1.03 with Clang), and its share
+  within 0.6 point for 8 rows in 10. The totals differ: those of GCC
+  are 5 % lower at the median than in the first campaign, those of
+  Clang the same. The build is not the cause: the first campaign timed
+  the same files twice, and under a load below 10 they took 0.946
+  times the cycles taken above 20 (68 laws). GCC had been timed under
+  a load near 50, Clang under 6 to 8. The mechanism is not found: 50
+  busy programs beside the timing add 1 to 2 % only.
+- **The rows whose code does not change.** The 175 rows were timed
+  again in the same series, in two runs. 172 of them had a time from
+  the first campaign, with GCC under a load above 20 for 166. 129 of
+  the 904 new runs were made under a load of 10 to 29, and their totals
+  show no difference (0.946 at the median with GCC for the 31 rows
+  whose total comes from these runs, 0.951 for the others). The new
+  total over the old one is 0.950 at the median with GCC and 0.996 with
+  Clang. The gain of the 51 rows timed with both solvers repeats (1.00
+  at the median; 0.96 to 1.05 for 8 in 10). On a few rows the first
+  total was off and the gain moves. It was far too high with Clang for
+  `C1124` (1.09 to 0.91), `C1092` (0.87 to 0.97) and the near copy
+  `C0561` (1.43 to 0.94). It was too low for `C0330`, with TDLS and GCC
+  (1.03 to 0.92) and with the default solver and Clang (0.93 to 1.02).
+  Both new runs agree on these four rows, and 15 runs of `C0330` repeat
+  the new values. Six other gains move by 8 to 11 %, `C0264` with GCC
+  the most (0.91 to 1.01); on one of them, `C0199`, the two new runs
+  differ by as much. The code did not change: the scripts of the first
+  campaign, run again, give the same machine code for the 452 libraries
+  of these rows. Why the first totals were off is not known. Every CPU
+  time of the table is now of one series; do not compare its cycles
+  with GCC times published before.
 - **A second measure.** 26 laws were built and timed again apart,
   without sight of the table: other builds, loadings chosen again,
   shares read by sampling the call stack, with no clock in the
-  behaviour. The share at K = 3 differs from the table by 1.1 points at
-  the median with GCC and 2.8 with Clang, and by 7 and 11 points at
-  most for 9 laws in 10. The gain on the whole, at the K of the table,
-  differs by 5 % at the median with GCC and 3 % with Clang, and by
-  less than 10 and 8 % for 9 laws in 10. Four laws stand apart:
+  behaviour. This was done with the columns of the tangent operator
+  solved one at a time, and is compared here with the table as it was
+  then; it was not made again. The share at K = 3 differed from that
+  table by 1.1 points at the median with GCC and 2.8 with Clang, and
+  by 7 and 11 points at most for 9 laws in 10. The gain on the whole,
+  at the K of the table, differed by 5 % at the median with GCC and
+  3 % with Clang, and by less than 10 and 8 % for 9 laws in 10. Four
+  laws stood apart:
   - `C0917`: the first loading of the table left the law in its
     elastic regime, and this measure showed it. Under a tension to
     10 % one solve costs the same, the residual 5 times more, and the
     law solves 6.6 systems for each integration, not 2. The loadings
     were then examined (next point). On its new loading the table
-    agrees: a share at K = 3 of 46 % with GCC in both measures.
+    agreed: a share at K = 3 of 46 % with GCC in both measures (34 %
+    now).
   - `C1094`: K differs between the solvers in the table, whose gain
-    from the parts is 1.75 with GCC. With the same K for both, the
-    second measure gives 1.10.
-  - `C0459`: the loss of the table with GCC (0.91) is not found
-    (1.12): it is the one law with the opposite verdict. Timed a third
-    time on the build of the table, the loss is there on both of its
-    loadings (0.86 and 0.91).
+    from the parts was 1.75 with GCC (1.34 now). With the same K for
+    both, the second measure gave 1.10.
+  - `C0459`: the loss of the table with GCC (0.91) was not found
+    (1.12): it was the one law with the opposite verdict. Timed a
+    third time on the build of the table, the loss is there on both of
+    its loadings (0.86 and 0.91), and once more now (0.90). This law
+    had the single call from the start.
   - `C0566`: with GCC, a build of the default solver that differs by
-    one call around each solve is 1.5 times faster. The gain is 2.4
-    and 2.5 in the two measures, and 1.7 against that build.
-- **The regime of the loading.** A loading can leave a nonlinear law
-  in its elastic regime: the residual is then cheap and the share of
-  the linear systems too high. The loadings of the 196 laws that ran
-  at 2.05 iterations or fewer, and of 20 others, were examined point
-  by point (columns `cpu_regime`, `cpu_regime_points`). 64 laws have a
+    one call around each solve was 1.5 times faster. The gain was 2.4
+    and 2.5 in the two measures (2.4 now), and 1.7 against that build.
+- **The regime of the loading.** A loading can leave a nonlinear law in
+  its elastic regime: the residual is then cheap and the share of the
+  linear systems too high. The loadings of the 196 laws that ran at
+  2.05 iterations or fewer, and of 20 others, were examined point by
+  point (columns `cpu_regime`, `cpu_regime_points`). 64 laws have a
   single regime. 117 reach their other regime (flow, damage, creep) on
   28 % of their points or more, 93 % at the median. 33 did not reach
   it: amplitude too small (17), external variable left at 0 (6),
   temperature of 293 K (2), property guessed or set by the test (7), a
-  source that ignores the strain (1). These 33, and 2 laws that
-  reached it on 12 % of their points, were timed again on a synthetic
-  loading that reaches it on 50 to 100 % of its points; the table
-  holds these times, and `cpu_status` names these laws. Their
-  operations were counted again on it. For the 13 porous laws of the
-  family of `C0917`, with both loadings timed in the same calls, K
-  goes from 2.0 to 6.8, the share from 74 to 42 % with GCC and from 69
-  to 21 % with Clang, the gain on the whole from 1.58 to 1.25 with GCC
-  and from 0.70 to 0.93 with Clang. Their residual counts 13 to 21
-  times more operations, one solve as many as before. The share at K =
-  3 does not protect from this: it keeps the cheap residual. Over the
-  457 laws then measured the medians hardly moved: the share from 64
-  to 63 % with GCC and from 50 to 48 % with Clang, the gain from 1.39
-  to 1.37 and from 0.92 to 0.93. Of the 263 other laws of the first
-  campaign, 20 were drawn and examined: all are in their other regime
-  on 83 % of their points or more. The 241 left were not examined for
+  source that ignores the strain (1). These 33, and 2 laws that reached
+  it on 12 % of their points, were timed again on a synthetic loading
+  that reaches it on 50 to 100 % of its points; the table holds these
+  times, and `cpu_status` names these laws. Their operations were
+  counted again on it. The two loadings were compared with the columns
+  of the tangent operator solved one at a time, and not again since.
+  For the 13 porous laws of the family of `C0917`, with both timed in
+  the same calls, K went from 2.0 to 6.8, the share from 74 to 42 %
+  with GCC and from 69 to 21 % with Clang, the gain on the whole from
+  1.58 to 1.25 with GCC and from 0.70 to 0.93 with Clang. Their
+  residual counts 13 to 21 times more operations, one solve as many as
+  before. The share at K = 3 does not protect from this: it keeps the
+  cheap residual. Over the 457 laws then measured the medians hardly
+  moved: the share from 64 to 63 % with GCC and from 50 to 48 % with
+  Clang, the gain from 1.39 to 1.37 and from 0.92 to 0.93. Of the 263
+  other laws of the first campaign, 20 were drawn and examined: all are
+  in their other regime on 83 % of their points or more. Two others got
+  another state for another reason and reach their other regime
+  (`C0532` and `C0535`, next point). The 241 left were not examined for
   their regime. One of them, `C0148`, was seen later to stay elastic
   (section 5.8): its `cpu_status` says so.
 - **External variables left at 0.** A synthetic loading gives 0 to an
@@ -466,18 +557,20 @@ last column is the gain on the whole. One knob changed at a time.
   depends on it. For 2 the state had no meaning and was replaced:
   `C0532` (a reference temperature of 0, hence a thermal strain of
   293: K falls from 23.8 to 7.9, the two solvers now iterate alike,
-  where TDLS took 18.5 iterations, and the gain with GCC is 0.98) and
-  `C0535` (K from 8.0 to 7.8, same shares and gains).
+  where TDLS took 18.5 iterations, and the gain with GCC is 0.96) and
+  `C0535` (K from 8.0 to 7.8; same shares and gains, columns of the
+  tangent operator solved one at a time).
 - **One law in two files.** `C0533` and `C0534` hold the same text
   but for one option of the language. On the same state Clang gives
-  the same time within 0.1 %, and GCC 5463 and 6364 cycles, a share
-  of 52 and 46 %, a gain of 1.43 and 1.36: with GCC a difference of
-  16 % can come from the build alone.
+  the same time within 0.1 %, and GCC 3836 and 4724 cycles, a share
+  of 32 and 27 %, a gain of 1.17 and 1.16: with GCC a difference of
+  23 % can come from the build alone.
 - **A law that prints.** `C1079` writes a tensor on the standard
-  output at each integration: 47 % of its cycles with GCC are in the
+  output at each integration: 53 % of its cycles with GCC are in the
   part that holds it, for 276 operations. Its times do not describe
   the law, and `cpu_status` says so.
-- The single knobs and `-O2` were timed on a loaded machine.
+- The single knobs and `-O2` of section 5.3 were timed on a loaded
+  machine.
 
 ### 5.5 The tangent operator among the linear systems
 
@@ -490,38 +583,92 @@ that of one `solve`, with GCC.
 
 | Size | Laws | K | GCC: default | TDLS | Clang: default | TDLS | over one `solve`: default | TDLS |
 |---|---|---|---|---|---|---|---|---|
-| 4 to 6 | 66 | 1.0 | 79 | 67 | 78 | 60 | 3.7 | 2.1 |
-| 7 to 9 | 293 | 2.8 | 54 | 47 | 52 | 40 | 3.6 | 2.5 |
-| 10 to 13 | 36 | 2.7 | 51 | 47 | 48 | 46 | 2.9 | 2.5 |
-| 14 to 17 | 5 | 4.4 | 37 | 33 | 36 | 34 | 2.9 | 2.3 |
-| 18 to 21 | 67 | 3.5 | 42 | 37 | 39 | 38 | 2.5 | 2.0 |
-| 22 to 36 | 10 | 2.8 | 47 | 51 | 52 | 48 | 1.9 | 2.1 |
-| 60, 210 | 2 | 12.7 | 17 | 18 | 17 | 17 | 3.6 | 4.8 |
-| all | 479 | 2.7 | 54 | 47 | 51 | 41 | 3.5 | 2.3 |
+| 4 to 6 | 66 | 1.0 | 50 | 49 | 62 | 58 | 1.0 | 1.1 |
+| 7 to 9 | 293 | 2.8 | 26 | 31 | 34 | 34 | 1.0 | 1.4 |
+| 10 to 13 | 36 | 2.7 | 27 | 39 | 29 | 35 | 1.1 | 1.7 |
+| 14 to 17 | 5 | 4.4 | 19 | 27 | 21 | 26 | 1.1 | 1.6 |
+| 18 to 21 | 67 | 3.5 | 24 | 30 | 24 | 30 | 1.1 | 1.5 |
+| 22 to 36 | 10 | 2.8 | 32 | 45 | 35 | 42 | 1.1 | 1.6 |
+| 60, 210 | 2 | 12.7 | 16 | 17 | 16 | 17 | 3.6 | 4.7 |
+| all | 479 | 2.7 | 27 | 33 | 33 | 35 | 1.0 | 1.4 |
 
-- **Half of the time of the linear systems goes to the tangent
-  operator**: 54 % at the median with GCC and the default solver, 26
-  to 78 % for 8 laws in 10, above half for 273 laws of 479. That is
-  28 % of the whole integration with GCC and 22 % with Clang.
-- **It falls as K grows.** 71 % for the 170 laws that run at 2.05
-  iterations or fewer, 33 % for the 110 laws above 4.
-- **TDLS gains more there than on one solve.** With GCC the systems
-  of the tangent operator cost 3.5 solves with the default solver and
-  2.3 with TDLS: the gain is 2.66 on these systems against 1.79 on
-  one `solve`. With Clang, 1.20 against 0.73.
-- **Column by column.** Where columns are solved, the times of the
-  table solve them one at a time, as the prototype generates them.
-  TFEL `master` solves them in one call since 2026-12-20. 14 laws of
-  sizes 6 to 27 were timed both ways; for the default solver, the
-  single substitution that `master` generates was written by hand.
-  With GCC the one call takes 25 % off the integration with the
-  default solver and 10 % off with TDLS: the gain of TDLS at its
-  defaults falls from 1.44 to 1.19 in geometric mean, in the 14 laws
-  (in 13 on the slower of the two passes of each time). With Clang
-  that gain goes from 0.99 to 0.97; on the card, in `float`, from 1.63
-  to 1.62 (15 laws). **The GCC gains of section 5.2 overstate what
-  TDLS at its defaults brings to the present TFEL**, and the part of
-  the tangent operator above is that of the older code.
+- **A quarter to a third of the time of the linear systems goes to the
+  tangent operator**: 27 % at the median with GCC and the default
+  solver, 12 to 50 % for 8 laws in 10, above half for 38 laws of 479;
+  33 % with Clang. That is 12 % of the whole integration with GCC and
+  11 % with Clang.
+- **It falls as K grows.** 44 % for the 170 laws that run at 2.05
+  iterations or fewer, 14 % for the 110 laws above 4.
+- **Solved in one call, the columns cost one to one and a half
+  solves.** With GCC they cost 1.0 solve with the default solver and
+  1.4 with TDLS.
+- **TDLS gains less there than on one solve.** With GCC the gain is
+  1.49 on these systems against 1.76 on one `solve`: 2.1 at sizes 4 to
+  6, 1.6 at sizes 7 to 9, 0.9 at sizes 10 to 17, where TDLS loses on
+  them. With Clang, 0.74 against 0.72.
+
+**What the single call changed.** The first form of this table solved
+the columns one at a time, as the prototype writes them. Both forms
+were timed in one series, on the same points. New time over old time,
+then the gain of TDLS on the whole in the old form and with the single
+call; geometric means, near copies left out. On CPU, 446 of the 448
+laws whose code changes: `C0566` and `C1094` are left out, because
+with GCC and TDLS they do not converge on the same points in the two
+forms.
+
+| Size | Laws | GCC: default | TDLS | gain | Clang: default | TDLS | gain |
+|---|---|---|---|---|---|---|---|
+| 4 to 6 | 52 | 0.57 | 0.84 | 2.15, 1.48 | 0.99 | 1.02 | 0.88, 0.86 |
+| 7 to 9 | 281 | 0.77 | 0.89 | 1.40, 1.22 | 0.97 | 0.99 | 0.90, 0.88 |
+| 10 to 13 | 34 | 0.76 | 0.89 | 1.30, 1.11 | 0.88 | 0.91 | 1.01, 0.98 |
+| 14 to 17 | 5 | 0.78 | 0.91 | 1.36, 1.17 | 0.87 | 0.93 | 1.09, 1.01 |
+| 18 to 21 | 66 | 0.87 | 0.95 | 1.21, 1.11 | 0.90 | 0.95 | 1.14, 1.08 |
+| 22 to 36 | 7 | 0.85 | 0.91 | 1.22, 1.14 | 0.85 | 0.94 | 1.18, 1.06 |
+| 210 | 1 | 0.98 | 0.99 | 1.70, 1.69 | 0.97 | 1.00 | 2.15, 2.08 |
+| all | 446 | 0.76 | 0.89 | 1.43, 1.22 | 0.95 | 0.98 | 0.95, 0.92 |
+
+On the card, in `float`, the 445 laws of section 6.2 whose code
+changes:
+
+| Size | Laws | default | TDLS | gain |
+|---|---|---|---|---|
+| 5 | 1 | 0.94 | 1.01 | 0.90, 0.84 |
+| 6 | 52 | 0.88 | 0.77 | 1.15, 1.31 |
+| 7 | 213 | 0.97 | 0.89 | 1.01, 1.10 |
+| 8 | 43 | 1.00 | 1.01 | 1.05, 1.04 |
+| 9-10 | 27 | 1.01 | 1.00 | 1.34, 1.36 |
+| 11-15 | 35 | 0.93 | 1.00 | 1.61, 1.50 |
+| 18-21 | 65 | 0.96 | 0.97 | 1.95, 1.93 |
+| 26-30 | 9 | 0.96 | 0.95 | 2.32, 2.35 |
+| all | 445 | 0.96 | 0.91 | 1.21, 1.27 |
+
+- **With GCC the call serves the default solver most.** It takes 24 %
+  off the integration with the default solver and 11 % off with TDLS,
+  and the gain of TDLS at its defaults falls from 1.43 to 1.22. The
+  systems of the tangent operator take 0.31 times their time with the
+  default solver and 0.55 with TDLS, geometric means too; one `solve`
+  does not move. TDLS still wins by more than 3 % on 405 of the 446
+  laws, against 435, and loses by as much on 4, against none.
+- **With Clang it changes less**: 5 % off with the default solver, 2 %
+  with TDLS, a gain from 0.95 to 0.92. TDLS loses by more than 3 % on
+  316 laws, against 281. 13 laws go from a gain to a loss, both beyond
+  3 %; with GCC one does (`C0327`).
+- **Some laws are slower with the single call**, by more than 3 % and
+  with every pass above every pass of the old form: 31 laws with Clang
+  and TDLS (`C1047` 23 %, `C0848` 17 %, `C0395` 13 %, and the near
+  copy `C0703` 40 %), 3 with Clang and the default solver (`C0555`
+  28 %), 2 with GCC and TDLS (`C0365` 17 %), none with GCC and the
+  default solver.
+- **The two forms did not run under one load.** The single call ran
+  under a load near 5. The old form ran in the same hours for 87 laws,
+  and after them, under a load near 1, for the others. No bias shows:
+  with GCC the old form over the published total is 0.951 at the
+  median for the first and 0.948 for the others, with Clang 0.999 and
+  0.997.
+- **On the card it serves TDLS most**, at sizes 6 and 7. Over all
+  sizes it takes 4 % off with the default solver and 9 % off with
+  TDLS. The gain goes from 1.21 to 1.27, and TDLS loses more than 3 %
+  on 37 laws, against 102. At sizes 11 to 15 the gain falls.
 
 ### 5.6 Arithmetic intensity
 
@@ -529,6 +676,12 @@ Floating-point operations of one integration with the default solver,
 over the bytes of the point that it reads and writes. `double`, GCC,
 3D, at the K of the loading (columns `intensity_*`). It says whether a
 law computes or moves memory, apart from any tuning of the solver.
+These columns were counted with the columns of the tangent operator
+solved one at a time, and were not counted again. With the single call
+the operations of one integration (`flops_total`, counted again) move
+by more than 1 % on 146 rows of 525, by -4.8 to +4.4 %. If the bytes
+do not move, one class changes: `C0871`, at 8.03 operations per byte,
+would fall just under 8.
 
 - **Operations.** An addition, a subtraction, a multiplication, a
   division or a square root counts 1 for each number that the
@@ -591,8 +744,8 @@ Operations per byte, 481 laws:
   goes from 2.8 to 372, with a median of 19 for a numerical Jacobian
   and 8.0 for an analytical one. Over all sizes: 34 and 9.7.
 - **The low laws are those where the linear systems weigh most**:
-  their share is 75 % at the median with GCC, against 52 % in the
-  medium class and 38 % in the high one. They also iterate less: K
+  their share is 60 % at the median with GCC, against 43 % in the
+  medium class and 32 % in the high one. They also iterate less: K
   is 1.4 at the median, against 2.9 and 4.2.
 - **The class is a rough profile.** 149 laws are within 25 % of a
   boundary. 74 change class at K = 3, two of them by two classes
@@ -615,54 +768,62 @@ Operations per byte, 481 laws:
   to 2.4), by 1.1 in the high one (1.0 to 1.4). The class is that of
   the row, at the K of the CPU loading. On one core of the CPU, no law
   of a sample of 20 slows down beyond the noise when its arrays leave
-  the caches. The order of the classes holds at the median. The
-  boundaries are not proved, and all the cores at once were not tried.
+  the caches. These samples were timed with the columns of the tangent
+  operator solved one at a time. The order of the classes holds at the
+  median. The boundaries are not proved, and all the cores at once were
+  not tried.
 
 ### 5.7 The architecture flag
 
 The times above are taken with `-march=x86-64-v3`. `mfront --obuild`
 passes `-march=native`, with `-O3` in `master` and `-O2` in the
 prototype; `--obuild=level0` passes no `-march`. 43 laws, drawn over
-the sizes and the kinds of Jacobian, were timed again at the three
-levels, back to back. Here `native` is `znver5`, with AVX-512.
-Medians; a time is given over that of `x86-64-v3`. The rows by size
-give the two levels with a flag.
+the sizes and the kinds of Jacobian, were timed at the three levels,
+back to back. The 40 of them that solve columns for their tangent
+operator were timed again with the single call: the figures below are
+theirs. Here `native` is `znver5`, with AVX-512. Medians; a time is
+given over that of `x86-64-v3`. The rows by size give the two levels
+with a flag.
 
 | | GCC: no flag | `x86-64-v3` | `native` | Clang: no flag | `x86-64-v3` | `native` |
 |---|---|---|---|---|---|---|
-| time, default solver | 1.02 | 1 | 0.99 | 1.00 | 1 | 1.00 |
-| time, TDLS | 1.13 | 1 | 0.94 | 1.09 | 1 | 0.99 |
-| share of the linear systems, % | 54 | 59 | 58 | 51 | 52 | 52 |
-| gain of TDLS on the whole | 1.16 | 1.27 | 1.33 | 0.94 | 1.00 | 1.00 |
-| the same, sizes 4 to 6 (7 laws) | | 2.04 | 1.76 | | 0.92 | 0.89 |
-| sizes 7 to 9 (13 laws) | | 1.27 | 1.25 | | 0.91 | 0.90 |
-| sizes 10 to 17 (11 laws) | | 1.28 | 1.41 | | 1.05 | 1.08 |
-| sizes 18 and more (12 laws) | | 1.18 | 1.30 | | 1.11 | 1.20 |
+| time, default solver | 1.03 | 1 | 1.00 | 1.00 | 1 | 1.00 |
+| time, TDLS | 1.17 | 1 | 0.96 | 1.08 | 1 | 0.99 |
+| share of the linear systems, % | 43 | 48 | 47 | 42 | 46 | 44 |
+| gain of TDLS on the whole | 1.04 | 1.15 | 1.16 | 0.92 | 0.97 | 0.98 |
+| the same, sizes 4 to 6 (7 laws) | | 1.28 | 1.12 | | 0.88 | 0.90 |
+| sizes 7 to 9 (12 laws) | | 1.14 | 1.09 | | 0.92 | 0.91 |
+| sizes 10 to 17 (11 laws) | | 1.14 | 1.23 | | 1.00 | 1.04 |
+| sizes 18 and more (10 laws) | | 1.10 | 1.21 | | 1.03 | 1.13 |
 
 - **`native` would not change the conclusions.** With GCC no law goes
   from a loss to a gain, both beyond 3 %, nor back; with Clang one
-  does (`C0296`, from 0.97 to 1.04), inside the noise. With GCC the
-  gain of TDLS goes from 1.27 to 1.33: down at sizes 4 to 6, where the
-  default solver gains most (0.86 of its time), up from size 10. With
-  Clang the times stay within 1 % at the median of the 43 laws; from
-  size 18 TDLS takes 0.96 of its time, and its gain goes from 1.11 to
-  1.20.
-- **Without any flag TDLS takes 9 to 13 % more time**, the default
-  solver 0 to 2 % more: the fused operations are gone. TDLS then wins
-  by more than 3 % on 37 laws of 43 with GCC, against 41 with
-  `x86-64-v3`.
+  does (`C0247`, from 0.97 to 1.11), and `C0336` goes from 0.87 to
+  1.03. With GCC the median gain stays at 1.15 to 1.16: it goes down
+  up to size 9, where the default solver takes 0.92 of its time, and
+  up from size 10. With Clang the times stay within 1 % at the median
+  of the 40 laws; from size 18 TDLS takes 0.94 of its time, and its
+  gain goes from 1.03 to 1.13.
+- **Without any flag TDLS takes 8 to 17 % more time**, the default
+  solver 0 to 3 % more: the fused operations are gone. With GCC TDLS
+  then wins by more than 3 % on 21 laws of 40, against 33 with
+  `x86-64-v3`, and loses by as much on 9, against none: 8 laws go from
+  a gain to a loss.
 - **The code stays almost scalar** at the three levels. On the 4 laws
   of sizes 6 and 7 that were tested with GCC, what `native` saves
   with the default solver comes from the tuning for the processor
-  (`-mtune=znver5`), not from AVX-512. Vectors of 512 bits slow two
-  large laws by about 20 % (`C0087`, `C0018`).
+  (`-mtune=znver5`), not from AVX-512; this test was made with the
+  columns of the tangent operator solved one at a time. Vectors of 512
+  bits slow two large laws: `C0087` and `C0018` take 1.27 and 1.29
+  times longer with `native`, GCC and the default solver.
 - The `x86-64-v3` rows of the sample give the gain of the table at the
-  median, and within 0.93 to 1.10. The machine was loaded: about 3 %
-  on a median, 5 to 10 % on one law. For 6 laws whose K moves by 2 %
-  or more with the level, the medians take the parts at equal K. At
-  sizes 7 to 9 the laws of the sample have a lower share than the
-  table (46 % against 58 % with GCC): compare the levels with each
-  other, not with section 5.2. `native` holds for this processor only.
+  median, within 0.97 to 1.01 with GCC and 0.86 to 1.06 with Clang.
+  For 6 laws whose K moves by 2 % or more with the level, the medians
+  take the parts at equal K. Up to size 9 the laws of the sample have
+  a lower share than the table, with GCC 41 against 59 % at sizes 4 to
+  6 and 31 against 47 % at sizes 7 to 9, and from size 18 up 46
+  against 53 %: compare the levels with each other, not with section
+  5.2. `native` holds for this processor only.
 
 ### 5.8 Outside 3D: a sample
 
@@ -675,29 +836,29 @@ Medians, 3D then plane strain:
 
 | | GCC | Clang |
 |---|---|---|
-| time of one integration, 3D over plane strain | 2.1 | 2.1 |
-| share of the linear systems, default solver, % | 63, 58 | 45, 39 |
-| gain of TDLS on the whole | 1.30, 1.39 | 0.93, 0.92 |
-| the same, size 5 in plane strain (7 laws) | 1.53, 1.50 | 0.91, 0.88 |
-| the same, size 4 in plane strain (3 laws) | 2.02, 1.70 | 0.90, 1.07 |
+| time of one integration, 3D over plane strain | 1.9 | 2.1 |
+| share of the linear systems, default solver, % | 49, 53 | 37, 38 |
+| gain of TDLS on the whole | 1.19, 1.26 | 0.94, 0.95 |
+| the same, size 5 in plane strain (7 laws) | 1.27, 1.33 | 0.87, 0.91 |
+| the same, size 4 in plane strain (3 laws) | 1.39, 1.34 | 0.89, 1.02 |
 
 - **The hypothesis changes the time; the median gain moves little.**
-  One integration takes 2.1 times less time, and the share falls by 3
-  to 4 points at the median of the laws. Law by law the gain moves by
-  0.82 to 1.31 times, by more than 5 % on 12 laws of 23 with GCC and
-  on 13 with Clang. At size 5, where the same laws have size 7 in 3D,
-  TDLS at its defaults wins with GCC on the 7 laws, by 9 % more than
-  in 3D at the median, and loses with Clang on 6 of them.
-- **Size 4 is apart**: with Clang TDLS no longer loses (1.05 to 1.10
+  One integration takes 1.9 to 2.1 times less time, and the share
+  rises by 1 point at the median of the laws. Law by law the gain
+  moves by 0.88 to 1.38 times, by more than 5 % on 15 laws of 23 with
+  GCC and on 11 with Clang. At size 5, where the same laws have size 7
+  in 3D, TDLS at its defaults wins with GCC on the 7 laws, by 10 %
+  more than in 3D at the median, and loses with Clang on the 7.
+- **Size 4 is apart**: with Clang TDLS no longer loses (1.02 to 1.03
   on 3 laws, two of them elasticity alone); with GCC its gain falls
-  from 2.02 to 1.70 at the median. Its default tile is 4, so a system
+  from 1.39 to 1.34 at the median. Its default tile is 4, so a system
   of size 4 is a single tile.
-- Axisymmetry gives the gain of plane strain within 4 % on 43 rows of
-  46. Plane stress (17 laws, sizes 5 to 14): 1.54 with GCC, 0.92 with
+- Axisymmetry gives the gain of plane strain within 4 % on 44 rows of
+  46. Plane stress (17 laws, sizes 5 to 14): 1.41 with GCC, 0.93 with
   Clang.
-- The 3D rows of the sample give the gain of the table within 0.90 to
-  1.08. The machine was loaded: a gain within 5 % of 1 is not
-  established. Generalised plane strain and 1D were not timed.
+- The 3D rows of the sample give the gain of the table within 0.97 to
+  1.11. A gain within 5 % of 1 is not established. Generalised plane
+  strain and 1D were not timed.
 
 ## 6. Times on the RTX 5080
 
@@ -706,9 +867,8 @@ Medians, 3D then plane strain:
 bound. The times are in `float` because this card computes slowly in
 `double`, which would inflate the arithmetic. Some `float` kernels
 still compute a part in `double`: section 6.5 says which, and what it
-costs. The unit is the
-nanosecond for one integration: the time of a launch over its number
-of points.
+costs. The unit is the nanosecond for one integration: the time of a
+launch over its number of points.
 
 - **States.** Made by the kernel itself: 48 random strain directions,
   six amplitudes, eight monotonic steps. Kept: the lowest amplitude
@@ -719,11 +879,28 @@ of points.
   elastic regime (section 6.4), and 35 laws were timed in a second
   campaign on states made for each of them (section 6.1);
   `gpu_loading_detail` describes the states of each law.
-- **Time.** Median of launches of 1 to 60 ms, the two solvers in turn,
-  two passes, 0.3 to 0.5 s of launches for each solver.
+- **The tangent operator.** Its columns are solved in one call
+  (section 4). 529 rows of the table solve columns and were timed with
+  it, near copies included. 15 of them had the single call from the
+  start, because the law asks for the derivatives of its unknowns:
+  they keep their first figures. `gpu_status` names the 514 others.
+  The rows that solve no column keep their first figures too. 5 laws
+  ran on fewer states than before: one state less for `C0559`,
+  `C0826`, `C0830` and `C0834`, 198 states in place of 780 for
+  `C0566`.
+- **Time.** Median of launches of 2 ms or more, the two solvers in
+  turn, two passes, about 0.5 s of launches for each solver, the
+  display off.
 - **Share.** A copy of the kernel reads a clock around each solve.
   Second method: the calls counted, times the solver alone in a kernel
-  of its own, pivots already in place.
+  of its own, pivots already in place. Neither counts the 6x6 inverse
+  that the interface makes for a law in logarithmic strain: on the card
+  it is in the rest of the kernel, where the clock of the CPU counts it
+  (`other_solve`). The shares of these laws are too low on the card: 20
+  laws, the 18 named in section 6.6, `C0149` and `C1108`, and 5 near
+  copies. The median share of the 20 is 29 % on the card and 42 % on
+  CPU with GCC, where the inverse takes 1925 to 1986 cycles, 19 % of
+  the integration at the median. It was so before the single call.
 - **Registers and frame** of these builds are the `float` figures of
   the inventory (columns `gpu_registers`, `gpu_frame_bytes`).
 
@@ -790,83 +967,115 @@ faster: beyond 3 %.
 
 | Size | Laws | K | ns, default | ns, TDLS | gain | range | slower | faster | share, default | share, TDLS | registers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 4-5 | 2 | 1.4 | 1.39 | 1.59 | 0.87 | 0.85, 0.89 | 2 | 0 | 58 | 43 | 82, 80 |
-| 6 | 65 | 1.0 | 2.03 | 1.61 | 1.20 | 0.95-1.39 | 13 | 46 | 65 | 57 | 72, 96 |
-| 7 | 223 | 3.4 | 3.46 | 3.38 | 0.99 | 0.92-1.12 | 88 | 72 | 65 | 50 | 108, 116 |
-| 8 | 45 | 3.3 | 6.37 | 5.84 | 1.04 | 0.93-1.17 | 7 | 23 | 47 | 29 | 126, 128 |
-| 9-10 | 27 | 3.3 | 5.87 | 4.03 | 1.43 | 1.07-1.60 | 1 | 26 | 88 | 64 | 114, 128 |
-| 11-15 | 36 | 3.2 | 20 | 10.4 | 1.74 | 1.05-2.52 | 2 | 32 | 86 | 59 | 137, 128 |
-| 18-21 | 66 | 3.9 | 85.7 | 36.6 | 2.27 | 1.10-3.02 | 0 | 65 | 78 | 36 | 203, 221 |
-| 24-60 | 10 | 2.4 | 152 | 76.3 | 2.05 | 1.87-2.96 | 0 | 10 | 65 | 27 | 225, 243 |
+| 4-5 | 2 | 1.4 | 1.3 | 1.54 | 0.85 | 0.84, 0.85 | 2 | 0 | 57 | 37 | 82, 80 |
+| 6 | 65 | 1.0 | 1.67 | 1.32 | 1.40 | 0.98-1.54 | 5 | 48 | 64 | 46 | 72, 96 |
+| 7 | 223 | 3.4 | 3.3 | 3.12 | 1.05 | 0.97-1.33 | 23 | 137 | 61 | 43 | 96, 123 |
+| 8 | 45 | 3.3 | 6.62 | 6.07 | 1.03 | 0.91-1.23 | 11 | 20 | 48 | 27 | 127, 127 |
+| 9-10 | 27 | 3.3 | 5.79 | 4.03 | 1.39 | 1.08-1.59 | 1 | 26 | 89 | 61 | 114, 128 |
+| 11-15 | 36 | 3.2 | 18 | 10.2 | 1.50 | 1.02-2.22 | 2 | 29 | 86 | 59 | 137, 128 |
+| 18-21 | 66 | 3.9 | 82.8 | 34.9 | 2.19 | 1.10-3.07 | 0 | 65 | 77 | 30 | 202, 223 |
+| 26-36 | 10 | 2.4 | 141 | 73 | 2.01 | 1.86-3.10 | 0 | 10 | 62 | 23 | 228, 243 |
 
-- **From size 9 up TDLS gains on nearly every law**, up to 4.8
-  (`C0566`, a crystal law of size 30).
-- **At size 7 (223 laws of 474) TDLS at its defaults brings nothing**
-  at the median and loses more than 3 % on 88 laws of 223. By the
-  counters its solves are 1.5 times faster there, and the rest of the
-  integration 1.3 times slower. Section 6.6 measures both without
-  counters: at that size the systems of TDLS cost 1.12 times those of
-  the default solver at the median of the laws, mostly in the tangent
-  operator, and without the systems the rest takes the same time with
-  both. The iterations do not explain it: on the 144 laws of size 7
+- **From size 9 up TDLS gains on nearly every law**: by more than 3 %
+  on 130 laws of 139, up to 5.8 (`C0566`, a crystal law of size 30, on
+  198 of the 780 states of its first time: section 6.4).
+- **At size 6 TDLS at its defaults gains 1.40 at the median**, and by
+  more than 3 % on 48 laws of 65.
+- **At size 7 (223 laws of 474) it gains 5 % at the median.** It wins
+  by more than 3 % on 137 laws and loses by more than 3 % on 23. By
+  the counters its solves are 1.8 times faster there, and the rest of
+  the integration takes 1.25 times longer. Section 6.6 measures both
+  without counters: at that size the systems of TDLS cost 0.90 times
+  those of the default solver at the median of the laws, and without
+  the systems the rest is not slower with TDLS (0.94 times the time).
+  The iterations do not explain the gain: on the 145 laws of size 7
   that iterate alike with both solvers, within 1 %, the median gain is
-  0.995. The cause is not established (section 6.6).
-- Largest losses: `C1105` (size 8, where the systems are 8 % of the
-  time) and `C0939` (size 12), 0.78.
-- At size 7 the share of the default solver is 27 % with a numerical
-  Jacobian and 69 % with an analytical one.
+  1.05 too.
+- **At size 8 the median gain is 1.03 only**: 20 laws of 45 win by
+  more than 3 % and 11 lose by as much.
+- Largest losses: `C0939` (size 12) and `C1105` (size 8, where the
+  systems are 8 % of the time), 0.78.
+- At size 7 the share of the default solver is 23 % with a numerical
+  Jacobian and 66 % with an analytical one.
 - In `float` the two solvers do not always iterate alike on the same
-  states: at size 7, 36 laws iterate more with TDLS, by more than
+  states: at size 7, 35 laws iterate more with TDLS, by more than
   1 %, and 43 fewer.
-- Without the tangent operator the time falls by 21 to 42 %.
+- Without the tangent operator the time falls by 16 to 31 % with the
+  default solver and by 15 to 38 % with TDLS, at the median of each
+  size.
 - **Laws of the second campaign weigh less at sizes 8 and 18.** At
-  size 18, seven crystal laws with dislocation densities spend 6 to
-  34 % of their time in the systems, where the median of sizes 18 to
-  21 was 79 %, and TDLS gains 1.04 to 1.25 on them. One integration
-  takes 85 to 934 ns: the rest of the law dominates. With the second
-  campaign the median gain of sizes 18 to 21 goes from 2.37 to 2.27.
-  At size 8, its six laws, five of them of the Cam-clay family, spend
-  12 to 17 % of their time in the systems and gain 1.02 to 1.04: the
-  median share of the size falls from 56 to 47 %. Operations in
-  `double` are a large part of it (section 6.5): without them the
-  five Cam-clay laws spend 65 to 72 % of their time in the systems,
-  and the seven crystal laws 17 to 58 %.
+  size 18, seven crystal laws with dislocation densities spend 5 to
+  32 % of their time in the systems, where the median of sizes 18 to
+  21 is 79 % without that campaign, and TDLS gains 1.03 to 1.23 on
+  them. One integration takes 84 to 925 ns: the rest of the law
+  dominates. With the second campaign the median gain of sizes 18 to
+  21 goes from 2.33 to 2.19. At size 8, its six laws, five of them of
+  the Cam-clay family, spend 12 to 17 % of their time in the systems
+  and gain 1.02 to 1.05: the median share of the size falls from 55 to
+  48 %. Operations in `double` are a large part of it (section 6.5):
+  without them the five Cam-clay laws spend 66 to 72 % of their time
+  in the systems, and the seven crystal laws 16 to 56 %.
 
 ### 6.3 Settings, blocks, mixed states
 
-29 laws; time over that of the TDLS defaults in the same run, medians.
-L: `Logical`, P: `Physical`.
+28 laws; time over that of the TDLS defaults in the same run, medians.
+L: `Logical`, P: `Physical`. Size: that of the system that ran. In the
+first line tiles of 6 rest on 6 laws and a single tile on 7; in the
+second a single tile rests on 8.
 
 | Size | default solver | tile 2 L | tile 2 P | tile 4 P | tile 6 L | tile 6 P | one tile L | one tile P |
 |---|---|---|---|---|---|---|---|---|
-| 5-8 (9 laws) | 1.00 | 1.07 | 1.04 | 0.98 | 0.98 | 0.96 | 1.00 | 0.98 |
-| 9-14 (9) | 1.49 | 1.27 | 1.28 | 0.96 | 1.00 | 0.93 | 1.45 | 1.30 |
-| 18-30 (11) | 2.29 | 1.59 | 1.48 | 0.96 | 0.96 | 0.94 | 4.45 | 3.10 |
+| 5-8 (9 laws) | 1.07 | 1.07 | 1.04 | 0.99 | 0.93 | 0.92 | 0.94 | 0.93 |
+| 9-14 (9) | 1.43 | 1.28 | 1.24 | 0.99 | 0.93 | 0.89 | 1.29 | 1.21 |
+| 18-30 (10) | 2.07 | 1.35 | 1.31 | 0.97 | 0.97 | 0.94 | not taken | not taken |
 
-- Tiles of 4 with `Physical` beat the defaults on 22 laws and lose on
-  one. Tiles of 6 with `Physical` win on 18 and lose on 4.
-- One tile is bad above size 8, and slow to compile (up to 527 s).
-- **Blocks of 128 and 256 threads**: the medians stay within 7 % of
-  those of blocks of 64, except at sizes 4 and 5.
+- **Tiles of 6 with `Physical` are the best setting of the table.**
+  They win by more than 2 % on 19 laws of 25 and lose by as much on 3.
+  Tiles of 4 with `Physical` win on 13 laws of 28 and lose on 4: 2 %
+  at the median.
+- One tile is bad above size 8 and slow to compile (up to 527 s). At
+  sizes 5 to 8 it is 6 to 7 % faster than the defaults (7 laws). From
+  size 18 it was timed only with the columns of the tangent operator
+  solved one at a time, on 4 laws: 4.5 times the time of the defaults
+  with `Logical`, 3.1 with `Physical`.
+- **Blocks of 128 and 256 threads**, 149 laws, near copies included.
+  From size 6 up, with 128, the medians stay within 4 % of those of
+  blocks of 64. With 256 they do too, but for the default solver at
+  sizes 9 and 10 (0.91 times the time) and TDLS at size 6 (0.86).
 - **Mixed states.** With another random state for each thread of a
-  block, the default solver is 2.5 times slower at size 7, 3.4 at size
-  8, 4.4 to 4.9 at sizes 11 to 21; TDLS 1.9, 2.1 and 2.3 to 2.6. The
-  slowest thread of a warp sets its iterations, and threads that pivot
-  differently part. The median gain of TDLS rises to 1.6 at size 8 and
-  to 2.6 to 3.0 at sizes 9 to 21. Real neighbours are closer than
-  random states: equal states and mixed states are two bounds.
+  block, on the same 149 laws, the default solver is 2.6 times slower
+  at size 7, 3.7 at size 8, 3.6 to 4.6 at sizes 9 to 21; TDLS 1.5, 2.1
+  and 1.9 to 2.6. The slowest thread of a warp sets its iterations, and
+  threads that pivot differently part. The median gain of TDLS rises to
+  1.4 at size 7, 1.6 at size 8 and 2.4 to 3.0 at sizes 9 to 21. Above,
+  on 6 laws, the two solvers are 1.8 and 1.9 times slower and the gain
+  stays at 2.0. Real neighbours are closer than random states: equal
+  states and mixed states are two bounds.
 
 ### 6.4 How far to trust them
 
-- **The share is poorly known at small sizes.** The counters slow a
-  small kernel (10 % on the median law, more than 33 % on one in ten)
-  and read the share too high at sizes 6 to 8. The solver alone has
-  the card for itself and was taken for a bound from below: at size 6
-  the share of the default solver would lie between 14 and 65 %.
-  Section 6.6 shows that the solver alone is not a bound from below:
-  leaving the systems out of the kernel saves 11, 15 and 24 % at sizes
-  6, 7 and 8. At sizes 18 to 21 the two methods are 12 points apart at
-  the median for the default solver and 6 for TDLS (66 laws).
+- **The same laws, timed again in the old form.** In the launches of
+  the single call, 520 rows were timed a second time with the columns
+  solved one at a time, on the states of their first time. The new time
+  over the first is 0.990 at the median with the default solver (0.956
+  to 1.019 for 8 laws in 10) and 0.993 with TDLS (0.969 to 1.011); the
+  gain does not move (1.000, 0.972 to 1.010). Four laws take 14 to 21 %
+  more than the first time (`C0255`, `C0258`, `C0930`, `C0931`),
+  `C0249` 15 % more with TDLS and 8 % with the default solver, and
+  `C1084` 11 % less with the default solver only. The cause is not
+  known: they repeat within 1 %.
+- **The share is poorly known at small sizes.** The counters change a
+  small kernel. The copy that holds them takes 7 % more time at the
+  median; on one law in ten, at least 38 % more with the default
+  solver and 50 % with TDLS. At size 6 with the default solver it
+  takes 22 % less. The counters read the share too high at sizes 6 to
+  8. The solver alone has the card for itself and was taken for a
+  bound from below: at size 6 the share of the default solver would
+  lie between 17 and 64 %. Section 6.6 shows that the solver alone is
+  not a bound from below: leaving the systems out of the kernel saves
+  7, 17 and 26 % at sizes 6, 7 and 8. At sizes 18 to 21 the two
+  methods are 12 points apart at the median for the default solver and
+  7 for TDLS (65 laws).
 - **The pivots.** The solver alone depends on them: the default solver
   takes 0.17 ns at size 7 and 7.9 ns at size 18 when no row moves,
   0.97 and 43 ns when every row must be swapped; TDLS 0.22 and 2.3 ns,
@@ -883,34 +1092,33 @@ L: `Logical`, P: `Physical`.
   the amplitude (4), the time step (1). These 41 laws were timed again
   on states that leave the elastic regime on 56 to 100 % of the
   states, 81 % at the median, the first states in the same launches.
-  From the first states to the new ones, at the median: K from 1.0 to
-  2.3, share of the default solver from 72 to 65 %, share with TDLS
-  from 55 to 40 %, gain from 1.10 to 1.09. One law moves much more:
-  the gain of `C0038` goes from 1.15 to 2.76, the share of `C0938`
-  falls by 58 points. Over the 442 laws then in the table of section
-  6.2 the median share went from 69 to 68 % and the median gain stayed
-  at 1.07. A low K is not a sign of an elastic state: 35 of the 75 laws
-  flow at 2.05 iterations or fewer. The 271 other laws of the first
-  campaign all iterate more and were not examined; 1 law of the 15
+  This comparison was made with the columns of the tangent operator
+  solved one at a time and was not made again: from the first states
+  to the new ones, at the median, K from 1.0 to 2.3, share of the
+  default solver from 72 to 65 %, share with TDLS from 55 to 40 %,
+  gain from 1.10 to 1.09. One law moves much more: the gain of `C0038`
+  goes from 1.15 to 2.76, the share of `C0938` falls by 58 points. A
+  low K is not a sign of an elastic state: 35 of the 75 laws flow at
+  2.05 iterations or fewer. The 271 other laws of the first campaign
+  were not examined: all but one iterate more, and 1 law of the 15
   drawn had stayed elastic. The states of the second campaign follow
   the same rule: 33 of its 35 laws leave the elastic regime, on 75 to
   100 % of the states but for 2 laws at 59 %, and 2 have a single
-  regime. For 3 of the 41
-  laws the new states do not run the law as published: a convergence
-  criterion set to `3e-7` (`C0038`, `C0574`), a build without fused
-  multiply-add (`C1010`); `gpu_status` says so.
+  regime. For 3 of the 41 laws the new states do not run the law as
+  published: a convergence criterion set to `3e-7` (`C0038`, `C0574`),
+  a build without fused multiply-add (`C1010`); `gpu_status` says so.
 - **States in error.** The first states of three laws were wrong.
   `C0533` and `C0036` do not declare the temperature among their
   external state variables, and 293.15 was written in the place of
   the first one: a phase ratio, without effect on the stress since the
   law divides by the sum of the ratios, and the capillary pressure.
   `C0535` was left in a phase that does not exist at its temperature.
-  On corrected states, the first ones in the same launches: `C0533`
-  goes from 18.1 to 9.8 ns and from 3.8 to 1.8 iterations, its
-  properties now being those of its test; `C0036` from 32.9 to 26.5
-  ns; `C0535` from 9.3 to 10.1 ns. Their shares move by 2 points at
-  most. No other build of the card has an external variable in the
-  place of the temperature.
+  On corrected states, the first ones in the same launches, columns
+  solved one at a time: `C0533` goes from 18.1 to 9.8 ns and from 3.8
+  to 1.8 iterations, its properties now being those of its test;
+  `C0036` from 32.9 to 26.5 ns; `C0535` from 9.3 to 10.1 ns. Their
+  shares move by 2 points at most. No other build of the card has an
+  external variable in the place of the temperature.
 - **Matrices with NaN.** In `float`, three crystal laws of the second
   campaign (`C0576`, `C0583`, `C0585`) build matrices that hold NaN on
   a part of their states, and the two solvers then part. When a matrix
@@ -925,43 +1133,34 @@ L: `Logical`, P: `Physical`.
   Only the states where both converge are timed. TDLS refused no
   matrix without NaN on these states, and its pivot threshold plays
   no part. Whether other laws report a success with a tangent
-  operator that is not finite was not looked for.
-- **Load and display.** 57 laws were timed again on the quiet machine:
-  the medians match those of the night within 2 %, and the gain of one
-  law moves by 12 % at worst. A few percent on one law are not
-  established. 38 rows of the first campaign, 31 of them laws of the
-  table of section 6.2, had been timed with the display on. They were
-  timed again with the screen in power save, same kernels and same
-  states: the first times were 11 % higher at the median, from 5 %
-  lower to 27 % higher. The gains move by 0.09 at most; the shares
-  move by less than half a point at the median and by 12 points at
-  most (`C0351`, not explained). The table holds the second times,
-  and `gpu_status` gives the distance to the first. A second run of
-  these laws agrees with them within 2 % on 69 of the 76 times and
-  within 8 % on all. A display in use costs 7 to
-  17 %: the 11 last laws of the second campaign were timed while the
-  screen was used, then with the display off, and the times kept are
-  the second ones; their gains move by 0.09 at most between the two.
-  The 35 laws of that campaign were timed twice in a row: the two
-  passes agree within 2.3 %, the smallest kernels moving most. The
-  display was on for 5 of them (`C0036`, `C0532`, `C0533`, `C0535`,
-  `C1092`): timed again with the display off, four give the same
-  times within 1 %. The fifth, `C0535`, built again, gives a gain of
-  0.97 in place of 1.02: the sign of its gain is not established.
+  operator that is not finite was not looked for. This was counted
+  with the columns solved one at a time.
+- **Load and display.** Every time with the single call was taken with
+  the display off, while CPU programs ran beside. The two passes of a
+  time are 0.09 % apart at the median and 4.5 % at worst. A display
+  in use costs 7 to 17 %: 38 rows of the first campaign had been timed
+  so and were timed again with it off, and the first times were 11 %
+  higher at the median, from 5 % lower to 27 % higher (`gpu_status`
+  gives the distance, both times being of the first form of the code).
+  A few percent on one law are not established. The gain of `C0535`,
+  1.03, was 0.97 in another build: its sign is not established.
 - **A second measure.** 16 laws were built and timed again apart,
   without sight of the table, on states recorded from MTest runs and
-  shuffled over the points. Registers are the same for the 32 kernels,
-  the frame for 31. The gain differs from the table by 5 % at the
-  median and by up to 33 % for 9 laws in 10, because the states
-  differ: `C0566` gains 4.8 in the table, 3.2 on the shuffled states
-  and 1.6 on equal states of the second measure. One law changes side
-  (`C0865`: 0.91 in the table, 1.10). The shares were read by leaving
-  the solves out, the iterations being imposed. For three of the five
-  laws of sizes 6 and 7 they are far below the counters: 7 to 19 %
-  against 68 to 71 %. From size 10 up the counters fall inside the
-  range of the second measure, or within 7 points of it, for five of
-  the six laws that can be compared. At sizes 6 to 8 the share on the
-  card is not established.
+  shuffled over the points. This was done with the columns of the
+  tangent operator solved one at a time, and is compared here with the
+  table as it was then; it was not made again. Registers are the same
+  for the 32 kernels, the frame for 31. The gain differs from that
+  table by 5 % at the median and by up to 33 % for 9 laws in 10,
+  because the states differ: `C0566` gained 4.8 in that table (5.8 now,
+  on 198 of its 780 states, where the old form gives 5.6), 3.2 on the
+  shuffled states and 1.6 on equal states of the second measure. One
+  law changed side (`C0865`: 0.91 in that table, 0.97 now, 1.10 in the
+  second measure). The shares were read by leaving the solves out, the
+  iterations being imposed. For three of the five laws of sizes 6 and 7
+  they were far below the counters: 7 to 19 % against 68 to 71 %. From
+  size 10 up the counters fell inside the range of the second measure,
+  or within 7 points of it, for five of the six laws that can be
+  compared.
 
 ### 6.5 Double precision left in the `float` kernels
 
@@ -985,7 +1184,7 @@ of section 6.2:
 | 8 | 45 | 26 | 3 | 2 | 14 | 1 | 2025 |
 | 9-15 | 63 | 32 | 3 | 22 | 6 | 1 | 7631 |
 | 18-21 | 66 | 16 | 2 | 11 | 37 | 291 | 2364 |
-| 24-60 | 10 | 1 | 1 | 2 | 6 | 395 | 1901 |
+| 26-36 | 10 | 1 | 1 | 2 | 6 | 395 | 1901 |
 | all | 474 | 244 | 52 | 92 | 86 | 1 | 7631 |
 
 - Every kernel holds one, in the interface, where the scaling factor
@@ -995,7 +1194,10 @@ of section 6.2:
   `StandardElasticity`, 92 of 123 without a brick. At sizes 18 and
   more, 43 laws of 76 hold more than 200.
 - None belongs to a linear solver, by the source line of each
-  instruction. The count is the same with TDLS for 501 kernels of 556.
+  instruction. The single call for the tangent operator moves the count
+  of 3 laws with the default solver, by 1 or 2 (`C0468`, `C0517`,
+  `C0574`), and of 3 with TDLS, by 1 to 3 (`C0136`, `C0574`, `C0578`).
+  The count is the same with TDLS for 500 kernels of 556.
 - Main origin, for the 198 kernels above 20, near copies included: a
   `double` literal of the law (93), `pow` with an integer or `double`
   exponent (39), a variable declared `double` or made so by a literal
@@ -1015,93 +1217,107 @@ the law. A state where one of the four kernels fails is left out: 15
 laws are timed on a part of their states, which `gpu_status` gives
 (`C1010`: 84 of 383, `C0512`: 20 of 48, `C0310`: 256 of 280, the
 others more than 95 %). The iterations of the law and of its copy
-agree within 5 % and their stresses within 5e-3. Time ratio: the law
-as published over its copy. Shares in % and gain: with `double`, then
-without, both from that run.
+agree within 5 % and their stresses within 1e-4 on nine states in ten
+of each law. Time ratio: the law as published over its copy. Shares in
+% and gain: with `double`, then without, both from that run.
 
 | Double, size | Laws | ratio, default | ratio, TDLS | share, default | share, TDLS | gain |
 |---|---|---|---|---|---|---|
-| above 200, size below 12 | 32 | 2.38 | 2.85 | 17, 65 | 8, 49 | 1.02, 1.04 |
-| above 200, size 12 and more | 42 | 1.49 | 1.49 | 59, 75 | 24, 46 | 1.77, 1.83 |
-| 21 to 200 | 89 | 1.02 | 1.00 | 72, 80 | 53, 61 | 1.05, 1.02 |
-| 2 to 20 | 5 | 1.00 | 1.00 | 73, 73 | 64, 64 | 1.50, 1.50 |
+| above 200, size below 12 | 32 | 2.38 | 2.97 | 17, 64 | 7, 45 | 1.04, 1.08 |
+| above 200, size 12 and more | 42 | 1.49 | 1.50 | 56, 72 | 19, 38 | 1.64, 1.77 |
+| 21 to 200 | 89 | 1.02 | 1.00 | 68, 79 | 46, 55 | 1.12, 1.15 |
+| 2 to 20 | 5 | 1.00 | 1.00 | 67, 68 | 48, 48 | 1.51, 1.51 |
 
 - The `double` operations cost the default solver more than 10 % on
-  77 of the 163 laws above 20, and a factor of 2 or more on 27, up to
-  6.4 (`C0036`). `C0136`, which holds 7631, is 5.3 times slower for
-  them with the default solver and 9.6 times with TDLS.
+  81 of the 163 laws above 20, and a factor of 2 or more on 27, up to
+  6.6 (`C0036`). `C0136`, which holds 7631, is 5.7 times slower for
+  them with the default solver and 9.9 times with TDLS.
 - The count is a poor guide: the cost is that of the operations that
-  the states run. `C0689` holds 640: they cost 2 % on elastic states
-  and a factor of 1.7 once the law flows. `C0442` holds 635, which
-  cost the default solver nothing (ratio 0.94).
+  the states run. `C0689` holds 640: they cost a factor of 1.8 on the
+  states of the table, where the law flows, and cost 2 % on elastic
+  states (columns of the tangent operator then solved one at a time).
+  `C0442` holds 635, which cost the default solver nothing (ratio
+  0.92).
+- 10 laws run faster with their `double` than without, by more than
+  3 % with one of the solvers and 17 % at most (`C0874`). The cause was
+  not looked for.
 - Without them the share of the default solver is higher by more than
-  10 points for 74 laws, by 60 points at most (`C0548`: 10 to 70 %).
-- The gain of one law can move either way: from 1.03 to 1.84 for
-  `C0136`, from 1.04 to 0.72 for `C0689`: without them its time falls
-  by a factor of 1.71 with the default solver and of 1.18 with TDLS.
-  The second case is not explained.
+  10 points for 78 laws, by 58 points at most (`C0310`: 16 to 74 %).
+- The gain of one law can move either way: from 1.02 to 1.76 for
+  `C0136`, from 3.62 to 2.73 for `C1097`, from 1.04 to 0.81 for
+  `C0689`: without them its time falls by a factor of 1.84 with the
+  default solver and of 1.43 with TDLS. The last case is not
+  explained.
 - The seven crystal laws of size 18 of the second campaign hold 307
-  to 681 and are 1.5 to 2.8 times slower for them. Without them the
-  systems take 17 to 23 % of the time for four of these laws and 55
-  to 58 % for the three others, against 6 to 34 % as timed: `double`
-  explains a part of their low share, not all.
+  to 681 and are 1.6 to 2.8 times slower for them with the default
+  solver. Without them the systems take 16 to 23 % of the time for
+  four of these laws and 55 to 56 % for the three others, against 5 to
+  32 % as timed: `double` explains a part of their low share, not all.
 - The five Cam-clay laws of size 8 of that campaign hold 941 to 1025
-  and are 3.0 to 3.8 times slower: the share of the systems goes
-  from 13 to 17 % to 65 to 72 %.
-- The law timed in that run gives the times of its row within 5 % for
-  135 of the 168 laws. 8 differ by more than 10 %: five for the
-  states left out (`C1010`, `C0512`, `C0554`, `C0555`, `C0556`),
-  three without a known cause (`C0038`, `C0567`, `C0610`). The shares
-  of the default solver agree within 2 points for 158 laws.
+  and are 3.0 to 4.0 times slower with the default solver: the share
+  of the systems goes from 12 to 17 % to 66 to 72 %.
+- The row of a law and its run beside the copy come from the same
+  launches, but where states were left out. Of the 157 laws of the 168
+  that were timed with the single call, 6 are more than 5 % away from
+  their row, all for the states left out, and 4 of them more than 10 %
+  (`C0512`, `C0554`, `C0555`, `C0556`). The 11 other laws keep an
+  earlier time in their row. Their gain beside the copy is within 1 %
+  of that of the row, but for `C0916` (0.95 in the row, 1.12 beside the
+  copy, on 579 of its 590 states) and `C1010` (1.92, then 1.32 on 84 of
+  its 383 states).
 
 **What it changes in section 6.2.** The medians of its table, as
 timed, then with the figures of the copy for the 168 laws:
 
 | Size | Laws | with a copy | share, default | share, TDLS | gain |
 |---|---|---|---|---|---|
-| 6 | 65 | 4 | 65, 65 | 57, 57 | 1.20, 1.20 |
-| 7 | 223 | 69 | 65, 68 | 50, 55 | 0.99, 0.97 |
-| 8 | 45 | 14 | 47, 64 | 29, 51 | 1.04, 1.07 |
-| 9-10 | 27 | 20 | 88, 89 | 64, 65 | 1.43, 1.38 |
-| 11-15 | 36 | 6 | 86, 88 | 59, 62 | 1.74, 1.84 |
-| 18-21 | 66 | 46 | 78, 87 | 36, 51 | 2.27, 2.10 |
-| 24-60 | 10 | 8 | 65, 78 | 27, 47 | 2.05, 1.96 |
-| all | 474 | 168 | 67, 70 | 48, 55 | 1.07, 1.07 |
+| 6 | 65 | 4 | 64, 64 | 46, 46 | 1.40, 1.40 |
+| 7 | 223 | 69 | 61, 64 | 43, 48 | 1.05, 1.06 |
+| 8 | 45 | 14 | 48, 63 | 27, 48 | 1.03, 1.07 |
+| 9-10 | 27 | 20 | 89, 89 | 61, 61 | 1.39, 1.39 |
+| 11-15 | 36 | 6 | 86, 87 | 59, 62 | 1.50, 1.58 |
+| 18-21 | 66 | 46 | 77, 86 | 30, 48 | 2.19, 2.06 |
+| 26-36 | 10 | 8 | 62, 76 | 23, 40 | 2.01, 1.84 |
+| all | 474 | 168 | 65, 67 | 43, 48 | 1.12, 1.15 |
 
 - The gains by size hold within 0.17. The shares of the systems are
-  too low as timed, by 9 to 22 points at the median from size 18 up
+  too low as timed, by 9 to 21 points at the median from size 18 up
   and at size 8.
-- The losses of TDLS at size 7 do not come from there: 71 of the 88
-  laws that lose more than 3 % hold 20 or fewer, and 86 still lose
+- The losses of TDLS at size 7 do not come from there: 18 of the 23
+  laws that lose more than 3 % hold 20 or fewer, and 22 still lose
   with the figures of the copy.
 - For one law the table gives both, from the same run:
   `gpu_share_with_double` and `gpu_share_without_double`,
   `gpu_tdls_gain_with_double` and `gpu_tdls_gain_without_double`,
   with the two time ratios.
 
-**Not known.** 47 laws that hold 2 to 20 were not timed against a
-copy, nor 15 laws above 20: their copy does not iterate alike or
-gives other stresses, or was timed on other states than those of the
-row (`C0566`). No other card was measured: where `double` is not
-slowed as it is here, these operations cost less.
+**Not known.** 47 laws that hold 2 to 20 were not timed against a copy,
+nor 15 laws above 20: their copy does not iterate alike or gives other
+stresses, or, for `C0566`, which holds 13, was timed on other states
+than those of the row. No other card was measured: where `double` is
+not slowed as it is here, these operations cost less.
 
 ### 6.6 The linear systems without counters
 
 Sections 6.2 and 6.4 leave three points open: the share of the linear
-systems at sizes 6 to 8, the slower rest of the integration seen with
-TDLS at size 7, and the part of the tangent operator on the card. They
-were measured again without a clock in the kernel, on 345 laws: 333 of
-the 334 measured laws of sizes 6 to 8, and 12 larger ones. Both
-solvers, `float`, the states of the table; 95 laws on their copy
-without `double` (section 6.5). Two measures were made apart, from the
-same brief, each on half of the laws and both on 32 of them.
+systems at sizes 6 to 8, the slower rest of the integration that the
+counters see with TDLS at size 7, and the part of the tangent operator
+on the card. They were measured without a clock in the kernel, on 345
+laws: 333 of the 334 measured laws of sizes 6 to 8, and 12 larger
+ones. Both solvers, `float`, the states of the table; 95 laws on their
+copy without `double` (section 6.5). Two measures had been made apart,
+from the same brief, each on half of the laws and both on 32 of them.
+Both were run again, by their own programs, on the 319 laws whose code
+changes with the single call. The 26 others solve no column or had the
+single call from the start, and keep their first figures.
 
 - **Left out.** A first launch records the solution of every Newton
   solve. A copy of the kernel then reads these solutions in place of
   the solves and skips the systems of the tangent operator: same
-  iterates, same K, same stresses bit for bit, but for two laws that
-  differ by less than 1e-4. The share is the time that goes away with
-  the systems.
+  iterates, same K, same stresses bit for bit, but for one law
+  (`C0515`) that differs by less than 1e-5. The share is the time that
+  goes away with the systems. On 26 laws one system stays in the copy
+  (named below).
 - **Sampled.** On 182 laws a profiler samples where the threads of
   the card are, by groups of 32. The part of its samples that fall in
   the systems is the time spent there.
@@ -1114,98 +1330,145 @@ same brief, each on half of the laws and both on 32 of them.
 Medians, in %. Left out: columns `gpu_left_out_share` and
 `gpu_tdls_left_out_share`. Counters: those of section 6.2, or of the
 copy without `double`. Tangent part: the systems of the tangent
-operator in the time that goes away; at size 6 it is known for 55
-laws with the default solver and 51 with TDLS. Time: TDLS over the
-default solver.
+operator in the time that goes away; at size 6 it is known for 54
+laws with the default solver and 52 with TDLS. Time: TDLS over the
+default solver, in the runs of this measure. At size 6 it is not that
+of the plain kernels, which take 0.71 (section 6.2): some copies are
+faster than their plain kernel (last item of this section).
 
 | Size | Laws | default: left out | counters | TDLS: left out | counters | tangent part: default | TDLS | time |
 |---|---|---|---|---|---|---|---|---|
-| 6 | 65 | 11 | 65 | 7 | 58 | 13 | 41 | 0.84 |
-| 7 | 223 | 15 | 68 | 16 | 55 | 22 | 31 | 1.01 |
-| 8 | 45 | 24 | 64 | 25 | 51 | 19 | 29 | 0.96 |
-| 9-15 | 5 | 52 | 70 | 26 | 35 | 28 | 34 | 0.71 |
-| 18-21 | 4 | 71 | 79 | 37 | 45 | 19 | 27 | 0.52 |
-| 26-36 | 3 | 68 | 78 | 39 | 46 | 33 | 44 | 0.54 |
+| 6 | 65 | 7 | 64 | 6 | 46 | 14 | 26 | 0.79 |
+| 7 | 223 | 17 | 64 | 15 | 48 | 29 | 18 | 0.93 |
+| 8 | 45 | 26 | 64 | 26 | 48 | 27 | 40 | 0.96 |
+| 9-15 | 5 | 41 | 66 | 26 | 37 | 23 | 37 | 0.79 |
+| 18-21 | 4 | 67 | 78 | 35 | 39 | 13 | 24 | 0.55 |
+| 26-36 | 3 | 65 | 76 | 37 | 40 | 27 | 42 | 0.55 |
 
 The same on the laws that were sampled:
 
 | Size | Laws | default: left out | sampled | counters | TDLS: left out | sampled | counters |
 |---|---|---|---|---|---|---|---|
-| 6 | 32 | 10 | 34 | 54 | 5 | 23 | 43 |
-| 7 | 115 | 15 | 59 | 67 | 14 | 44 | 54 |
-| 8 | 23 | 24 | 58 | 64 | 18 | 42 | 45 |
-| 9-15 | 5 | 52 | 74 | 70 | 26 | 40 | 35 |
-| 18-21 | 4 | 71 | 77 | 79 | 37 | 46 | 45 |
-| 26-36 | 3 | 68 | 76 | 78 | 39 | 45 | 46 |
+| 6 | 32 | 7 | 38 | 51 | 5 | 12 | 32 |
+| 7 | 115 | 16 | 55 | 61 | 16 | 37 | 48 |
+| 8 | 23 | 20 | 58 | 63 | 26 | 42 | 42 |
+| 9-15 | 5 | 41 | 71 | 66 | 26 | 42 | 37 |
+| 18-21 | 4 | 67 | 74 | 78 | 35 | 42 | 39 |
+| 26-36 | 3 | 65 | 74 | 76 | 37 | 40 | 40 |
 
-- **At sizes 6 to 8, 11, 15 and 24 % of the time of a law goes away
-  with the systems of the default solver** (8 laws in 10: 5 to 18, 5
-  to 33, 8 to 39), where the threads spend 34, 59 and 58 % of their
+- **At sizes 6 to 8, 7, 17 and 26 % of the time of a law goes away
+  with the systems of the default solver** (8 laws in 10: 1 to 18, 5
+  to 36, 8 to 42), where the threads spend 38, 55 and 58 % of their
   time in them. The counters read above the samples, at the median of
-  the laws that have both: by 17 points at size 6, 3 at size 7, 5 at
-  size 8. The error of a share is 5 points at the median: at size 7
-  the share is not above its error for 32 laws of 223.
+  the laws that have both: by 17 points at size 6, 4 at size 7, 5 at
+  size 8. The error of a share is 4 points at the median: the share is
+  not above its error for 15 laws of 65 at size 6 and 29 of 223 at
+  size 7.
 - **The share left out does not bound what a solver can gain.** A
-  solver changes the rest of the kernel too. At size 6 TDLS saves 16 %
-  of the time at the median, more than the share left out on 39 laws
-  of 65. It does so on 12 laws of 223 at size 7 and on 4 of 45 at size
-  8.
+  solver changes the rest of the kernel too. Once the laws whose copy
+  is not at the speed of its row are set aside (last item of this
+  section), TDLS saves 28 % of the time at the median at size 6, more
+  than the share left out on 36 laws of 52. It does so on 36 laws of
+  203 at size 7 and on 4 of 37 at size 8.
 - **The solver alone is not a lower bound either.** Section 6.4 took
   it for one. The share left out is below the share given by the
-  solver alone for 192 of the 240 laws of sizes 6 to 8 timed as
+  solver alone for 189 of the 240 laws of sizes 6 to 8 timed as
   published.
-- **Size 7: without the systems, the rest takes the same time with
-  both solvers.** On the 144 laws that iterate alike, the rest with
-  TDLS takes 0.99 times the rest with the default solver (8 laws in
-  10: 0.89 to 1.03). With the systems in place, the samples see the
-  threads 1.39 times longer in the rest with TDLS (68 laws): the 1.3
-  of section 6.2. That time goes away with the systems.
-- **Size 7: the systems of TDLS cost 1.12 times those of the default
-  solver**, at the median of the laws. One Newton solve costs 0.135 ns
-  with the default solver and 0.142 with TDLS, the systems of the
-  tangent operator 0.20 and 0.26 ns. The time of the law is 1.01 times
-  that of the default solver.
-- **Size 6: TDLS takes 0.84 times the time.** Its systems explain a
-  part of it only: on the 61 laws that iterate alike it takes 0.79
-  times the time, its systems save 5.6 % of the time, and the rest
-  runs in 0.87 times the time.
-- **The cause of these moves of the rest is not established.** One
-  measure finds that it follows the registers: between two copies
-  that differ only by code that never runs, the copy with more
-  registers, hence fewer threads resident at once, runs its rest in
-  0.89 times the time (12 pairs of 13). The other finds, at size 7
-  with TDLS, 0.995 times the instructions, 0.98 times the frame and
-  116 registers against 108, and writes to the stack near the limit
-  of the card (1.9 to 2.0 TB/s, where a kernel that only writes
-  reaches 2.3). Neither was tested to the end.
-- **The tangent operator** is 13, 22 and 19 % of the cost of the
-  systems at sizes 6, 7 and 8 with the default solver, 41, 31 and 29 %
-  with TDLS. These are the columns solved one by one (section 5.5).
-  Its cost is a difference of two close times: it comes out negative
-  for 38 laws with the default solver and 2 with TDLS, which is
-  noise.
+- **Size 7: without the systems, the rest is not slower with TDLS.**
+  On the 145 laws that iterate alike, the rest with TDLS takes 0.94
+  times the rest with the default solver (8 laws in 10: 0.75 to 1.02).
+  With the systems in place, the samples see the threads 1.21 times
+  longer in the rest with TDLS (71 laws): the 1.25 of section 6.2.
+  That time goes away with the systems.
+- **Size 7: the systems of TDLS cost 0.90 times those of the default
+  solver**, at the median of the laws. One Newton solve costs 0.134 ns
+  with the default solver and 0.148 with TDLS, the systems of the
+  tangent operator 0.20 and 0.13 ns: what TDLS wins on the systems, it
+  wins on the tangent operator. The time of the law is 0.93 times that
+  of the default solver.
+- **Size 6: TDLS takes 0.71 times the time** with the plain kernels
+  (section 6.2), and 0.72 in this measure on the 52 laws whose copy is
+  not off. Its systems explain a small part of it: on the 48 of them
+  that iterate alike they save 2.5 % of the time, and the rest runs in
+  0.76 times the time. The 13 laws that are off bring the figures of
+  all the 65 to 0.79 for the time and 0.81 for the rest.
+- **The cause of these moves of the rest is not established.** They
+  go with the registers that nvcc gives to the kernel. At size 7 a
+  kernel takes 96 registers at the median with the default solver and
+  123 with TDLS, and its frame with TDLS is 0.70 times as large. When
+  the single call took the place of the loop over the columns, the 43
+  kernels with TDLS that got over 8 registers more fell to 0.79 times
+  their time, the 449 that moved by 8 or fewer to 0.91, and the 22
+  that lost more than 8 stayed at 0.99 (geometric means). Two tests
+  were made with the columns solved one at a time and not made again:
+  between two copies that differ only by code that never runs, the
+  copy with more registers, hence fewer threads resident at once, ran
+  its rest in 0.89 times the time (12 pairs of 13); and at size 7 the
+  kernels with TDLS wrote to the stack near the limit of the card (1.9
+  to 2.0 TB/s, where a kernel that only writes reaches 2.3). Neither
+  was carried to the end.
+- **The tangent operator** is 14, 29 and 27 % of the cost of the
+  systems at sizes 6, 7 and 8 with the default solver, 26, 18 and 40 %
+  with TDLS. Its cost is a difference of two close times: it comes out
+  negative for 20 laws with the default solver and 7 with TDLS, which
+  is noise.
+- **On 8 laws of the second measure the systems have a third part**,
+  which no column gives: the inverse of a 6x6 matrix, or for `C1002` a
+  7x7 factorization. It is 58 to 75 % of the time that goes away with
+  the default solver on `C0173`, `C0979`, `C1079` and `C1200`, 16 to
+  30 % on `C0514`, `C0554`, `C0557` and `C1002`.
+- **On 26 laws one system stays in the copy**, and its time in the
+  rest: their share left out is too low (`gpu_left_out_how` says it on
+  each row). On 8 laws of the first measure it is the 6x6 inverse that
+  the text of the law writes (`C0136`, `C0310`, `C0515`, `C0555`,
+  `C0556`, `C0980`, `C1198`) or a 6x6 factorization (`C1003`). The
+  second measure leaves such systems out, so that laws close to each
+  other read apart: `C0979` 18 % and `C0980` 10 %, `C0554` 41 % and
+  `C0555` 29 %. On 18 laws in logarithmic strain it is the 6x6 inverse
+  of the interface, in both measures (`C0023`, `C0279`, `C0307`,
+  `C0334`, `C0463`, `C0478`, `C0480`, `C0481`, `C0483`, `C0486`,
+  `C0488`, `C0490`, `C0492`, `C0494`, `C0495`, `C0646`, `C0956`,
+  `C1084`). Without the 26 laws the medians of size 7 are 18 % with
+  both solvers, for 17 and 15 % above, and those of sizes 6 and 8 do
+  not move; at size 7 the ratios of the rest and of the systems, given
+  above, move by less than 0.01. At sizes 9 to 15 `C0136` is one of 5
+  laws: without it the median is 34.5 % with the default solver, for
+  41.
 - **From size 9 up the share left out reads low.** On the test kernel
   of the second measure it reads 28 % at size 12 with the default
-  solver, where 46 % is known. On the 12 larger laws it is 12 points
-  under the counters at the median, 42 at most. On the same kernel,
+  solver, where 46 % is known. On the 12 larger laws it is 14 points
+  under the counters at the median, 50 at most. On the same kernel,
   samples and counters agree there within 6 points for 11 laws of 12:
   at these sizes the counters stand. For a law that computes in
   `double` they are those of its copy without it (section 6.5), not
   those of section 6.2.
 - **Trust.** The two measures agree on the 31 laws that both timed on
-  the same kernel: within 5 points on 23 laws for the default solver
-  and 25 for TDLS, within 10 on 30 and 28, 22 points at worst. The
-  columns `gpu_left_out_error` give 5 points at the median. A copy
-  that solves its systems does not run as its plain kernel. In one
-  measure it takes 4 % more time with the default solver and 8 % more
-  with TDLS, at the median. In the other, on 166 kernels, the two
-  differ by 2 % at the median, in either direction: of the 32 kernels
-  5 % apart or more, the copy is the faster on 25, and the worst is 18
-  %. For 10 laws the run iterates differently from the row, by more
+  the same kernel: within 5 points on 19 laws for the default solver
+  and 23 for TDLS, within 10 on 27 and 29, 19 points at worst. The
+  columns `gpu_left_out_error` give 4 points at the median. The same
+  measures made again on 28 laws each with the columns solved one at a
+  time give the shares of the first time within 2 points at the median
+  of every size.
+- **The copy is not its plain kernel.** A copy that solves its systems
+  can get other registers from nvcc than the plain kernel, and then
+  runs at another speed: at size 6 it can be a third faster. In the
+  first measure 130 laws were built again with a bound on the registers
+  of the copy alone, and the build closest in time to the plain kernel
+  was kept: it takes 4 % more time at the median with both solvers, and
+  37 kernels of 356 stay 10 % away or more. In the second measure the
+  plain kernel was not built again for 152 laws, and `gpu_left_out_ns`
+  is the time of the copy. On the 109 of them that ran as published,
+  this time is more than 10 % away from that of the row (`gpu_ns`,
+  `gpu_tdls_ns`) on 24 laws, with one solver or the other: 12 of size
+  6, 11 of size 7 and 1 of size 8. At size 6 the copy with the default
+  solver takes down to 0.62 times the time of its row. By the same test
+  19 laws of the first measure are off: 1 of size 6 (`C1003`), 9 of
+  size 7, 7 of size 8 and 2 larger ones. Without all these laws, the
+  time of TDLS over that of the default solver goes from 0.79 to 0.72
+  at size 6, from 0.93 to 0.94 at size 7 and from 0.96 to 0.94 at size
+  8. For 10 laws the run iterates differently from the row, by more
   than 5 % on K (`C0512`: 1.05 against 2.31, on 20 states):
-  `gpu_left_out_how` gives the K of the run. For 104 laws the time of
-  the row is that of such a copy, the plain kernel not being built
-  again.
+  `gpu_left_out_how` gives the K of the run.
 
 ### 6.7 Outside 3D: a sample
 
@@ -1213,19 +1476,22 @@ The 23 laws of section 5.8, in 3D and in plane strain in the same
 calls, on random directions reduced to the hypothesis at the amplitude
 of the 3D row. 5 of them run as a copy without `double` (section 6.5).
 
-- One integration takes 2.4 times less time in plane strain at the
-  median (1.3 to 4.3). The share of the linear systems goes from 72 to
-  66 %.
-- **Size 5 behaves as size 7 of 3D**, the size of the same laws there:
-  the gain of TDLS is 1.02 at the median of 7 laws (0.92 to 1.09),
-  against 0.96 in 3D.
-- **Size 4 does not**: 1.45, 1.84 and 2.18 on 3 laws, two of them
-  elasticity alone, against 0.94, 1.30 and 0.97 in 3D. A system of
+- One integration takes 2.2 times less time in plane strain at the
+  median (1.3 to 4.1). The share of the linear systems goes from 69 to
+  63 %.
+- **At size 5 TDLS brings nothing**: its gain is 0.97 at the median of
+  7 laws (0.89 to 1.07), where the same laws, of size 7 in 3D, gain
+  1.06.
+- **Size 4 is apart**: 1.63, 1.89 and 2.52 on 3 laws, two of them
+  elasticity alone, against 0.96, 1.57 and 0.97 in 3D. A system of
   size 4 is a single tile of TDLS at its defaults.
-- From size 6 up in plane strain (13 laws) the gain is 1.16 against
+- From size 6 up in plane strain (13 laws) the gain is 1.17 against
   1.48 in 3D: the law moved to a smaller size.
-- Plane stress, 17 laws: 1.02. The 3D rows give the gain of the table
-  within 0.95 to 1.02.
+- Plane stress, 17 laws: 0.98. In 3D the 23 published kernels give the
+  gain of the table within 0.95 to 1.04, but for one law (`C0287`,
+  0.88: its kernel with TDLS runs 15 % slower in this sample). For 3 of
+  the 5 copies without `double` (`C0088`, `C0498`, `C0919`) the table
+  has no gain to compare with.
 - Few laws by size: 3 at size 4, 7 at size 5. The shares are those
   of the counters, which read too high below size 9 (section 6.6).
 
@@ -1235,16 +1501,18 @@ Nothing here was run. `double`, the same flags, an ordinary `nvcc -c`
 for `sm_120` (RTX 5080), `sm_90` (H100) and `sm_80` (A100). Registers
 and frame: `cuobjdump --dump-resource-usage` on the object, checked
 against `ptxas -v`. A kernel may use 255 registers at most; what does
-not fit goes to its stack frame.
+not fit goes to its stack frame. Every kernel that solves the columns
+of the tangent operator solves them in one call.
 
 ### 7.1 Coverage
 
 On `sm_120`, 796 of the 900 laws have figures with the default solver,
 and 458 of the 508 with both solvers. `sm_90` has the same 458.
-`sm_80` was built for 162 laws. A value of the table that was not
-measured says so in `nvidia_how`: `computed` when the generated code is
-that of another law up to the names, `estimated` by a model (section
-7.4).
+`sm_80` was built with the default solver: 470 of the 900 laws have
+its figures, 446 of the 508 among them. A value of the table that was
+not measured says so in `nvidia_how`: `computed` when the generated
+code is that of another law up to the names, `estimated` by a model
+(section 7.4).
 
 ### 7.2 What the figures show
 
@@ -1254,29 +1522,33 @@ more.
 
 | Size | Laws | registers, `sm_120` | ceiling | frame, bytes | code, KiB | registers, `sm_90` | ceiling | code, KiB |
 |---|---|---|---|---|---|---|---|---|
-| 4-6 | 62 | 128 / 128 | 6 / 6 | 1456 / 1448 | 60 / 52 | 168 / 146 | 6 / 7 | 91 / 33 |
-| 7 | 221 | 193 / 168 | 45 / 46 | 1752 / 1704 | 399 / 194 | 254 / 224 | 115 / 49 | 167 / 128 |
-| 8-9 | 62 | 189 / 239 | 13 / 19 | 2144 / 2092 | 512 / 318 | 255 / 254 | 49 / 39 | 206 / 200 |
-| 10-15 | 39 | 244 / 236 | 17 / 15 | 3032 / 2944 | 347 / 280 | 220 / 255 | 15 / 38 | 188 / 191 |
-| 18-19 | 58 | 255 / 255 | 57 / 58 | 6632 / 6628 | 507 / 635 | 255 / 255 | 51 / 57 | 299 / 348 |
-| 20-36 | 15 | 255 / 255 | 12 / 13 | 8152 / 8112 | 513 / 462 | 255 / 255 | 12 / 15 | 270 / 380 |
+| 4-6 | 62 | 128 / 96 | 6 / 6 | 1372 / 1172 | 45 / 36 | 164 / 134 | 6 / 7 | 117 / 29 |
+| 7 | 221 | 176 / 168 | 45 / 46 | 2008 / 1368 | 434 / 212 | 168 / 190 | 44 / 49 | 159 / 111 |
+| 8-9 | 62 | 198 / 240 | 16 / 19 | 2468 / 2140 | 547 / 344 | 234 / 242 | 14 / 22 | 198 / 175 |
+| 10-15 | 39 | 244 / 236 | 17 / 15 | 3784 / 3176 | 333 / 296 | 208 / 228 | 10 / 8 | 183 / 197 |
+| 18-19 | 58 | 255 / 255 | 56 / 58 | 7780 / 7028 | 520 / 651 | 255 / 255 | 58 / 57 | 294 / 339 |
+| 20-36 | 15 | 255 / 255 | 12 / 13 | 9944 / 8864 | 528 / 493 | 255 / 255 | 13 / 15 | 297 / 387 |
 
 - **From 18 unknowns nearly every law is at the limit of 255.** Above
   it the registers no longer separate the laws: the frame does.
-- **Registers read on one card do not hold for another.** At size 7
-  with the default solver, 45 laws of 221 are at the ceiling on
-  `sm_120` and 115 on `sm_90`. `sm_80` gives the registers of `sm_90`
-  for 85 laws in 100.
+- **Registers read on one card do not hold for another, law by law.**
+  At size 7 with the default solver the medians are close, 176 on
+  `sm_120` and 168 on `sm_90`, and as many laws are at the ceiling (45
+  and 44 of 221). One law moves by 8 registers at the median from one
+  card to the other, and by more than 20 on 38 of the 221. `sm_80` and
+  `sm_90` are close: 2 registers apart or fewer for nine laws in ten,
+  the same number for 313 of 464.
 - **The solver moves the registers both ways.** On `sm_120`, from the
   default solver to TDLS, the change is 0 at the median and between
-  -29 and +30 for 8 laws in 10. The frame is 2 % smaller. The code is
-  half as large at size 7 and 30 % larger at sizes 18 and 19.
-- **`float` halves the pressure.** On `sm_120`, 114 registers at the
-  median against 196 in `double`, half the frame, and 36 laws at the
-  ceiling against 140 (434 laws, default solver).
-- **The frame is far larger than the matrix** at small sizes: 4.5
-  times `8 n^2` bytes at size 7, 1.7 times at size 19. The largest is
-  375792 bytes for each thread (`C0440`, size 210).
+  -21 and +23 for 8 laws in 10. The frame is 16 % smaller with TDLS.
+  The code is half as large at size 7 and 31 % larger at sizes 18 and
+  19.
+- **`float` halves the frame.** On `sm_120`, 115 registers at the
+  median against 189 in `double`, half the frame, and 37 laws at the
+  ceiling against 150 (449 laws, default solver).
+- **The frame is far larger than the matrix** at small sizes: 5.1
+  times `8 n^2` bytes at size 7, 2.1 times at size 19. The largest is
+  392304 bytes for each thread (`C0440`, size 210).
 - **The hypothesis matters.** The figures are those of the 3D kernel;
   the kernels of the plane hypotheses of one same law take fewer
   registers.
@@ -1294,43 +1566,53 @@ spill.
 
 | Card, solver | Laws | no bound | `(256, 1)` | `(512, 1)` | `(1024, 1)` |
 |---|---|---|---|---|---|
-| `sm_120`, default | 46 | 253, 3336, 0, 19 | 253, 3336, 0, 20 | 128, 3808, 580, 45 | 64, 4320, 2065, 45 |
-| `sm_120`, TDLS | 46 | 254, 3264, 4, 23 | 254, 3252, 8, 23 | 128, 3880, 844, 45 | 64, 4464, 3350, 45 |
-| `sm_90`, default | 19 | 255, 2864, 16, 11 | 255, 2864, 16, 11 | 128, 3240, 788, 18 | 64, 3664, 2720, 19 |
+| `sm_120`, default | 46 | 254, 4128, 0, 18 | 254, 4128, 0, 20 | 128, 4508, 655, 45 | 64, 4980, 2709, 45 |
+| `sm_120`, TDLS | 46 | 254, 3504, 0, 22 | 254, 3504, 8, 23 | 128, 4016, 806, 45 | 64, 4600, 4021, 45 |
+| `sm_90`, default | 19 | 240, 3632, 0, 7 | 240, 3632, 0, 7 | 128, 4008, 768, 18 | 64, 4416, 3314, 19 |
 
-- `(256, 1)` is not the same as no bound: 4 laws in 10 take more
-  registers with it on `sm_120` (10 more at the median, 46 at most).
-- At 128 registers nearly every law spills and the frame grows by 10 %
-  at the median; at 64, by 23 % with the default solver and 28 % with
-  TDLS.
+- `(256, 1)` is not the same as no bound: on `sm_120`, 15 laws of 46
+  take more registers with it with the default solver and 19 with TDLS
+  (8 and 10 more at the median, 48 at most).
+- At 128 registers nearly every law spills and the frame grows by 8 to
+  9 % at the median; at 64, by 23 % with the default solver and 27 %
+  with TDLS.
 - These figures say what the compiler does, not which bound is faster.
 
 Settings of TDLS, 27 laws of sizes 6 to 36 on `sm_120`, medians:
 
 | | defaults | tiles of 2 | tiles of 6 | a single tile | `Physical` |
 |---|---|---|---|---|---|
-| registers | 255 | 252 | 255 | 255 | 254 |
-| frame, bytes | 4808 | 4744 | 4976 | 6576 | 4744 |
-| code, KiB | 383 | 261 | 488 | 1514 | 374 |
-| spill stores, bytes | 16 | 0 | 316 | 210900 | 0 |
+| registers | 255 | 252 | 255 | 255 | 255 |
+| frame, bytes | 5128 | 5144 | 5296 | 6280 | 5136 |
+| code, KiB | 384 | 267 | 540 | 1529 | 375 |
+| spill stores, bytes | 8 | 0 | 344 | 222192 | 0 |
 
 Tiles of 2 take the fewest registers at sizes 8 to 13 (189 against
-238). From size 13 the code of a single tile is 2 to 22 times larger.
+241). From size 13 the code of a single tile is 2 to 22 times larger.
 
 ### 7.4 How far to trust them
 
-- These figures are what the compiler reports, and they repeat: the
-  3099 measured rows match the log of `ptxas -v`; ten laws built again
-  from their published text, with all their hypotheses and the flags
-  of MFront, give the same figures; two more were generated and built
-  again apart, with the same result.
+- These figures are what the compiler reports, and they repeat. The
+  3140 rows measured with the single call match the log of `ptxas -v`,
+  registers and frame. 80 kernels of the first inventory, which solved
+  the columns one at a time, were compiled again and give the same
+  figures. In that inventory, ten laws built again from their
+  published text, with all their hypotheses and the flags of MFront,
+  gave the same figures, and two more, generated and built again
+  apart, did too.
 - **Estimates.** Randomized trees fitted on the measures, checked on a
   quarter of the laws kept out of the fit. `sm_80` from `sm_90`:
   registers exact at the median, 2 away for nine laws in ten. `sm_90`
-  from `sm_120`: 3 registers away at the median, 31 for nine in ten;
-  frame within 16 %. From the generated code alone, for a law that
-  does not compile: 7 registers at the median and 39 for nine in ten
-  with a system; without a system the estimate says little.
+  from `sm_120`: 4 registers away at the median, 26 for nine in ten;
+  frame within 10 %. Fitted on the first inventory, for a law that does
+  not compile, from the generated code alone: 7 registers at the median
+  and 39 for nine in ten with a system; without a system the estimate
+  says little.
+- **What stays estimated.** On `sm_80`, 17 laws. On `sm_90`, 295 laws
+  that solve no column keep the values of the first model, two of them
+  with TDLS too (`C0369` and `C1093`, of size 1). That model can miss
+  the frame of a small law: 14 of them were compiled since, and for 9
+  it gave under 100 bytes where the compiler gives over 800.
 
 ## 8. Compile-time figures for AMD cards
 
@@ -1340,12 +1622,14 @@ ordinary `hipcc -c` of ROCm 10.1.0 (AMD clang 24) with `-O3 -std=c++20
 `gfx90a` (MI200). Registers, spills, scratch memory (the stack of one
 thread) and group memory are read in the notes of the code object; the
 remark `kernel-resource-usage` of the compiler gives the same values.
+Every kernel that solves the columns of the tangent operator solves
+them in one call.
 
 ### 8.1 Coverage
 
 Of the 508 laws: `gfx942`, 457 measured with the default solver and
 458 with TDLS; `gfx942` with a declared workgroup size of 256, 448;
-`gfx90a`, 320 with the default solver and 446 with TDLS. Samples of
+`gfx90a`, 455 with the default solver and 446 with TDLS. Samples of
 46 or 47 laws: a declared size of 64, `float`, TDLS with 256, `gfx90a`
 with 256. A value of the table that was estimated says so in
 `amd_how`.
@@ -1358,56 +1642,71 @@ bytes, code in kB.
 | Size | Laws | vector spills | scratch | code | registers, 256 | scratch, 256 | TDLS: vector spills | scratch | code |
 |---|---|---|---|---|---|---|---|---|---|
 | none | 274 | 0 | 0 | 5 | | | | | |
-| 4-6 | 61 | 67 | 1464 | 41 | 209 | 1240 | 90 | 1640 | 29 |
-| 7 | 221 | 106 | 1808 | 74 | 226 | 1504 | 154 | 2176 | 56 |
-| 8-9 | 62 | 68 | 2484 | 80 | 234 | 2224 | 378 | 3184 | 82 |
-| 10-14 | 38 | 177 | 3516 | 58 | 240 | 3152 | 383 | 4272 | 96 |
-| 15-21 | 64 | 172 | 7528 | 96 | 272 | 6176 | 346 | 8608 | 193 |
-| 24-60 | 11 | 374 | 8392 | 121 | 258 | 7872 | 381 | 9184 | 313 |
+| 4-6 | 61 | 172 | 1536 | 31 | 159 | 1432 | 8 | 1324 | 20 |
+| 7 | 221 | 237 | 1912 | 64 | 173 | 1776 | 24 | 1696 | 46 |
+| 8-9 | 62 | 324 | 2672 | 96 | 234 | 2224 | 120 | 2304 | 69 |
+| 10-14 | 38 | 917 | 3940 | 89 | 256 | 3304 | 363 | 3560 | 103 |
+| 15-21 | 64 | 462 | 8384 | 104 | 311 | 7224 | 1063 | 7936 | 212 |
+| 24-60 | 11 | 810 | 10696 | 115 | 320 | 9632 | 381 | 12016 | 341 |
+
+At sizes 4 to 6 the columns of TDLS rest on 62 laws: `C0710` has only an
+estimate with the default solver.
 
 - **Without a declared workgroup size the registers separate
-  nothing.** 420 of 457 laws stop at 128 vector registers: the
+  nothing.** 380 of 457 laws stop at 128 vector registers: the
   compiler assumes groups of 1024 threads. The spills separate the
-  laws weakly (rank correlation with the size: 0.29), the scratch
-  bytes best (0.74).
+  laws in part (rank correlation with the size: 0.50), the scratch
+  bytes best (0.75).
 - **With a declared size of 256 the registers do separate them**:
-  227 at the median, up to 512, and 409 of 448 laws spill no vector
-  register, against 29. The scratch falls by 17 % only. On the
-  sample, a declared size of 64 needs the same registers and scratch
-  as 256.
-- **Group memory.** In 343 of 457 laws the compiler moves small arrays
+  222 at the median, up to 512, and 411 of 448 laws spill no vector
+  register, against 16. The scratch falls by 9 % only. On the sample,
+  a declared size of 64 needs the same registers and scratch as 256.
+- **Group memory.** In 346 of 457 laws the compiler moves small arrays
   of the stack to the memory of the group, up to 32 bytes for each
   thread of the declared size: 32768 bytes for a group without a
   declared size, 8192 with 256, 2048 with 64. The prototype declares
   none.
-- **TDLS at its defaults.** Without a declared size: more vector
-  spills in 339 laws of 457 (1.4 times at the median) and 16 % more
-  scratch. With 256, on 47 laws: the same scratch and 15 % more
-  registers. The code is 0.75 times as large up to size 7 and 2 to
-  2.6 times larger from size 15.
+- **TDLS at its defaults.** Without a declared size it spills fewer
+  vector registers than the default solver up to size 14, and more in
+  60 laws only of 457, 48 of them from size 15 up; its scratch is 11 %
+  smaller at the median. With 256, on 47 laws: the same registers and
+  13 % less scratch. The code is 0.72 times as large up to size 7 and
+  2.0 times from size 15.
 - **`float`**: half the scratch.
 - **The stack has a limit** of 131056 bytes: `C0440` (size 210) builds
   on neither card.
-- **Against nvcc.** The scratch over the frame of `sm_120`: 1.04 at
+- **Against nvcc.** The scratch over the frame of `sm_120`: 1.03 at
   the median, rank correlation 0.95. The two compilers order the laws
   alike by stack.
-- **`gfx90a` against `gfx942`** (320 laws): same limit of 128
+- **`gfx90a` against `gfx942`** (455 laws): same limit of 128
   registers, same scratch, 1.4 times more code.
 
 ### 8.3 How far to trust them
 
-- The figures are what the compiler reports, and they repeat: 30
-  builds drawn over the settings were made again with equal figures,
-  and one more was generated and built apart with the same result. On
-  five laws the linked library holds the same code object as the
-  `hipcc -c` build.
-- **They belong to a compiler version.** One law has 118 vector spills
-  with clang 24 and 572 with clang 17.
-- **Estimates.** A regression on the generated code and on the figures
-  of `gfx942`, checked on a quarter of the laws kept out of its fit:
-  the scratch of `gfx90a` is within 5 % for nine laws in ten. For a
-  law that the compiler refuses, the estimate gives an order of
-  magnitude, and its vector spills should not be used.
+- The figures are what the compiler reports, and they repeat: 48
+  kernels of the first inventory, which solved the columns one at a
+  time, were compiled again and give the same figures. In that
+  inventory 30 builds drawn over the settings had been made twice with
+  equal figures, and one more generated and built apart with the same
+  result. On five laws the linked library held the same code object
+  as the `hipcc -c` build.
+- **They belong to a compiler version.** One law had 118 vector spills
+  with clang 24 and 572 with clang 17 (columns solved one at a time).
+- **The laws that `hipcc` refuses** are `estimated` in the table. For
+  62 texts with a system the figures were taken again. 40 of them, 22
+  laws and their near copies, hold what the compiler gives for a copy
+  corrected for the card: throws and prints taken out, functions of
+  the law marked for the device. On 48 kernels of 16 laws that compile
+  as published, such a copy gives the same registers, spills and
+  scratch. The 22 others, all of them laws, hold a regression on the
+  generated code: a file is missing, or the text is faulty. The table
+  does not say which of the two a row holds.
+- **The regression**, checked on a quarter of the laws kept out of its
+  fit. For `gfx90a`, from the code and the figures of `gfx942`: the
+  scratch is within 4 % for nine laws in ten. From the code alone, on
+  `gfx942`, the scratch is off by a factor of 1.6 at the median and
+  3.7 for nine in ten, the vector spills by 1.9 and 5.6: an order of
+  magnitude for the first, and the second should not be used.
 
 ## 9. Laws that cannot be measured as published
 
@@ -1440,15 +1739,20 @@ bytes, code in kB.
   cannot run as published (section 5.1). 3 more run only once their
   file is corrected: a misspelt constant (`C0086`, `C1095`), and an
   integration variable that never gets a value (`C0221`), with which
-  two runs of the same states do not iterate alike.
+  two runs of the same states do not iterate alike. Five generator
+  tests of size 1 (`C1180` to `C1183`, `C1185`) read values that their
+  text never sets: with GCC one integration takes about 210 or 1320
+  cycles in one same run, and the table holds the shorter time.
 - **No converging state.** On CPU, 2 laws are written to fail. 19
   others had no converging state with the first loadings and have one
   now: each time a property, an initial variable or an external
-  variable had no meaningful value (section 5.1). On the card, 17
-  laws had none with the first states: 2 are the laws written to
-  fail, the 15 others run now, 2 of them once their constants are in
-  MPa (section 6.1). The states were at fault each time: they did not
-  converge in `double` either.
+  variable had no meaningful value (section 5.1). On the card, 17 laws
+  had none with the first states: 2 are the laws written to fail, the
+  15 others run now, 2 of them once their constants are in MPa (section
+  6.1). The states were at fault on CPU, and for 13 of the 17 laws of
+  the card, which did not converge in `double` either. The 2 laws now
+  in MPa (`C0210`, `C0213`) converge in `double`: a constant of their
+  source is zero in `float`.
 - **`float`.** 51 of the laws measured on the card hold constants
   that are zero in `float`, with no message. In 4 others the third
   power of a stress in Pa overflows a `float` near the yield stress
@@ -1459,11 +1763,11 @@ bytes, code in kB.
   `C1010`, when the compiler fuses multiplications and additions,
   only the elastic states converge in `float` (one iteration at every
   amplitude); without the fusion its plastic states converge, in 17
-  iterations. About 20 others mix
-  `double` literals with the numerical type and do not compile in
-  `float` as written. 178 of the laws timed on the card compute more
-  than 20 operations in `double` in their `float` kernel, most often
-  because of a literal without a suffix (section 6.5).
+  iterations. About 20 others mix `double` literals with the numerical
+  type and do not compile in `float` as written. 178 of the laws timed
+  on the card compute more than 20 operations in `double` in their
+  `float` kernel, most often because of a literal without a suffix
+  (section 6.5).
 
 ## 10. Accuracy of the solvers on the systems of the laws
 
@@ -1482,9 +1786,52 @@ error of each solve was computed.
   value (`1e-10` in `double`).
 - For `C0566`, TDLS at its defaults declares 11 systems of 642
   singular; the default solver and the single tile declare none.
-- In the timed runs neither solver is the safer: on 293 synthetic
-  loadings, TDLS alone fails to converge on one point of 5 laws, the
-  default solver alone on one point of 4.
+- **In the timed runs, points of 7 laws do not converge with TDLS at
+  its defaults and GCC**, while all converge with the default solver.
+  On the 526 rows timed with the single call: 3 points of 80 for
+  `C0566`, 2 of 79 for `C1105`, 1 for `C0136`, `C0824`,
+  `C0893`, `C0894` and `C1094`. The default solver loses more points
+  than TDLS on no row. With Clang TDLS loses more points on 5 laws
+  (`C0566`, `C0824`, `C1094`, `C1105`, `C1203`), and the default solver
+  on `C1101` and on the near copies `C0312` and `C1102`, by 1 or 2
+  points each time.
+- **That count is not neutral.** The points of a loading are the
+  states that the default solver built with GCC reaches when it marches
+  the loading by itself. It loses none by construction.
+- **Of the 10 points lost with GCC, 3 are a weakness of TDLS at its
+  defaults, all of `C0566`. The 7 others are rounding.** Each point was
+  run 200 times, the gradients of its step moved in their tenth digit.
+  The 3 points of `C0566` converge 30, 149 and 23 times with TDLS at
+  its defaults, against 176, 193 and 200 with the default solver and
+  189, 193 and 200 with a single tile. On the 7 others no solver is
+  steadily ahead:
+  `C1105` converges 192 to 197 times with each, `C0824` 184 to 193,
+  `C0893` and `C0894` once at most, `C1094` 58 times with the default
+  solver and 104 with TDLS. `C0136` converges 141 times with the
+  default solver and never with TDLS under GCC, 2 times and never
+  under Clang.
+- **The cause on `C0566`.** The first Newton step overshoots. The
+  matrix, of size 30, then has 4 rows near `1e20` among rows near 1.
+  TDLS keeps a pivot of 1 found in its tile above `3e20` further down
+  the column. With the whole column searched
+  (`.oot_pivot_threshold = 1e300, .oot_first_acceptable = false`), TDLS
+  does as the default solver on the three points: 194, 190 and 200
+  times of 200. Neither `relative_pivot_threshold` (0.01, 0.5 and 1
+  tried), nor an `oot_pivot_threshold` up to 1, nor a tile up to 12
+  repairs it.
+- **Each solver marching by itself**, steps reached of 640 on the 8
+  laws named above, GCC then Clang: the default solver 551 and 545,
+  TDLS at its defaults 502 and 472, TDLS with the whole column searched
+  542 and 557. `C0566` alone: 80, 41 and 80 steps of 80 with both
+  compilers.
+- **On the card**, in `float`, on the 70787 states where the default
+  solver converges, TDLS at its defaults fails on 197 and TDLS with the
+  whole column searched on 124. This count is not neutral either: the
+  default solver is at 0 by construction.
+- **The price of the whole column**, with the settings above and tiles
+  of 4, on the whole integration: 3 to 15 % on CPU by size class, and
+  on the card 1 to 4 % with equal states in a block, 4 to 18 % with a
+  state per thread. Issue 39 of TDLS proposes a knob for this search.
 - What these systems look like (scaling, structure, conditioning) was
   not described law by law.
 
@@ -1507,13 +1854,16 @@ error of each solve was computed.
 - **The list.** The recount of section 1.
 - **The times.** The tables of sections 5 to 8 were recomputed from
   the rows of the table. 52 rows drawn at random were compared with
-  the raw records of the runs. A sample was timed again on the quiet
-  machine (sections 5.4 and 6.4). 26 laws on CPU and 16 on the card were
-  timed a second time, apart and without sight of the table (same
-  sections).
-  The sections added last (5.5 to 5.8, 6.6, 6.7) were read in three
-  rounds by readers who had the tables and not the checks: they
-  recomputed each figure, and what differed was corrected.
+  the raw records of the runs. The first form of the code was timed
+  again beside the single call, on CPU and on the card (sections 5.4
+  and 6.4). 26 laws on CPU and 16 on the card were timed a second
+  time, apart and without sight of the table (same sections), before
+  the single call. The sections added last (5.5 to 5.8, 6.6, 6.7) were
+  read three times by readers who had the tables and not the checks:
+  they recomputed each figure, and what differed was corrected. After
+  the single call six more readings were made apart, with the raw
+  records: most tables were recomputed, and what differed was
+  corrected.
 - **The regime of the loadings.** On CPU, the loadings of the laws
   that iterate little were examined point by point, and 35 laws were
   timed again on a loading that leaves their elastic regime (section
@@ -1543,8 +1893,10 @@ error of each solve was computed.
   section 6.5 were compared with the instructions recorded for each
   kernel, and with a count made apart on other builds of 117 laws:
   equal. The 864 rows of the times with and without `double` were
-  compared with the raw records of the runs, and the time of the law
-  in these runs with the time of its row (section 6.5).
+  compared with the raw records of the runs. Both checks were made on
+  the first form of the code. With the single call the kernels were
+  counted again, 3 laws change, and the time of the law beside its
+  copy was compared with the time of its row (section 6.5).
 - **Rows timed with the display on.** The comparison above showed
   them. The 76 times taken again were compared with the raw records
   of the runs, and their states, iterations and registers with those
@@ -1572,35 +1924,78 @@ error of each solve was computed.
   counted with both solvers at the same points; the default solver
   gave its count again, to the operation. For one of them (`C1094`)
   TDLS does not converge at these points: its solve keeps the count of
-  the first campaign.
+  the first campaign. With the single call 525 of the 526 rows were
+  counted again (`C0440` is too long), at the points of the count that
+  the table held, and the table holds the new counts. For `C0534` that
+  count was on an earlier state: the new one is on the state of the
+  times. One solve counts as before. The systems of the tangent
+  operator move by more than 1 % on one row with the default solver
+  and on 69 with TDLS.
 - **The sample outside 3D.** Its card rows were compared with the raw
   records, and its 3D rows with the table (sections 5.8 and 6.7).
-- **The tangent operator in one call.** The figures of section 5.5
-  were recomputed from the rows of the sample. Its rows for the two
-  solvers at their defaults were compared with the raw passes: the 48
-  card rows of the published kernels, solved column by column, are
-  inside the range of their passes, and the 112 CPU rows are the raw
-  cycles over one fixed factor.
+- **The tangent operator in one call.** The code that was timed was
+  compared with the one that the MFront of `master` writes (section 4):
+  11 068 functions for the CPU and 2320 for the card, none different.
+  The comparison was made again, by other programs, on 60 laws of the
+  CPU and 6 of the card drawn at random. Around these functions
+  `master` differs a little: it leaves the stiffness and the pivots of
+  TDLS without a first value, and has other error branches. On 15 laws
+  of the card the first gives 0.98 to 1.00 times the time; on CPU it
+  was not timed. The results of the two forms were compared. On CPU,
+  Clang gives the same bits on the 526 rows with both solvers. GCC
+  rounds otherwise: the largest relative gap is `3e-13` with the
+  default solver, and `1e-12` with TDLS on 519 rows. On 4 of the 7
+  others TDLS takes another number of iterations on one or two points:
+  `C0300` (17 to 23 and 70 to 38, a gap of `4e-4`), `C0081` (2 to 1 and
+  1 to 2, `2e-5`), `C1101` and its near copy `C1102` (32 to 36,
+  `9e-8`). On the 3 last (`C0528`, `C0336`, `C0078`) the iterations are
+  the same and the gap is `1.1e-10` or less. These gaps are those of
+  the points where both forms converge: with GCC and TDLS `C0566` loses
+  one point more with the single call and `C1094` one fewer. On the
+  card, 502 of 529 rows give the same bits, 26 differ by rounding, and
+  `C0221` does not repeat itself (section 9). In `float` the rounding
+  of a few states is large, for the laws as published: a relative gap
+  of 0.23 at most for `C0582` and `C0515`, 0.10 for `C0469`, 0.08 for
+  `C0552` and 0.03 for the near copy `C0489`, under `4e-3` for the 21
+  others. It sits in the tangent operator, or in a state variable for
+  `C0515`; the stresses stay within `7e-4`, but for `C0489` (`1.1e-2`).
+  For the first three the two solvers are as far apart from each other.
+  The 161 copies without `double` that were timed in both forms
+  (section 6.5) were compared too: 154 give the same bits. Three of the
+  7 others are copies of laws whose bits do not change: that of `C0512`
+  has the largest gap, 0.81 in the tangent operator and 0.33 in a state
+  variable with the default solver, on states where its two solvers are
+  0.50 to 1.6 apart; those of `C0300` and `C0335` stay under `1e-5`.
+  Built without fused multiply-add, the pairs tried again are equal bit
+  for bit: 146 on CPU, the 30 worst included, the 26 of the card and
+  the 7 copies. The times and the gains of the card were recomputed
+  from the raw records on the 514 rows, and the 2556 totals of the CPU
+  on the 701 rows timed: each is the smallest pass. The old form is not
+  in the table: the figures of section 5.5 that compare the two forms
+  come from the records of the same runs.
 - **The tangent operator on CPU.** The clock and the operation count
   mark the tangent operator by one call of the generated code. The
   `ImplicitFiniteStrain` language generates another one: the systems
   of its tangent operator had been counted with the other systems,
   for 31 rows. The table gives them as tangent systems; these laws
   solve no other system.
-- **The architecture flag.** The 528 rows of the sample (the 43 laws,
-  and `C0459`, added by hand and kept out of the medians) were
-  compared with the raw passes, and its `x86-64-v3` rows with the
-  table (section 5.7).
+- **The architecture flag.** The 528 rows of the first sample (the 43
+  laws, and `C0459`, added by hand and kept out of the medians) were
+  compared with the raw passes. The rows of the 40 laws timed again
+  were compared with the table at `x86-64-v3` (section 5.7).
 - **The systems left out on the card.** Two measures were made
   apart, from the same brief. Every row of both (380 and 374) was
   recomputed from the raw records: share, time of the plain kernel,
-  display in power save before and after. Their plain times are at
-  1.00 to 1.01 times those of the table at the median. On the 31 laws
-  that both timed on the same kernel the shares agree within 5 points
-  for 23 and 25 laws (section 6.6). About three hours after its
+  display in power save before and after. About three hours after its
   start, one of the two saw the method and the medians of the other.
   Its method was older; it timed a part of its laws again after that,
-  for a defect that its own tests had found.
+  for a defect that its own tests had found. Both were run again with
+  the single call. The 356 shares of the first were recomputed from
+  its raw times, and with both the kernel without its systems goes
+  through the same iterations as the one that solves them. On the 31
+  laws that both timed on the same kernel the shares agree within 5
+  points for 19 laws with the default solver and 23 with TDLS (section
+  6.6).
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
 ## 12. Limits
@@ -1611,10 +2006,22 @@ error of each solve was computed.
   `mfront --obuild`: section 5.7 gives the difference on a sample.
 - The times rest on the prototype of the interface `generic-parallel`,
   not on a release of TFEL.
-- Every time solves the columns of the tangent operator one at a
-  time, as the prototype does. TFEL `master` solves them in one call:
-  on 14 laws the gain of TDLS at its defaults with GCC then falls
-  from 1.44 to 1.19 (section 5.5). The table was not timed again.
+- The code around the tangent operator is that of the prototype, not
+  that of TFEL `master`. Only the call that solves the columns is that
+  of `master` (sections 4 and 11).
+- **What was not taken again with the single call**, and still solves
+  the columns of the tangent operator one at a time:
+  - on CPU, the settings of TDLS and `-O2`, for their gains on the
+    whole (section 5.3); the comparison of the loadings (5.4); the
+    arithmetic intensity and the samples behind its classes (5.6); the
+    test of `-mtune` (5.7);
+  - on the card, a single tile from size 18 up (6.3); the comparison
+    of the first and new states, the states in error and the matrices
+    with NaN (6.4); the elastic states of `C0689` (6.5); the two tests
+    on the cause of the moves of the rest (6.6);
+  - the second measures of sections 5.4 and 6.4, which compare with
+    the table as it was;
+  - at compile time, the figure of clang 17 (8.3).
 - No time on an AMD card, nor on an NVIDIA card other than the RTX
   5080: for them the inventory gives what the compiler needs, which is
   not a time.
@@ -1625,8 +2032,8 @@ error of each solve was computed.
   On CPU the regime was examined for the laws that iterate little and
   for a sample of the others (section 5.4): `cpu_regime` says which.
   On the card likewise (section 6.4, `gpu_regime`): the 271 laws that
-  were not examined all run above 2.05 iterations, and 1 law in 15 of
-  a sample of them had stayed elastic.
+  were not examined all run above 2.05 iterations but one, and 1 law
+  in 15 of a sample of them had stayed elastic.
 - On the card the new states of 8 laws leave the elastic regime on
   56 to 73 % of the states only, and 20 laws have a property, an
   initial value or a time step set by hand (`gpu_loading_detail`).
@@ -1648,17 +2055,19 @@ error of each solve was computed.
   of the second campaign were looked at.
 - On the card, below size 9, the counters and the samples say where
   the threads are, not what goes away with the systems: section 6.6
-  measures the second, within 5 points at the median. From size 9 up
-  that measure reads low, and neither is what a solver can gain. Its
-  tangent operator is the one solved column by column, and the
+  measures the second, within 4 points at the median. From size 9 up
+  that measure reads low, and neither is what a solver can gain. The
   cause of the moves of the rest of the kernel is not established.
 - On the card the `float` kernel of 178 laws computes a part in
   `double`, which this card runs slowly: their share is too low as
   timed. Section 6.5 gives it without these operations for 168 laws.
-- The settings of TDLS were tried on samples of 17 to 29 laws, one
+- On the card the share of the 20 laws in logarithmic strain leaves out
+  one 6x6 inverse, which the share on CPU holds (section 6).
+- The settings of TDLS were tried on samples of 17 to 28 laws, one
   knob at a time, then a few together. They are not a tuning.
 - Of the 384 laws of size 1 to 3 or without a system, 77 were timed on
-  CPU, with the default solver, and none on the card.
+  CPU with the default solver, 3 of them with TDLS too (`C0369`,
+  `C0913`, `C1093`), and none on the card.
 - Nested behaviours and the inverses written in a law keep the default
   solver in the TDLS variant.
 - 3D, but for a sample of 23 laws in plane strain, axisymmetry and
@@ -1669,8 +2078,8 @@ error of each solve was computed.
   machines; the samples of section 5.6 support their order, not their
   boundaries.
 - Not done: the MTest points replayed on the card, the second tier of
-  near copies on the card, most of `sm_80`, 137 laws on `gfx90a` with
-  the default solver.
+  near copies on the card, `sm_80` with TDLS, and the `sm_90` figures
+  of 295 laws that solve no column, which stay estimated.
 
 ## 13. The table
 
@@ -1704,10 +2113,13 @@ near copies carry their own figures when they were measured.
   `cpu_<c>_tdls_tangent_solve`, `cpu_<c>_tdls_share`,
   `cpu_<c>_tdls_share_at_3`, `cpu_<c>_tdls_tangent_part`,
   `cpu_<c>_tdls_gain_solve`, `cpu_<c>_tdls_gain` (the whole
-  integration, at equal K). `cpu_status`. A share and a tangent part
-  are taken at the K of their own row. `cpu_iterations` is the K of
-  the default solver with GCC, or with Clang where GCC has no row; K
-  can differ from one solver or compiler to the other.
+  integration, at equal K). `cpu_status` (with `tangent operator
+  solved in one call` on the 526 rows timed again for it, the columns
+  `flops_*` included, and `timed again, code unchanged` on the 175
+  others). A share and a tangent part are taken at the K of their own
+  row. `cpu_iterations` is the K of the default solver with GCC, or
+  with Clang where GCC has no row; K can differ from one solver or
+  compiler to the other.
 - **Operations** (section 5). `flops_iterations` (the systems solved
   in the Newton loop at the point counted: 0 for `C0357` and `C0360`,
   which iterate without one), `flops_fixed`, `flops_residual` (one
@@ -1721,8 +2133,9 @@ near copies carry their own figures when they were measured.
   Two timed laws of the 508 have no count (`C0017` and `C0440`, of
   sizes 60 and 210).
 - **Arithmetic intensity** (section 5.6), default solver, GCC,
-  `double`. `intensity_operations` (one integration: the mean of the
-  loading, the points of `flops_total` or the parts, as
+  `double`, counted with the columns of the tangent operator solved
+  one at a time. `intensity_operations` (one integration: the mean of
+  the loading, the points of `flops_total` or the parts, as
   `intensity_how` says), `intensity_operations_at_3` (a point of three
   iterations, from the parts; taken from the second count where it has
   one, so the two columns do not always rest on the same points),
@@ -1730,48 +2143,55 @@ near copies carry their own figures when they were measured.
   `intensity_at_3` (operations per byte), `intensity_class` and
   `intensity_class_at_3` (`low`, `medium`, `high`), `intensity_how`.
 - **RTX 5080** (section 6), `float`. `gpu_iterations`,
-  `gpu_converged_fraction`, `gpu_ns` (one integration, default
-  solver), `gpu_share` (counters, at the K of the loading, in %),
-  `gpu_share_at_3`, `gpu_share_second_method`, `gpu_tdls_ns`,
-  `gpu_tdls_iterations`, `gpu_tdls_share`, `gpu_tdls_gain`,
-  `gpu_registers`, `gpu_frame_bytes`, `gpu_tdls_registers`,
-  `gpu_tdls_frame_bytes`, `gpu_loading_detail` (the states and where
-  the properties come from), `gpu_regime` and `gpu_regime_states` (as
-  `cpu_regime`, in % of the states), `gpu_double_operations`
-  (additions, multiplications and fused operations in `double` in the
-  kernel with the default solver), `gpu_double_time_ratio` and
-  `gpu_tdls_double_time_ratio` (time of the law over that of a copy
-  without `double`, in one run), `gpu_share_with_double`,
-  `gpu_share_without_double`, `gpu_tdls_share_with_double`,
-  `gpu_tdls_share_without_double`, `gpu_tdls_gain_with_double`,
-  `gpu_tdls_gain_without_double` (the law and its copy in that run;
-  section 6.5), `gpu_status` (with any change made to the law or to
-  its states, the states left out of that run, a first time taken
-  with the display on).
+  `gpu_converged_fraction`, `gpu_ns` (one integration, default solver),
+  `gpu_share` (counters, at the K of the loading, in %; the counters
+  and the second method leave out the inverse of the logarithmic
+  strain: section 6), `gpu_share_at_3`, `gpu_share_second_method`,
+  `gpu_tdls_ns`, `gpu_tdls_iterations`, `gpu_tdls_share`,
+  `gpu_tdls_gain`, `gpu_registers`, `gpu_frame_bytes`,
+  `gpu_tdls_registers`, `gpu_tdls_frame_bytes`, `gpu_loading_detail`
+  (the states and where the properties come from), `gpu_regime` and
+  `gpu_regime_states` (as `cpu_regime`, in % of the states),
+  `gpu_double_operations` (additions, multiplications and fused
+  operations in `double` in the kernel with the default solver),
+  `gpu_double_time_ratio` and `gpu_tdls_double_time_ratio` (time of the
+  law over that of a copy without `double`, in one run),
+  `gpu_share_with_double`, `gpu_share_without_double`,
+  `gpu_tdls_share_with_double`, `gpu_tdls_share_without_double`,
+  `gpu_tdls_gain_with_double`, `gpu_tdls_gain_without_double` (the law
+  and its copy in that run; section 6.5), `gpu_status` (with any change
+  made to the law or to its states, the states left out of that run, a
+  first time taken with the display on, and `tangent operator solved in
+  one call` on the 514 rows timed again for it).
 - **RTX 5080, the systems left out** (section 6.6), `float`. For the
   default solver: `gpu_left_out_ns` (the plain kernel in that run, or
   its copy that solves its systems where `gpu_left_out_how` says so),
-  `gpu_left_out_share` (time that goes away when every system is left
-  out, in %), `gpu_left_out_share_at_3` (the same at three iterations,
-  an estimate; `unknown` for 76 laws), `gpu_left_out_newton_solve_ns`
-  (one Newton solve), `gpu_left_out_tangent_ns` (the systems of the
-  tangent operator, solved column by column; a difference of two close
-  times, negative for 38 laws), `gpu_left_out_tangent_part` (their
-  part of the time that goes away, in %), `gpu_left_out_error` (in
-  points; first measure: the largest distance between its readings of
-  the share; second measure: half the distance between its two
-  readings, plus 4 points up to size 9 and 10 beyond),
-  `gpu_sampled_share` (second measure only: samples of the profiler
-  that fall in the systems, in %). With TDLS at its defaults, without
-  a share at three iterations: `gpu_tdls_left_out_ns`,
-  `gpu_tdls_left_out_share`, `gpu_tdls_left_out_newton_solve_ns`,
-  `gpu_tdls_left_out_tangent_ns`, `gpu_tdls_left_out_tangent_part`,
-  `gpu_tdls_left_out_error`, `gpu_tdls_sampled_share`.
-  `gpu_left_out_how`: the kernel that was timed, the measure that the
-  row comes from (the first where a law has both and the first ran on
-  10 states or more), then the two shares of the second, and the K and
-  the states of the run where its K is more than 5 % away from
-  `gpu_iterations`.
+  `gpu_left_out_share` (time that goes away when the systems are left
+  out, in %; on the 26 laws named in section 6.6 one system stays in),
+  `gpu_left_out_share_at_3` (the same at three iterations, an estimate;
+  `unknown` for 76 laws), `gpu_left_out_newton_solve_ns` (one Newton
+  solve), `gpu_left_out_tangent_ns` (the systems of the tangent
+  operator, solved in one call; a difference of two close times,
+  negative for 20 laws; on 8 laws a third part of the systems has no
+  column, section 6.6), `gpu_left_out_tangent_part` (their part of the
+  time that goes away, in %), `gpu_left_out_error` (in points; first
+  measure: the largest distance between its readings of the share;
+  second measure: half the distance between its two readings, plus 4
+  points up to size 9 and 10 beyond), `gpu_sampled_share` (second
+  measure only: samples of the profiler that fall in the systems,
+  in %). With TDLS at its defaults, without a share at three
+  iterations: `gpu_tdls_left_out_ns`, `gpu_tdls_left_out_share`,
+  `gpu_tdls_left_out_newton_solve_ns`, `gpu_tdls_left_out_tangent_ns`,
+  `gpu_tdls_left_out_tangent_part`, `gpu_tdls_left_out_error`,
+  `gpu_tdls_sampled_share`. `gpu_left_out_how`: the kernel that was
+  timed, the measure that the row comes from (the first where a law has
+  both and the first ran on 10 states or more), then the two shares of
+  the second, and the K and the states of the run where its K is more
+  than 5 % away from `gpu_iterations`. On 26 rows it ends with the
+  system that stays in the copy, hence in the rest: `the copy keeps the
+  6x6 inverse of the interface` (18 laws in logarithmic strain) or `the
+  copy keeps the other system of the law` (8 laws of the first measure:
+  the inverse that their text writes, or the factorization of `C1003`).
 - **NVIDIA, compiled only** (section 7), `double`, no launch bound.
   For `sm120`, `sm90` and `sm80`: `<card>_registers`,
   `<card>_frame_bytes`, `<card>_code_bytes`; with TDLS for `sm120` and
@@ -1787,6 +2207,15 @@ near copies carry their own figures when they were measured.
   `gfx942_size256_vector_spills`, `gfx942_size256_scalar_spills`,
   `gfx942_size256_scratch_bytes`, `gfx942_size256_group_bytes`.
   `amd_how`, `amd_status`.
+
+A share can fall outside 0 to 100, because it compares two separate
+times: `gpu_share_second_method` passes 100 on 9 laws of sizes 13 to
+20 whose systems take most of the time (130 at most),
+`cpu_<c>_share_second_method` on `C0440`, and
+`gpu_tdls_left_out_tangent_part` on `C0505`. The shares left out, at
+the K of the loading or at three iterations, are negative on a few
+laws of sizes 6 and 7 where the systems weigh little (-6.7 at worst),
+and a tangent part is negative where its tangent time is.
 
 The rows of the samples (settings of TDLS, launch bounds, blocks,
 `-O2`, `float` on AMD) are not in the table: sections 5.3, 6.3, 7.3
