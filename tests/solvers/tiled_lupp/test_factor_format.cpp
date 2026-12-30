@@ -9,13 +9,13 @@
 ///
 /// The suite pairs the configurations of a grid: tiles of one row, tiles
 /// that leave a partial last tile, a single tile, both schedules, both row
-/// interchanges, both layouts, the pivot thresholds, the pass width and the
-/// code generation knobs, on both solvers. One factorizes, the other
-/// substitutes. Every pair that tdls::same_factor_format accepts solves
-/// the system of the layout that substitutes, within the tolerance of the
-/// oracle. The solution keeps its bits as long as the tile size and the
-/// layout that substitute are the same, whatever the solver and the other
-/// knobs.
+/// interchanges, both layouts, the pivot search, the pivot thresholds, the
+/// pass width and the code generation knobs, on both solvers. One
+/// factorizes, the other substitutes. Every pair that
+/// tdls::same_factor_format accepts solves the system of the layout that
+/// substitutes, within the tolerance of the oracle. The solution keeps its
+/// bits as long as the tile size and the layout that substitute are the
+/// same, whatever the solver and the other knobs.
 ///
 /// The same pairs run the two halves of solve_inplace,
 /// factorize_forward_inplace then backward_inplace_multirhs, when they
@@ -24,6 +24,9 @@
 /// factorize then forward_inplace_multirhs. The two halves give the bits of
 /// solve_inplace when they have the same tile size. On a refused matrix
 /// the first half leaves what solve_inplace leaves.
+///
+/// Configurations that differ by pivot_search alone can choose other
+/// pivots. They read the factors of each other, bit for bit.
 
 #include <algorithm>
 #include <array>
@@ -42,6 +45,7 @@ namespace {
 
 using tdls::CodegenPolicy;
 using tdls::MatrixLayout;
+using tdls::PivotSearchPolicy;
 using tdls::RowInterchange;
 using tdls::Schedule;
 
@@ -50,9 +54,10 @@ using Config = tdls::TiledLUppConfig<double>;
 constexpr Config logical{};
 constexpr Config logical_other_knobs{.tile_size                = 7,
                                      .schedule                 = Schedule::LeftLooking,
+                                     .pivot_search             = PivotSearchPolicy::InTile,
                                      .oot_pivot_threshold      = 1e-3,
                                      .oot_first_acceptable     = false,
-                                     .relative_pivot_threshold = 1.0,
+                                     .relative_pivot_threshold = 0.1,
                                      .singular_floor           = 1e-200,
                                      .pass_width               = 2,
                                      .unroll_loops             = CodegenPolicy::Forbidden,
@@ -145,21 +150,27 @@ constexpr Participant<T> run_time_dimension() {
 /// row interchanges, two layouts.
 constexpr int grid_size = 5 * 2 * 2 * 2;
 
-/// \brief Configuration i of the grid. The thresholds, the pass width and
-/// the code generation knobs rotate along it.
+/// \brief Configuration i of the grid. The pivot search, the thresholds, the
+/// pass width and the code generation knobs rotate along it. Every tile size
+/// meets the three searches under each schedule, each row interchange and
+/// each layout.
 /// \tparam T scalar type
 /// \tparam N dimension
 /// \param[in] i index, below grid_size
 /// \return the configuration
 template<typename T, int N>
 constexpr tdls::TiledLUppConfig<T> grid_config(const int i) {
-    constexpr int tiles[]              = {1, 3, 4, N, N + 5};
-    constexpr CodegenPolicy policies[] = {CodegenPolicy::Forced, CodegenPolicy::CompilerChoice,
-                                          CodegenPolicy::Forbidden};
+    constexpr int tiles[]                  = {1, 3, 4, N, N + 5};
+    constexpr PivotSearchPolicy searches[] = {PivotSearchPolicy::InTile,
+                                              PivotSearchPolicy::InColumnDeferred,
+                                              PivotSearchPolicy::InColumnImmediate};
+    constexpr CodegenPolicy policies[]     = {CodegenPolicy::Forced, CodegenPolicy::CompilerChoice,
+                                              CodegenPolicy::Forbidden};
     tdls::TiledLUppConfig<T> config;
     config.tile_size       = tiles[i % 5];
     config.schedule        = (i / 5) % 2 == 0 ? Schedule::RightLooking : Schedule::LeftLooking;
     config.row_interchange = (i / 10) % 2 == 0 ? RowInterchange::Logical : RowInterchange::Physical;
+    config.pivot_search    = searches[(i + i / 10) % 3];
     if (i % 7 >= 4) config.oot_pivot_threshold = T(1e-2);
     if (i % 6 >= 3) config.singular_floor = T(1e-20);
     config.oot_first_acceptable     = i % 4 < 2;
@@ -310,6 +321,67 @@ void refused_case(const std::uint64_t seed) {
     }
 }
 
+/// \brief Configurations that differ by pivot_search alone, on both
+/// solvers. One factorizes, each of them substitutes and runs the second
+/// half: the bits of the one that factorized.
+/// \tparam N      dimension
+/// \tparam config configuration, whose pivot_search is replaced
+/// \param[in] seed generator seed
+template<int N, Config config>
+void searches_case(const std::uint64_t seed) {
+    constexpr auto with = [](const PivotSearchPolicy search) {
+        auto c         = config;
+        c.pivot_search = search;
+        return c;
+    };
+    constexpr auto in_tile   = with(PivotSearchPolicy::InTile);
+    constexpr auto deferred  = with(PivotSearchPolicy::InColumnDeferred);
+    constexpr auto immediate = with(PivotSearchPolicy::InColumnImmediate);
+    static_assert(tdls::same_factor_format(in_tile, deferred));
+    static_assert(tdls::same_factor_format(in_tile, immediate));
+    static_assert(tdls::same_factor_format(deferred, immediate));
+    static constexpr std::array<Participant<double>, 6> everyone{
+        compile_time_dimension<double, N, in_tile>(),
+        compile_time_dimension<double, N, deferred>(),
+        compile_time_dimension<double, N, immediate>(),
+        run_time_dimension<double, N, in_tile>(),
+        run_time_dimension<double, N, deferred>(),
+        run_time_dimension<double, N, immediate>()};
+    constexpr int count = 50;
+    const auto batch    = tdls_tests::make_batch<double>(N, count, seed, 0.5);
+    int other_pivots    = 0;
+    for (int s = 0; s < count; ++s) {
+        const double* const A0 = batch.matrix(s);
+        const double* const b  = batch.rhs(s);
+        int piv_in_tile[N];
+        for (const auto& writer : everyone) {
+            double A[N * N], A_half[N * N], own[N], y[N];
+            int piv[N], piv_half[N], oot = -1;
+            std::copy_n(A0, N * N, A);
+            std::copy_n(A0, N * N, A_half);
+            std::copy_n(b, N, own);
+            std::copy_n(b, N, y);
+            TDLS_CHECK(writer.factorize(A, piv, oot));
+            TDLS_CHECK(writer.first_half(A_half, piv_half, y, oot));
+            writer.substitute_inplace(A, piv, own);
+            TDLS_CHECK_LE(tdls_tests::backward_error(A0, own, b, N), 1e-9);
+            if (&writer == &everyone[0]) std::copy_n(piv, N, piv_in_tile);
+            other_pivots += !std::equal(piv, piv + N, piv_in_tile);
+            for (const auto& reader : everyone) {
+                double x[N];
+                std::copy_n(b, N, x);
+                reader.substitute_inplace(A, piv, x);
+                TDLS_CHECK_BITWISE(x, own, static_cast<std::size_t>(N));
+                std::copy_n(y, N, x);
+                reader.second_half(A_half, piv_half, x);
+                TDLS_CHECK_BITWISE(x, own, static_cast<std::size_t>(N));
+            }
+        }
+    }
+    // Floor: the search changes the pivots, hence the factors that are shared.
+    TDLS_CHECK(other_pivots >= count);
+}
+
 } // namespace
 
 TDLS_TEST_CASE("tiledlupp/factor-format/double/N=7/default") {
@@ -326,6 +398,12 @@ TDLS_TEST_CASE("tiledlupp/factor-format/double/N=7/refused") {
 }
 TDLS_TEST_CASE("tiledlupp/factor-format/float/N=6/refused") {
     refused_case<float, 6>(220500);
+}
+TDLS_TEST_CASE("tiledlupp/factor-format/double/N=8/pivot-search-alone") {
+    searches_case<8, Config{.tile_size = 3}>(220600);
+    searches_case<8, Config{.tile_size       = 3,
+                            .schedule        = Schedule::LeftLooking,
+                            .row_interchange = RowInterchange::Physical}>(220700);
 }
 
 TDLS_TEST_MAIN

@@ -9,9 +9,9 @@
 ///
 /// This translation unit must NOT compile. ctest builds it on purpose
 /// and passes only when the compiler emits the threshold-ordering
-/// contract diagnostic of the TiledLUpp solvers (the floor only guards
-/// the out-of-tile recovery path, so it would be unreachable above the
-/// threshold).
+/// contract diagnostic of the TiledLUpp solvers (InTile accepts any pivot
+/// of the tile that reaches the threshold, so a floor above it would not
+/// hold).
 
 #include <tdls/tdls.hpp>
 

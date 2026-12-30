@@ -9,6 +9,7 @@ foreach(snippet
         config_scalar_tiles
         config_schedules
         config_thresholds
+        config_pivot_search
         config_first_acceptable
         config_pivot_threshold
         config_unroll

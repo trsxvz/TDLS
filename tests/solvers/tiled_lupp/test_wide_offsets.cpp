@@ -16,7 +16,8 @@
 /// arrays. A 32-bit product would wrap these offsets around onto other
 /// elements. Both solvers, both layouts, both row interchanges: under the
 /// physical ones, the two rows of an interchange are exchanged at these
-/// offsets.
+/// offsets. The three values of pivot_search: InColumnImmediate also
+/// eliminates the rows under a tile at these offsets.
 
 #include <cstdint>
 #include <cstdio>
@@ -71,15 +72,17 @@ struct Arenas {
     }
 };
 
-/// \brief Configuration of a cell. Under the physical row interchanges, an
-/// out-of-tile threshold above the small entries of the matrix sends the
-/// searches below the tiles, to the large ones.
+/// \brief Configuration of a cell. Under the physical row interchanges, the
+/// out-of-tile threshold is above the small entries of the matrix: InTile
+/// then searches below the tiles, to the large ones.
 /// \tparam Layout      matrix layout
 /// \tparam Interchange row interchanges
+/// \tparam Search      pivot_search
 /// \return the configuration
-template<tdls::MatrixLayout Layout, tdls::RowInterchange Interchange>
+template<tdls::MatrixLayout Layout, tdls::RowInterchange Interchange,
+         tdls::PivotSearchPolicy Search>
 constexpr tdls::TiledLUppConfig<double> cell_config() {
-    tdls::TiledLUppConfig<double> config{.tile_size = 2, .layout = Layout};
+    tdls::TiledLUppConfig<double> config{.tile_size = 2, .pivot_search = Search, .layout = Layout};
     if (Interchange == tdls::RowInterchange::Physical) {
         config.row_interchange     = Interchange;
         config.oot_pivot_threshold = 2.0;
@@ -107,11 +110,14 @@ T& at(const tdls_tests::HugeArena<T>& arena, const int e, const int stride) {
 /// against the contiguous runs.
 /// \tparam Layout      matrix layout
 /// \tparam Interchange row interchanges
+/// \tparam Search      pivot_search
 template<tdls::MatrixLayout Layout,
-         tdls::RowInterchange Interchange = tdls::RowInterchange::Logical>
+         tdls::RowInterchange Interchange = tdls::RowInterchange::Logical,
+         tdls::PivotSearchPolicy Search   = tdls::PivotSearchPolicy::InColumnDeferred>
 void static_case() {
     constexpr bool physical = Interchange == tdls::RowInterchange::Physical;
-    using Solver = tdls::TiledLUppSolverStatic<double, N, cell_config<Layout, Interchange>()>;
+    using Solver =
+        tdls::TiledLUppSolverStatic<double, N, cell_config<Layout, Interchange, Search>()>;
     Arenas arenas;
     if (!arenas.ready()) {
         std::printf("       not run: no lazily backed arena on this system\n");
@@ -164,11 +170,13 @@ void static_case() {
 /// \brief Runtime solver: the same cell as static_case.
 /// \tparam Layout      matrix layout
 /// \tparam Interchange row interchanges
+/// \tparam Search      pivot_search
 template<tdls::MatrixLayout Layout,
-         tdls::RowInterchange Interchange = tdls::RowInterchange::Logical>
+         tdls::RowInterchange Interchange = tdls::RowInterchange::Logical,
+         tdls::PivotSearchPolicy Search   = tdls::PivotSearchPolicy::InColumnDeferred>
 void dynamic_case() {
     constexpr bool physical = Interchange == tdls::RowInterchange::Physical;
-    using Solver = tdls::TiledLUppSolverDynamic<double, cell_config<Layout, Interchange>()>;
+    using Solver = tdls::TiledLUppSolverDynamic<double, cell_config<Layout, Interchange, Search>()>;
     Arenas arenas;
     if (!arenas.ready()) {
         std::printf("       not run: no lazily backed arena on this system\n");
@@ -229,16 +237,29 @@ TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/dynamic/colmajor") {
     dynamic_case<tdls::MatrixLayout::ColMajor>();
 }
 TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/static/physical/rowmajor") {
-    static_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical>();
+    static_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical,
+                tdls::PivotSearchPolicy::InTile>();
 }
 TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/static/physical/colmajor") {
-    static_case<tdls::MatrixLayout::ColMajor, tdls::RowInterchange::Physical>();
+    static_case<tdls::MatrixLayout::ColMajor, tdls::RowInterchange::Physical,
+                tdls::PivotSearchPolicy::InTile>();
 }
 TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/dynamic/physical/rowmajor") {
-    dynamic_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical>();
+    dynamic_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical,
+                 tdls::PivotSearchPolicy::InTile>();
 }
 TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/dynamic/physical/colmajor") {
-    dynamic_case<tdls::MatrixLayout::ColMajor, tdls::RowInterchange::Physical>();
+    dynamic_case<tdls::MatrixLayout::ColMajor, tdls::RowInterchange::Physical,
+                 tdls::PivotSearchPolicy::InTile>();
+}
+
+TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/static/immediate/rowmajor") {
+    static_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical,
+                tdls::PivotSearchPolicy::InColumnImmediate>();
+}
+TDLS_TEST_CASE("tiledlupp/bridge/wide_offsets/dynamic/immediate/rowmajor") {
+    dynamic_case<tdls::MatrixLayout::RowMajor, tdls::RowInterchange::Physical,
+                 tdls::PivotSearchPolicy::InColumnImmediate>();
 }
 
 TDLS_TEST_MAIN

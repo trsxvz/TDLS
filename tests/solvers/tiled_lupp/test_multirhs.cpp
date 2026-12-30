@@ -42,17 +42,22 @@ namespace {
 /// \tparam nrhs      number of right-hand-side columns per block
 /// \tparam Layout    matrix layout
 /// \tparam unroll    value of the unroll_loops knob
+/// \tparam Search    pivot_search
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
 template<typename T, int N, int tile_size, tdls::Schedule Schedule, int nrhs,
-         tdls::MatrixLayout Layout  = tdls::MatrixLayout::RowMajor,
-         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
+         tdls::MatrixLayout Layout      = tdls::MatrixLayout::RowMajor,
+         tdls::CodegenPolicy unroll     = tdls::CodegenPolicy::Forced,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void multirhs_case(const int count, const double bound, const std::uint64_t seed) {
-    constexpr auto config = tdls::TiledLUppConfig<T>{
-        .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll, .layout = Layout};
-    using Static  = tdls::TiledLUppSolverStatic<T, N, config>;
-    using Dynamic = tdls::TiledLUppSolverDynamic<T, config>;
+    constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                     .schedule     = Schedule,
+                                                     .pivot_search = Search,
+                                                     .unroll_loops = unroll,
+                                                     .layout       = Layout};
+    using Static          = tdls::TiledLUppSolverStatic<T, N, config>;
+    using Dynamic         = tdls::TiledLUppSolverDynamic<T, config>;
     // The same solvers, the substitutions in passes of 2 columns. Their
     // outputs start from zeros, so that a column left unwritten shows.
     constexpr auto cut = tdls_tests::in_passes(config, 2);
@@ -287,7 +292,8 @@ TDLS_TEST_CASE("tiledlupp/bridge/multirhs/double/N=12,tile_size=3,RL,nrhs=4,defa
     multirhs_case<double, 12, 3, tdls::Schedule::RightLooking, 4>(100, 0.5, 240100);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/multirhs/double/N=12,tile_size=3,RL,nrhs=4,stress") {
-    multirhs_case<double, 12, 3, tdls::Schedule::RightLooking, 4>(100, 5e-10, 240200);
+    multirhs_case<double, 12, 3, tdls::Schedule::RightLooking, 4, tdls::MatrixLayout::RowMajor,
+                  tdls::CodegenPolicy::Forced, tdls::PivotSearchPolicy::InTile>(100, 5e-10, 240200);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/multirhs/double/N=13,tile_size=6,LL,nrhs=5,default") {
     multirhs_case<double, 13, 6, tdls::Schedule::LeftLooking, 5>(100, 0.5, 240300);

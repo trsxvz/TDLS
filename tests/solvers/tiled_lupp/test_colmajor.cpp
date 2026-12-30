@@ -44,18 +44,23 @@ namespace {
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
 /// \tparam unroll    value of the unroll_loops knob
+/// \tparam Search    pivot_search
 /// \param[in] count     number of systems
 /// \param[in] bound     half-width of the entry distribution
 /// \param[in] tolerance backward-error bound
 /// \param[in] seed      generator seed
 template<typename T, int N, int tile_size, tdls::Schedule Schedule,
-         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
+         tdls::CodegenPolicy unroll     = tdls::CodegenPolicy::Forced,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void colmajor_case(const int count, const double bound, const double tolerance,
                    const std::uint64_t seed) {
-    constexpr auto config_row = tdls::TiledLUppConfig<T>{
-        .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll};
+    constexpr auto config_row = tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                         .schedule     = Schedule,
+                                                         .pivot_search = Search,
+                                                         .unroll_loops = unroll};
     constexpr auto config_col = tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
                                                          .schedule     = Schedule,
+                                                         .pivot_search = Search,
                                                          .unroll_loops = unroll,
                                                          .layout = tdls::MatrixLayout::ColMajor};
     using RowStatic           = tdls::TiledLUppSolverStatic<T, N, config_row>;
@@ -128,16 +133,21 @@ void colmajor_case(const int count, const double bound, const double tolerance,
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
 /// \tparam unroll    value of the unroll_loops knob
+/// \tparam Search    pivot_search
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
 template<typename T, int N, int tile_size, tdls::Schedule Schedule,
-         tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced>
+         tdls::CodegenPolicy unroll     = tdls::CodegenPolicy::Forced,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void colmajor_internal_case(const int count, const double bound, const std::uint64_t seed) {
-    constexpr auto config_row = tdls::TiledLUppConfig<T>{
-        .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll};
+    constexpr auto config_row = tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                         .schedule     = Schedule,
+                                                         .pivot_search = Search,
+                                                         .unroll_loops = unroll};
     constexpr auto config_col = tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
                                                          .schedule     = Schedule,
+                                                         .pivot_search = Search,
                                                          .unroll_loops = unroll,
                                                          .layout = tdls::MatrixLayout::ColMajor};
     using RowStatic           = tdls::TiledLUppSolverStatic<T, N, config_row>;
@@ -238,28 +248,33 @@ void colmajor_strided_case(const int count, const double bound, const std::uint6
 
 } // namespace
 
-/// Emits the RL and LL column-major cases of one (type, N, tile_size, regime) cell.
-#define TDLS_COLMAJOR_CASES(T, N, TILE_SIZE, REGIME, COUNT, BOUND, TOL, SEED)                      \
+/// Emits the RL and LL column-major cases of one (type, N, tile_size,
+/// search, regime) cell.
+#define TDLS_COLMAJOR_CASES(T, N, TILE_SIZE, SEARCH, REGIME, COUNT, BOUND, TOL, SEED)              \
     TDLS_TEST_CASE("tiledlupp/bridge/colmajor/" #T "/N=" #N ",tile_size=" #TILE_SIZE               \
-                   ",RL," REGIME) {                                                                \
-        colmajor_case<T, N, TILE_SIZE, tdls::Schedule::RightLooking>(COUNT, BOUND, TOL, SEED);     \
+                   ",RL," #SEARCH "," REGIME) {                                                    \
+        colmajor_case<T, N, TILE_SIZE, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forced,  \
+                      tdls::PivotSearchPolicy::SEARCH>(COUNT, BOUND, TOL, SEED);                   \
     }                                                                                              \
     TDLS_TEST_CASE("tiledlupp/bridge/colmajor/" #T "/N=" #N ",tile_size=" #TILE_SIZE               \
-                   ",LL," REGIME) {                                                                \
-        colmajor_case<T, N, TILE_SIZE, tdls::Schedule::LeftLooking>(COUNT, BOUND, TOL, SEED + 1);  \
+                   ",LL," #SEARCH "," REGIME) {                                                    \
+        colmajor_case<T, N, TILE_SIZE, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forced,   \
+                      tdls::PivotSearchPolicy::SEARCH>(COUNT, BOUND, TOL, SEED + 1);               \
     }
 
 // Nominal divisible grid and a trailing-tile grid, both regimes. The
 // tolerances are those of the oracle suites (see test_oracle_static.cpp).
-TDLS_COLMAJOR_CASES(double, 12, 3, "default", 200, 0.5, 1e-9, 250100)
-TDLS_COLMAJOR_CASES(double, 13, 6, "default", 200, 0.5, 1e-9, 250200)
-TDLS_COLMAJOR_CASES(double, 12, 3, "stress", 200, 5e-10, 1e-9, 250300)
-TDLS_COLMAJOR_CASES(double, 13, 6, "stress", 200, 5e-10, 1e-9, 250400)
+TDLS_COLMAJOR_CASES(double, 12, 3, InColumnDeferred, "default", 200, 0.5, 1e-9, 250100)
+TDLS_COLMAJOR_CASES(double, 13, 6, InColumnDeferred, "default", 200, 0.5, 1e-9, 250200)
+TDLS_COLMAJOR_CASES(double, 12, 3, InTile, "stress", 200, 5e-10, 1e-9, 250300)
+TDLS_COLMAJOR_CASES(double, 13, 6, InTile, "stress", 200, 5e-10, 1e-9, 250400)
+// The other search of the whole column.
+TDLS_COLMAJOR_CASES(double, 13, 6, InColumnImmediate, "default", 200, 0.5, 1e-9, 251400)
 // Single partial tile and the scalar corner.
-TDLS_COLMAJOR_CASES(double, 5, 8, "default", 200, 0.5, 1e-9, 250500)
-TDLS_COLMAJOR_CASES(double, 1, 1, "default", 200, 0.5, 1e-9, 250600)
+TDLS_COLMAJOR_CASES(double, 5, 8, InColumnDeferred, "default", 200, 0.5, 1e-9, 250500)
+TDLS_COLMAJOR_CASES(double, 1, 1, InColumnDeferred, "default", 200, 0.5, 1e-9, 250600)
 // Float cell.
-TDLS_COLMAJOR_CASES(float, 12, 3, "default", 200, 0.5, 1e-2, 250700)
+TDLS_COLMAJOR_CASES(float, 12, 3, InColumnDeferred, "default", 200, 0.5, 1e-2, 250700)
 // The unroll_loops knob at CompilerChoice.
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/double/N=13,tile_size=6,RL,no-unroll") {
     colmajor_case<double, 13, 6, tdls::Schedule::RightLooking, tdls::CodegenPolicy::CompilerChoice>(
@@ -273,7 +288,8 @@ TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=12,tile_size=3,LL,de
     colmajor_internal_case<double, 12, 3, tdls::Schedule::LeftLooking>(200, 0.5, 251200);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=13,tile_size=6,RL,stress") {
-    colmajor_internal_case<double, 13, 6, tdls::Schedule::RightLooking>(200, 5e-10, 250900);
+    colmajor_internal_case<double, 13, 6, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forced,
+                           tdls::PivotSearchPolicy::InTile>(200, 5e-10, 250900);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/colmajor/internal/double/N=13,tile_size=6,LL,no-unroll") {
     colmajor_internal_case<double, 13, 6, tdls::Schedule::LeftLooking,

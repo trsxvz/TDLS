@@ -120,7 +120,73 @@ struct TiledLUppConfig {
     /// Physical or Logical.
     RowInterchange row_interchange = RowInterchange::Logical;
 
-    /// Acceptable-pivot threshold of the out-of-tile search. The
+    /// Where the pivot of a column is searched. A pivot far smaller than an
+    /// entry under the diagonal tile gives large multipliers there, and the
+    /// solution loses digits. The two InColumn values rule it out.
+    ///
+    /// InColumnDeferred, the default: the whole column, at every column.
+    /// The rows under the tile receive its eliminations once it is
+    /// factored. Until then each of their candidates is computed at each
+    /// column, as if the row had received what it misses. Under the
+    /// left-looking schedule a row also misses the earlier tiles, and each
+    /// candidate replays them.
+    ///
+    /// InColumnImmediate: the whole column, at every column. The rows under
+    /// the tile receive each of its eliminations before the next column is
+    /// searched, in the stored matrix, and hold their multipliers there: the
+    /// classic panel factorization. A candidate is then the stored entry.
+    /// Under the left-looking schedule these rows receive the earlier tiles
+    /// first, once.
+    ///
+    /// InTile: the tile first, the search of TiledLUpp up to version 0.3.0.
+    /// The rows under it are read only when no entry of the tile reaches
+    /// oot_pivot_threshold, an absolute value (out-of-tile recovery). The
+    /// multipliers under the tile are not bounded.
+    ///
+    /// The two InColumn values share one rule. The pivot is the first of
+    /// three candidates to reach relative_pivot_threshold times the largest
+    /// magnitude of the column: the row in place, the best row of the tile,
+    /// the best row of the column. Among equal magnitudes the first row
+    /// wins. A row kept in place of a larger one must also reach
+    /// singular_floor. Every multiplier is bounded by the inverse of the
+    /// threshold.
+    ///
+    /// InColumnImmediate compares the values it eliminates: its bound holds
+    /// under every compiler. InColumnDeferred computes a candidate apart
+    /// from the elimination that follows, and its bound needs the same bits
+    /// from both. Where the target is known to have an instruction for the
+    /// fused multiply-add, both use it explicitly
+    /// (detail::has_fused_multiply_add). Elsewhere the compiler evaluates
+    /// them as it wants, and they can part where it fuses at one place only.
+    /// An option that lets the compiler reorder the operations (-ffast-math,
+    /// /fp:fast, the default model of icpx) voids the bound, with the
+    /// instruction or without it. Where the two part on a candidate that
+    /// cancels, a multiplier can exceed the bound, a matrix that can be
+    /// solved can be declared singular, and a solution can be wrong without
+    /// a warning.
+    ///
+    /// The two values run the same operations in the same order, under both
+    /// schedules. The explicit multiply-adds of InColumnDeferred round once,
+    /// those of InColumnImmediate as the compiler chooses. The factors and
+    /// the solutions can then differ by rounding errors, and so can the
+    /// pivots where two candidates are within rounding errors of each other.
+    /// Without explicit multiply-adds, all are the same bits as long as the
+    /// compiler evaluates both values alike.
+    ///
+    /// A tile without rows under it, the last one or a single tile (a
+    /// tile_size of at least N), holds the whole column. The three values
+    /// then follow the same rule. One case differs, under a
+    /// relative_pivot_threshold below 1: a row in place below
+    /// oot_pivot_threshold never keeps the pivot under InTile.
+    ///
+    /// The out-of-tile count that the entry points return on demand follows
+    /// the search. Under InTile it is the number of columns whose best
+    /// in-tile candidate fell below oot_pivot_threshold. Under the InColumn
+    /// values it is the number of pivots taken from a row under the tile.
+    PivotSearchPolicy pivot_search = PivotSearchPolicy::InColumnDeferred;
+
+    /// Acceptable-pivot threshold of the out-of-tile recovery. Read under
+    /// pivot_search = InTile only, ignored under the other values. The
     /// floating-point knobs carry the scalar type T by construction, stored
     /// exactly as tdls::StructuralReal values so that the configuration
     /// stays a template argument everywhere; write them as plain T
@@ -132,7 +198,8 @@ struct TiledLUppConfig {
     /// corrected candidate wins.
     StructuralReal<T> oot_pivot_threshold = std::is_same_v<T, float> ? T(1e-4f) : T(1e-10);
 
-    /// Out-of-tile pivot search strategy. When true, the below-tile scan
+    /// Strategy of the out-of-tile recovery. Read under pivot_search =
+    /// InTile only, ignored under the other values. When true, the scan
     /// stops at the first candidate whose corrected magnitude reaches
     /// oot_pivot_threshold instead of scanning the whole panel for the maximum;
     /// the running maximum is still kept as the fallback when no candidate
@@ -142,44 +209,55 @@ struct TiledLUppConfig {
     /// Set false to restore the full-panel partial-pivoting scan.
     bool oot_first_acceptable = true;
 
-    /// Relative threshold of the pivot choice inside the diagonal tile,
-    /// in (0, 1]. At each column, the row in place keeps the pivot when
-    /// its magnitude reaches both this fraction of the largest in-tile
-    /// candidate and oot_pivot_threshold. Otherwise the largest in-tile
-    /// candidate wins, the first one on ties. This threshold governs the
-    /// in-tile choice only: the out-of-tile recovery keeps its absolute
-    /// trigger, oot_pivot_threshold. The in-tile multipliers stay bounded
-    /// by its inverse.
+    /// Relative threshold of the pivot choice, in (0, 1]. It applies to
+    /// what pivot_search names: the whole column, or the tile.
     ///
-    /// The default 0.1 is the one of CooperativeLUpp. It keeps most rows
-    /// in place: fewer row swaps, and pivot arrays that stay alike across
-    /// the threads of a warp, whose pivot-driven reads then hit the same
-    /// offsets. A value of 1 takes the largest in-tile candidate, the
-    /// choice of TiledLUpp up to version 0.2.0, and the solvers then
-    /// compile the test out. The solvers enforce the range at compile
-    /// time.
-    StructuralReal<T> relative_pivot_threshold = T(0.1);
+    /// Under the InColumn values, the row in place keeps the pivot when its
+    /// magnitude reaches this fraction of the largest one of the column.
+    /// Otherwise the best row of the tile takes it on the same condition,
+    /// and otherwise the largest candidate. Every multiplier is bounded by
+    /// the inverse of the threshold (see pivot_search for the condition
+    /// under InColumnDeferred).
+    ///
+    /// Under InTile, the row in place keeps the pivot when its magnitude
+    /// reaches both this fraction of the largest in-tile candidate and
+    /// oot_pivot_threshold. Otherwise the largest in-tile candidate wins,
+    /// the first one on ties. The out-of-tile recovery keeps its absolute
+    /// trigger, oot_pivot_threshold. Only the in-tile multipliers stay
+    /// bounded by the inverse of the threshold.
+    ///
+    /// The default 1 takes the largest candidate, the first one on ties.
+    /// Under the InColumn values this is the partial pivoting of LAPACK,
+    /// with its pivots unless two candidates are within rounding errors of
+    /// each other. The solvers then compile the test out. A smaller value
+    /// keeps more rows in place: fewer row swaps, and pivot arrays that stay
+    /// alike across the threads of a warp, whose pivot-driven reads then hit
+    /// the same offsets. The price is larger multipliers, up to 10 with 0.1,
+    /// the default of version 0.3.0. The solvers enforce the range at
+    /// compile time.
+    StructuralReal<T> relative_pivot_threshold = T(1);
 
-    /// Singularity floor: the factorization is declared singular when even
-    /// the best candidate of the out-of-tile recovery does not reach it,
-    /// or when the best pivot of the last diagonal tile does not, where no
-    /// row is left to search. A NaN never reaches it: a matrix that holds
-    /// a NaN is declared singular, under every configuration. Infinite
-    /// entries are not looked for: one is refused only when the
-    /// elimination makes a NaN pivot of it. The verdict on a NaN needs
-    /// IEEE comparisons: -ffast-math and -ffinite-math-only void it. The
-    /// floor only guards the pivots below
-    /// oot_pivot_threshold (a pivot reaching it is accepted directly), so
-    /// it must not exceed oot_pivot_threshold, and it must be positive, a
-    /// zero floor letting a zero pivot through; the solvers enforce both
-    /// contracts at compile time. Among the pivots that are numbers,
-    /// `numeric_limits<T>::min()` rejects only a zero or subnormal one. As
-    /// in LAPACK, this tests the pivots, not the conditioning: after
-    /// rounding, a singular matrix can pass. A merely
-    /// small pivot is kept on purpose: the loss of stability is surfaced
-    /// by the backward error and overflow is caught downstream by the
-    /// caller, whereas an absolute floor wrongly flags well-conditioned
-    /// matrices at small scale.
+    /// Singularity floor: the factorization is declared singular when the
+    /// largest candidate of a column does not reach it. Under pivot_search =
+    /// InTile this is the best candidate of the out-of-tile recovery, or the
+    /// best pivot of the last diagonal tile, where no row is left to search.
+    /// Under InColumnDeferred the pivot of a row taken from under the tile
+    /// must also reach it once the row is eliminated. A NaN never reaches it:
+    /// a matrix that holds a NaN is declared singular, under every
+    /// configuration. Infinite entries are not looked for: one is refused only
+    /// when the elimination makes a NaN pivot of it. The verdict on a NaN
+    /// needs IEEE comparisons: -ffast-math and -ffinite-math-only void it.
+    /// Under InTile the floor only guards the pivots below oot_pivot_threshold
+    /// (a pivot reaching it is accepted directly), so it must not exceed
+    /// oot_pivot_threshold, and it must be positive, a zero floor letting a
+    /// zero pivot through; the solvers enforce both contracts at compile time,
+    /// under every value of pivot_search. Among the pivots that are numbers,
+    /// `numeric_limits<T>::min()` rejects only a zero or subnormal one. As in
+    /// LAPACK, this tests the pivots, not the conditioning: after rounding, a
+    /// singular matrix can pass. A merely small pivot is kept on purpose: the
+    /// loss of stability is surfaced by the backward error and overflow is
+    /// caught downstream by the caller, whereas an absolute floor wrongly
+    /// flags well-conditioned matrices at small scale.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();
 
     /// Right-hand sides solved together in one pass of a substitution. 0,
@@ -220,10 +298,15 @@ struct TiledLUppConfig {
     /// slower (RTX 5080, double). CompilerChoice: no unroll pragma
     /// anywhere, for faster compiles, GPU performance not guaranteed.
     /// Forbidden: they carry a pragma that forbids the unrolling, where
-    /// the compiler has one, for tests and measurements. The tile sweeps
-    /// walk memory, not registers, and carry no pragma in any branch. The
-    /// runtime solver carries no pragma and ignores the knob. Every TDLS
-    /// family names this knob unroll_loops.
+    /// the compiler has one, for tests and measurements. The search of a
+    /// pivot under the tile runs at every column under the InColumn values
+    /// of pivot_search: its loops over the columns of a tile then follow
+    /// the knob. Its loops over the rows and over the earlier tiles carry no
+    /// pragma in any branch. Under InTile that search is a cold
+    /// path, and none of its loops does. The tile sweeps walk memory, not
+    /// registers, and carry no pragma in any branch. The runtime solver
+    /// carries no pragma and ignores the knob. Every TDLS family names this
+    /// knob unroll_loops.
     CodegenPolicy unroll_loops = CodegenPolicy::Forced;
 
     /// Inlining policy of the functions of both solvers, their entry
@@ -305,9 +388,9 @@ struct TiledLUppConfig {
 /// TiledLUppSolverDynamic read the factors of each other. A factorization
 /// and each of its substitutions may thus take their own configuration, a
 /// tile size each for instance. The tile size of a substitution can
-/// change the rounding of its solution. Its schedule, its pivot thresholds,
-/// its pass width and its code generation knobs do not change a bit of it,
-/// under the same contraction of multiply-adds.
+/// change the rounding of its solution. Its schedule, its pivot search, its
+/// pivot thresholds, its pass width and its code generation knobs do not
+/// change a bit of it, under the same contraction of multiply-adds.
 ///
 /// Factors written under one layout and read under the other solve the
 /// transposed system. The function is true for such a pair. The two halves

@@ -64,7 +64,8 @@ that pivot often, with multipliers of magnitude at most 10.
 A threshold of 1 is the partial pivoting of LAPACK, with its pivots: on
 matrices that never interchange, such as Newton Jacobians close to the
 identity, it saves the few percent that the test costs. TiledLUpp has
-the same knob, applied to the candidates of its diagonal tile only.
+the same knob, applied to the whole column too, or to its diagonal tile
+only under `pivot_search = InTile`.
 
 The diagonal of the factored matrix holds the pivots themselves. The
 factors are consumed by the substitutions of the family, under the

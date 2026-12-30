@@ -45,7 +45,8 @@ using tdls_tests::same;
 using tdls_tests::same_values;
 using tdls_tests::W;
 
-/// \brief Configuration of a case, under runtime_indices = Tested.
+/// \brief Configuration of a case, under runtime_indices = Tested. The search
+/// InTile sends the columns of small entries under the tiles.
 /// \tparam T scalar type
 /// \param[in] tile_size   tile size, below the dimension
 /// \param[in] schedule    schedule
@@ -60,6 +61,7 @@ tiled(const int tile_size, const tdls::Schedule schedule, const tdls::RowInterch
     return tdls::TiledLUppConfig<T>{.tile_size                = tile_size,
                                     .schedule                 = schedule,
                                     .row_interchange          = interchange,
+                                    .pivot_search             = tdls::PivotSearchPolicy::InTile,
                                     .relative_pivot_threshold = static_cast<T>(relative),
                                     .runtime_indices          = tdls::CodegenPolicy::Tested,
                                     .layout                   = layout};

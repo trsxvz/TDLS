@@ -12,13 +12,16 @@
 /// unrolled loops; oot_first_acceptable changes which acceptable pivot wins
 /// but keeps both settings anchored on the backward error;
 /// relative_pivot_threshold keeps the row in place in the tile, never a
-/// pivot below oot_pivot_threshold, and keeps both 1 and the default
-/// anchored on the backward error;
+/// pivot below oot_pivot_threshold, and keeps both 1 and 0.1 anchored on
+/// the backward error;
 /// the out-of-tile counter stays at zero in the default regime, fires in
 /// the stress regime, and counts every column when the threshold is
-/// raised above any entry; a raised singular_floor turns tiny-pivot
-/// batches into singular verdicts; a long double configuration takes
-/// its thresholds as double literals, stored exactly.
+/// raised above any entry. These cases name the search InTile, the only one
+/// that reads the two out-of-tile knobs. The searches of the whole column
+/// ignore them and count the pivots taken under the tiles; pivot_search
+/// has its own suite. A raised singular_floor turns tiny-pivot batches
+/// into singular verdicts under the three searches; a long double
+/// configuration takes its thresholds as double literals, stored exactly.
 
 #include <algorithm>
 #include <cmath>
@@ -36,9 +39,10 @@ namespace {
 
 /// \brief Configuration changing only unroll_loops and inline_functions.
 template<typename T, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll,
-         tdls::CodegenPolicy Inline>
+         tdls::CodegenPolicy Inline, tdls::PivotSearchPolicy Search>
 constexpr auto codegen_config = tdls::TiledLUppConfig<T>{.tile_size        = tile_size,
                                                          .schedule         = Schedule,
+                                                         .pivot_search     = Search,
                                                          .unroll_loops     = Unroll,
                                                          .inline_functions = Inline};
 
@@ -51,24 +55,40 @@ constexpr auto indices_config = tdls::TiledLUppConfig<double>{.tile_size       =
                                                               .unroll_loops    = Unroll,
                                                               .runtime_indices = Indices};
 
+/// \brief Configuration of the search InTile, a row in place kept from a
+/// tenth of the largest in-tile candidate.
+template<typename T, int tile_size>
+constexpr auto in_tile_config =
+    tdls::TiledLUppConfig<T>{.tile_size                = tile_size,
+                             .pivot_search             = tdls::PivotSearchPolicy::InTile,
+                             .relative_pivot_threshold = T(0.1)};
+
 /// \brief Configuration restoring the full-panel out-of-tile scan.
 template<typename T, int tile_size>
 constexpr auto max_scan_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .oot_first_acceptable = false};
+    tdls::TiledLUppConfig<T>{.tile_size                = tile_size,
+                             .pivot_search             = tdls::PivotSearchPolicy::InTile,
+                             .oot_first_acceptable     = false,
+                             .relative_pivot_threshold = T(0.1)};
 
 /// \brief Configuration whose threshold no entry can reach: the
 /// out-of-tile search fires on every column.
 template<typename T, int tile_size>
 constexpr auto always_oot_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .oot_pivot_threshold = T(1e30)};
+    tdls::TiledLUppConfig<T>{.tile_size           = tile_size,
+                             .pivot_search        = tdls::PivotSearchPolicy::InTile,
+                             .oot_pivot_threshold = T(1e30)};
 
-/// \brief Configuration declaring every pivot below 1e-3 singular. The
-/// floor only guards the out-of-tile recovery path, so the acceptance
-/// threshold is raised together with it (the TiledLUpp solvers enforce
-/// singular_floor <= oot_pivot_threshold at compile time).
-template<typename T, int tile_size>
-constexpr auto strict_floor_config = tdls::TiledLUppConfig<T>{
-    .tile_size = tile_size, .oot_pivot_threshold = T(1e-3), .singular_floor = T(1e-3)};
+/// \brief Configuration declaring every pivot below 1e-3 singular. Under
+/// InTile the floor only guards the out-of-tile recovery path, so the
+/// acceptance threshold is raised together with it (the TiledLUpp solvers
+/// enforce singular_floor <= oot_pivot_threshold at compile time, whatever
+/// the search).
+template<typename T, int tile_size, tdls::PivotSearchPolicy Search>
+constexpr auto strict_floor_config = tdls::TiledLUppConfig<T>{.tile_size           = tile_size,
+                                                              .pivot_search        = Search,
+                                                              .oot_pivot_threshold = T(1e-3),
+                                                              .singular_floor      = T(1e-3)};
 
 /// \brief Checks that other values of unroll_loops and inline_functions
 /// reproduce the default bitwise, in the compile-time solver and in the
@@ -79,33 +99,30 @@ constexpr auto strict_floor_config = tdls::TiledLUppConfig<T>{
 /// \tparam Schedule  elimination schedule
 /// \tparam Unroll    value of unroll_loops compared with the default
 /// \tparam Inline    value of inline_functions compared with the default
+/// \tparam Search    value of pivot_search of both configurations
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
 template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::CodegenPolicy Unroll,
-         tdls::CodegenPolicy Inline = tdls::CodegenPolicy::CompilerChoice>
+         tdls::CodegenPolicy Inline     = tdls::CodegenPolicy::CompilerChoice,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void codegen_case(const int count, const double bound, const std::uint64_t seed) {
-    constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule};
-    using Default         = tdls::TiledLUppSolverStatic<T, N, config>;
-    using Other =
-        tdls::TiledLUppSolverStatic<T, N, codegen_config<T, tile_size, Schedule, Unroll, Inline>>;
+    constexpr auto config = tdls::TiledLUppConfig<T>{
+        .tile_size = tile_size, .schedule = Schedule, .pivot_search = Search};
+    constexpr auto other = codegen_config<T, tile_size, Schedule, Unroll, Inline, Search>;
+    using Default        = tdls::TiledLUppSolverStatic<T, N, config>;
+    using Other          = tdls::TiledLUppSolverStatic<T, N, other>;
     using RuntimeDefault = tdls::TiledLUppSolverDynamic<T, config>;
     // Each solver inherits the copy of its body that the knob names.
     static_assert(
-        std::is_base_of_v<tdls::detail::TiledLUppSolverStaticImpl<
-                              T, N, codegen_config<T, tile_size, Schedule, Unroll, Inline>, Inline>,
-                          Other>);
-    static_assert(
-        std::is_base_of_v<tdls::detail::TiledLUppSolverDynamicImpl<
-                              T, codegen_config<T, tile_size, Schedule, Unroll, Inline>, Inline>,
-                          tdls::TiledLUppSolverDynamic<
-                              T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>>);
+        std::is_base_of_v<tdls::detail::TiledLUppSolverStaticImpl<T, N, other, Inline>, Other>);
+    static_assert(std::is_base_of_v<tdls::detail::TiledLUppSolverDynamicImpl<T, other, Inline>,
+                                    tdls::TiledLUppSolverDynamic<T, other>>);
     // The tile kernels of the compile-time solver get both knobs.
     static_assert(std::is_same_v<typename Other::Operations,
                                  tdls::TiledLUppTileOperations<T, tile_size, Unroll, Inline>>);
-    using RuntimeOther =
-        tdls::TiledLUppSolverDynamic<T, codegen_config<T, tile_size, Schedule, Unroll, Inline>>;
-    const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
+    using RuntimeOther = tdls::TiledLUppSolverDynamic<T, other>;
+    const auto batch   = tdls_tests::make_batch<T>(N, count, seed, bound);
 
     std::vector<T> A_def(N * N), A_alt(N * N), x_def(N), x_alt(N);
     std::vector<T> A_run_def(N * N), A_run_alt(N * N), x_run_def(N), x_run_alt(N);
@@ -202,16 +219,18 @@ TDLS_TEST_CASE(
 }
 TDLS_TEST_CASE(
     "tiledlupp/config/unroll_loops-compiler-choice-is-bitwise/N=13,tile_size=6,LL,stress") {
-    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::CompilerChoice>(
-        200, 5e-10, 190200);
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::CompilerChoice,
+                 tdls::CodegenPolicy::CompilerChoice, tdls::PivotSearchPolicy::InTile>(200, 5e-10,
+                                                                                       190200);
 }
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=12,tile_size=3,RL,default") {
     codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden>(
         200, 0.5, 190300);
 }
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-forbidden-is-bitwise/N=13,tile_size=6,LL,stress") {
-    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forbidden>(
-        200, 5e-10, 190400);
+    codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forbidden,
+                 tdls::CodegenPolicy::CompilerChoice, tdls::PivotSearchPolicy::InTile>(200, 5e-10,
+                                                                                       190400);
 }
 TDLS_TEST_CASE("tiledlupp/config/inline_functions-forced-is-bitwise/N=12,tile_size=3,RL,default") {
     codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forced,
@@ -219,7 +238,7 @@ TDLS_TEST_CASE("tiledlupp/config/inline_functions-forced-is-bitwise/N=12,tile_si
 }
 TDLS_TEST_CASE("tiledlupp/config/inline_functions-forced-is-bitwise/N=13,tile_size=6,LL,stress") {
     codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forced,
-                 tdls::CodegenPolicy::Forced>(200, 5e-10, 190600);
+                 tdls::CodegenPolicy::Forced, tdls::PivotSearchPolicy::InTile>(200, 5e-10, 190600);
 }
 TDLS_TEST_CASE(
     "tiledlupp/config/inline_functions-forbidden-is-bitwise/N=12,tile_size=3,RL,default") {
@@ -229,11 +248,29 @@ TDLS_TEST_CASE(
 TDLS_TEST_CASE(
     "tiledlupp/config/inline_functions-forbidden-is-bitwise/N=13,tile_size=6,LL,stress") {
     codegen_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::CodegenPolicy::Forced,
-                 tdls::CodegenPolicy::Forbidden>(200, 5e-10, 190800);
+                 tdls::CodegenPolicy::Forbidden, tdls::PivotSearchPolicy::InTile>(200, 5e-10,
+                                                                                  190800);
 }
 TDLS_TEST_CASE("tiledlupp/config/unroll_loops-and-inline_functions-forbidden-is-bitwise/N=12") {
     codegen_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::CodegenPolicy::Forbidden,
                  tdls::CodegenPolicy::Forbidden>(200, 0.5, 190900);
+}
+
+// The loops of the searches of the whole column follow unroll_loops.
+TDLS_TEST_CASE("tiledlupp/config/codegen-is-bitwise/N=13,tile_size=6,whole-column") {
+    using tdls::CodegenPolicy;
+    using tdls::PivotSearchPolicy;
+    using tdls::Schedule;
+    codegen_case<double, 13, 6, Schedule::LeftLooking, CodegenPolicy::CompilerChoice,
+                 CodegenPolicy::CompilerChoice, PivotSearchPolicy::InColumnDeferred>(200, 0.5,
+                                                                                     190910);
+    codegen_case<double, 13, 6, Schedule::LeftLooking, CodegenPolicy::Forbidden,
+                 CodegenPolicy::Forced, PivotSearchPolicy::InColumnDeferred>(200, 0.5, 190920);
+    codegen_case<double, 13, 6, Schedule::RightLooking, CodegenPolicy::CompilerChoice,
+                 CodegenPolicy::Forbidden, PivotSearchPolicy::InColumnImmediate>(200, 0.5, 190930);
+    codegen_case<double, 13, 6, Schedule::LeftLooking, CodegenPolicy::Forbidden,
+                 CodegenPolicy::CompilerChoice, PivotSearchPolicy::InColumnImmediate>(200, 0.5,
+                                                                                      190940);
 }
 
 TDLS_TEST_CASE("tiledlupp/config/runtime_indices-indexed-is-bitwise/one-tile") {
@@ -258,9 +295,8 @@ TDLS_TEST_CASE("tiledlupp/config/runtime_indices-indexed-is-bitwise/several-tile
 TDLS_TEST_CASE("tiledlupp/config/oot_first_acceptable-both-anchored/N=25,tile_size=5,stress") {
     // The two search strategies may pick different acceptable pivots, so
     // the results differ; both must stay anchored on the backward error.
-    constexpr int N = 25;
-    using FirstOk =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 5}>;
+    constexpr int N  = 25;
+    using FirstOk    = tdls::TiledLUppSolverStatic<double, N, in_tile_config<double, 5>>;
     using MaxScan    = tdls::TiledLUppSolverStatic<double, N, max_scan_config<double, 5>>;
     const auto batch = tdls_tests::make_batch<double>(N, 300, 190300, 5e-10);
     std::vector<double> A(N * N), x(N);
@@ -297,19 +333,21 @@ namespace {
 /// of TiledLUpp up to version 0.2.0.
 template<typename T, int tile_size>
 constexpr auto largest_in_tile_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .relative_pivot_threshold = T(1)};
+    tdls::TiledLUppConfig<T>{.tile_size                = tile_size,
+                             .pivot_search             = tdls::PivotSearchPolicy::InTile,
+                             .relative_pivot_threshold = T(1)};
 
 } // namespace
 
 TDLS_TEST_CASE("tiledlupp/config/relative_pivot_threshold-keeps-row-in-place/N=4,tile_size=2") {
     // Column 0 of the first tile holds 3 in place and 4 below it: a
-    // threshold of 1 takes 4, the default 0.1 keeps 3 (3 >= 0.1 * 4), and
+    // threshold of 1 takes 4, one of 0.1 keeps 3 (3 >= 0.1 * 4), and
     // every later pivot stays in place too. Static and dynamic agree.
     constexpr int N        = 4;
     const double A0[N * N] = {3, 1, 0, 0, 4, 6, 1, 0, 0, 1, 5, 1, 0, 0, 1, 4};
     const double b0[N]     = {5, 19, 21, 19};
     const double xref[N]   = {1, 2, 3, 4};
-    constexpr auto relaxed = tdls::TiledLUppConfig<double>{.tile_size = 2};
+    constexpr auto relaxed = in_tile_config<double, 2>;
     constexpr auto largest = largest_in_tile_config<double, 2>;
     using RelaxedStatic    = tdls::TiledLUppSolverStatic<double, N, relaxed>;
     using LargestStatic    = tdls::TiledLUppSolverStatic<double, N, largest>;
@@ -345,10 +383,8 @@ TDLS_TEST_CASE("tiledlupp/config/relative_pivot_threshold-is-in-tile-only/N=4,ti
     constexpr int N        = 4;
     const double A0[N * N] = {1e-12, 1, 0, 0, 2e-12, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1};
     const double b0[N]     = {1, 2, 3, 4};
-    using Static =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 2}>;
-    using Dynamic =
-        tdls::TiledLUppSolverDynamic<double, tdls::TiledLUppConfig<double>{.tile_size = 2}>;
+    using Static           = tdls::TiledLUppSolverStatic<double, N, in_tile_config<double, 2>>;
+    using Dynamic          = tdls::TiledLUppSolverDynamic<double, in_tile_config<double, 2>>;
     double A1[N * N], A2[N * N], x1[N], x2[N];
     int piv1[N], piv2[N];
     std::copy(A0, A0 + N * N, A1);
@@ -366,11 +402,10 @@ TDLS_TEST_CASE("tiledlupp/config/relative_pivot_threshold-is-in-tile-only/N=4,ti
 
 TDLS_TEST_CASE("tiledlupp/config/relative_pivot_threshold-both-anchored/N=24,tile_size=4") {
     // The two thresholds pick different pivots, so the results differ;
-    // both must stay anchored on the backward error, and the default must
-    // move fewer rows.
-    constexpr int N = 24;
-    using Relaxed =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 4}>;
+    // both must stay anchored on the backward error, and the smaller one
+    // must move fewer rows.
+    constexpr int N  = 24;
+    using Relaxed    = tdls::TiledLUppSolverStatic<double, N, in_tile_config<double, 4>>;
     using Largest    = tdls::TiledLUppSolverStatic<double, N, largest_in_tile_config<double, 4>>;
     const auto batch = tdls_tests::make_batch<double>(N, 300, 190350, 0.5);
     std::vector<double> A(N * N), x(N);
@@ -409,9 +444,8 @@ TDLS_TEST_CASE("tiledlupp/config/relative_pivot_threshold-both-anchored/N=24,til
 }
 
 TDLS_TEST_CASE("tiledlupp/config/oot-counter/silent-in-default-regime/N=12,tile_size=3") {
-    constexpr int N = 12;
-    using Solver =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 3}>;
+    constexpr int N  = 12;
+    using Solver     = tdls::TiledLUppSolverStatic<double, N, in_tile_config<double, 3>>;
     const auto batch = tdls_tests::make_batch<double>(N, 200, 190400, 0.5);
     std::vector<double> A(N * N), x(N);
     int piv[N];
@@ -430,9 +464,8 @@ TDLS_TEST_CASE("tiledlupp/config/oot-counter/silent-in-default-regime/N=12,tile_
 }
 
 TDLS_TEST_CASE("tiledlupp/config/oot-counter/fires-in-stress-regime/N=12,tile_size=3") {
-    constexpr int N = 12;
-    using Solver =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 3}>;
+    constexpr int N  = 12;
+    using Solver     = tdls::TiledLUppSolverStatic<double, N, in_tile_config<double, 3>>;
     const auto batch = tdls_tests::make_batch<double>(N, 200, 190500, 5e-10);
     std::vector<double> A(N * N), x(N);
     int piv[N];
@@ -471,24 +504,71 @@ TDLS_TEST_CASE(
     TDLS_CHECK_LE(be_max, 1e-9);
 }
 
-TDLS_TEST_CASE("tiledlupp/config/strict-singular_floor-rejects-tiny-pivots/N=12,tile_size=3") {
-    // Stress entries never exceed 5e-10: with singular_floor = 1e-3 every
-    // system is declared singular, while the default floor solves them.
+namespace {
+
+/// \brief Stress entries never exceed 5e-10: with singular_floor = 1e-3
+/// every system is declared singular, while the default floor solves them.
+/// \tparam Search pivot_search
+template<tdls::PivotSearchPolicy Search>
+void strict_floor_case() {
     constexpr int N = 12;
-    using Strict    = tdls::TiledLUppSolverStatic<double, N, strict_floor_config<double, 3>>;
-    using Default =
-        tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{.tile_size = 3}>;
+    using Strict  = tdls::TiledLUppSolverStatic<double, N, strict_floor_config<double, 3, Search>>;
+    using Default = tdls::TiledLUppSolverStatic<
+        double, N, tdls::TiledLUppConfig<double>{.tile_size = 3, .pivot_search = Search}>;
     const auto batch = tdls_tests::make_batch<double>(N, 100, 190700, 5e-10);
     std::vector<double> A(N * N), x(N);
     int piv[N];
     for (int s = 0; s < batch.count; ++s) {
         std::copy(batch.matrix(s), batch.matrix(s) + N * N, A.begin());
-        TDLS_CHECK(
-            (!Strict::solve<false, true, false>(A.data(), 1, piv, 1, batch.rhs(s), x.data(), 1)));
+        TDLS_CHECK((!Strict::template solve<false, true, false>(A.data(), 1, piv, 1, batch.rhs(s),
+                                                                x.data(), 1)));
         std::copy(batch.matrix(s), batch.matrix(s) + N * N, A.begin());
-        TDLS_CHECK(
-            (Default::solve<false, true, false>(A.data(), 1, piv, 1, batch.rhs(s), x.data(), 1)));
+        TDLS_CHECK((Default::template solve<false, true, false>(A.data(), 1, piv, 1, batch.rhs(s),
+                                                                x.data(), 1)));
     }
+}
+
+} // namespace
+
+TDLS_TEST_CASE("tiledlupp/config/strict-singular_floor-rejects-tiny-pivots/N=12,tile_size=3") {
+    strict_floor_case<tdls::PivotSearchPolicy::InTile>();
+    strict_floor_case<tdls::PivotSearchPolicy::InColumnDeferred>();
+    strict_floor_case<tdls::PivotSearchPolicy::InColumnImmediate>();
+}
+
+TDLS_TEST_CASE("tiledlupp/config/oot-knobs-are-ignored-by-a-whole-column-search/N=12,tile_size=3") {
+    // The threshold that no entry reaches and the scan to the best
+    // candidate, with a relative threshold: the bits of the defaults, and a
+    // counter that holds the pivots taken under the tiles only.
+    constexpr int N = 12;
+    constexpr auto plain =
+        tdls::TiledLUppConfig<double>{.tile_size = 3, .relative_pivot_threshold = 0.1};
+    constexpr auto other = tdls::TiledLUppConfig<double>{.tile_size                = 3,
+                                                         .oot_pivot_threshold      = 1e30,
+                                                         .oot_first_acceptable     = false,
+                                                         .relative_pivot_threshold = 0.1};
+    using Plain          = tdls::TiledLUppSolverStatic<double, N, plain>;
+    using Other          = tdls::TiledLUppSolverStatic<double, N, other>;
+    const auto batch     = tdls_tests::make_batch<double>(N, 100, 190750, 0.5);
+    std::vector<double> A(N * N), B(N * N), x(N), y(N);
+    int piv[N], piv_other[N];
+    long total = 0;
+    for (int s = 0; s < batch.count; ++s) {
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, A.begin());
+        std::copy(batch.matrix(s), batch.matrix(s) + N * N, B.begin());
+        int oot = -1, oot_other = -1;
+        TDLS_CHECK((
+            Plain::solve<false, true, false>(A.data(), 1, piv, 1, batch.rhs(s), x.data(), 1, oot)));
+        TDLS_CHECK((Other::solve<false, true, false>(B.data(), 1, piv_other, 1, batch.rhs(s),
+                                                     y.data(), 1, oot_other)));
+        TDLS_CHECK_BITWISE(A.data(), B.data(), static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv, piv_other, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(x.data(), y.data(), static_cast<std::size_t>(N));
+        TDLS_CHECK(oot == oot_other);
+        TDLS_CHECK(oot >= 0 && oot < N);
+        total += oot;
+    }
+    TDLS_CHECK(total > 0);
 }
 
 TDLS_TEST_CASE("tiledlupp/config/long-double-thresholds-from-double-literals/N=12,tile_size=3") {

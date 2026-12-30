@@ -28,13 +28,17 @@ namespace {
 /// \brief Configuration of a shape.
 /// \tparam tile_size   tile size
 /// \tparam Interchange row interchanges
-/// \tparam under_tiles out-of-tile threshold above every entry: each column
-///                     then searches under its tile for the largest candidate
+/// \tparam under_tiles the search InTile with an out-of-tile threshold above
+///                     every entry: each column then searches under its tile
+///                     for the largest candidate
 /// \return the configuration
 template<int tile_size, tdls::RowInterchange Interchange, bool under_tiles>
 constexpr tdls::TiledLUppConfig<double> anchor_config() {
     tdls::TiledLUppConfig<double> config{.tile_size = tile_size, .row_interchange = Interchange};
-    if (under_tiles) config.oot_pivot_threshold = 1e30;
+    if (under_tiles) {
+        config.pivot_search        = tdls::PivotSearchPolicy::InTile;
+        config.oot_pivot_threshold = 1e30;
+    }
     return config;
 }
 

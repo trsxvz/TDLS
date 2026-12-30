@@ -18,9 +18,12 @@ int main() {
     double x_first[4], x_best[4];
 
     // snippet begin
-    constexpr auto first = tdls::TiledLUppConfig<double>{.tile_size = 2};
+    constexpr auto first = tdls::TiledLUppConfig<double>{
+        .tile_size = 2, .pivot_search = tdls::PivotSearchPolicy::InTile};
     constexpr auto best =
-        tdls::TiledLUppConfig<double>{.tile_size = 2, .oot_first_acceptable = false};
+        tdls::TiledLUppConfig<double>{.tile_size            = 2,
+                                      .pivot_search         = tdls::PivotSearchPolicy::InTile,
+                                      .oot_first_acceptable = false};
 
     using First = tdls::TiledLUppSolverStatic<double, 4, first>;
     using Best  = tdls::TiledLUppSolverStatic<double, 4, best>;

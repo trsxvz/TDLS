@@ -15,11 +15,12 @@
 /// on a NaN planted at every position in turn and on solvable extreme
 /// cases (uniformly tiny but normal entries), the verdicts of both
 /// TiledLUpp solvers and of the reference must all agree, under both row
-/// interchanges and both schedules, with several tiles, a partial last
-/// tile and a single tile. The NaN is planted again under the other knobs
-/// that steer the pivot choice (layout, threshold of LAPACK, scan to the
-/// best candidate), in single and double precision, through factorize(),
-/// factorize_forward_inplace() and solve_inplace().
+/// interchanges, both schedules and the three values of pivot_search, with
+/// several tiles, a partial last tile and a single tile. The NaN is planted
+/// again under the other knobs that steer the pivot choice (layout,
+/// relative threshold, scan to the best candidate), in single and double
+/// precision, through factorize(), factorize_forward_inplace() and
+/// solve_inplace().
 
 #include <algorithm>
 #include <cstdint>
@@ -42,15 +43,18 @@ constexpr int N = 12;
 /// \tparam tile        tile size
 /// \tparam schedule    schedule
 /// \tparam indices     runtime_indices
+/// \tparam search      pivot_search
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
 template<tdls::RowInterchange interchange, int tile, tdls::Schedule schedule,
-         tdls::CodegenPolicy indices = tdls::CodegenPolicy::Tested>
+         tdls::CodegenPolicy indices    = tdls::CodegenPolicy::Tested,
+         tdls::PivotSearchPolicy search = tdls::PivotSearchPolicy::InTile>
 void check_config(const double* A0, const double* b0, const bool solvable) {
     constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size       = tile,
                                                           .schedule        = schedule,
                                                           .row_interchange = interchange,
+                                                          .pivot_search    = search,
                                                           .runtime_indices = indices};
     std::vector<double> A(N * N), x(N);
     std::vector<int> piv(N);
@@ -72,7 +76,9 @@ void check_config(const double* A0, const double* b0, const bool solvable) {
 /// matches the expectation: tiles of 3 (four full tiles) and of 5 (a
 /// partial last tile) under both schedules, a single tile, each under
 /// both row interchanges, the single tile under both values of
-/// runtime_indices, which the local arrays of its kernel follow.
+/// runtime_indices, which the local arrays of its kernel follow. These use
+/// the search InTile. The searches of the whole column run on both tile
+/// sizes and on a single tile.
 /// \param[in] A0       matrix, contiguous row-major
 /// \param[in] b0       right-hand side
 /// \param[in] solvable expected verdict
@@ -94,6 +100,20 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
     check_config<logical, N, right, tdls::CodegenPolicy::Indexed>(A0, b0, solvable);
     check_config<physical, N, right, tdls::CodegenPolicy::Indexed>(A0, b0, solvable);
 
+    constexpr auto tested    = tdls::CodegenPolicy::Tested;
+    constexpr auto deferred  = tdls::PivotSearchPolicy::InColumnDeferred;
+    constexpr auto immediate = tdls::PivotSearchPolicy::InColumnImmediate;
+    check_config<logical, 3, right, tested, deferred>(A0, b0, solvable);
+    check_config<physical, 3, left, tested, deferred>(A0, b0, solvable);
+    check_config<logical, 5, left, tested, deferred>(A0, b0, solvable);
+    check_config<physical, 5, right, tested, deferred>(A0, b0, solvable);
+    check_config<logical, N, right, tested, deferred>(A0, b0, solvable);
+    check_config<logical, 3, right, tested, immediate>(A0, b0, solvable);
+    check_config<physical, 3, left, tested, immediate>(A0, b0, solvable);
+    check_config<logical, 5, left, tested, immediate>(A0, b0, solvable);
+    check_config<physical, 5, right, tested, immediate>(A0, b0, solvable);
+    check_config<physical, N, right, tested, immediate>(A0, b0, solvable);
+
     std::vector<double> A(A0, A0 + N * N), xr(N);
     std::vector<int> piv(N);
     const bool ok_ref = tdls_tests::reference_solve(A.data(), piv.data(), b0, xr.data(), N);
@@ -112,25 +132,28 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
 /// \tparam tile        tile size
 /// \tparam schedule    schedule
 /// \tparam layout      layout of the matrix
-/// \tparam lapack      relative_pivot_threshold of 1, the pivot choice of
-///                     LAPACK, instead of the default
+/// \tparam largest     relative_pivot_threshold of 1, which takes the
+///                     largest candidate, instead of 0.1
 /// \tparam first       oot_first_acceptable
 /// \tparam indices     runtime_indices
+/// \tparam search      pivot_search
 /// \param[in] seed generator seed
 template<typename T, tdls::RowInterchange interchange, int tile, tdls::Schedule schedule,
-         tdls::MatrixLayout layout, bool lapack, bool first,
-         tdls::CodegenPolicy indices = tdls::CodegenPolicy::Tested>
+         tdls::MatrixLayout layout, bool largest, bool first,
+         tdls::CodegenPolicy indices    = tdls::CodegenPolicy::Tested,
+         tdls::PivotSearchPolicy search = tdls::PivotSearchPolicy::InTile>
 void check_nan_knobs(const std::uint64_t seed) {
     constexpr int n       = 7;
     constexpr auto config = [] {
         tdls::TiledLUppConfig<T> c;
-        c.tile_size            = tile;
-        c.schedule             = schedule;
-        c.row_interchange      = interchange;
-        c.layout               = layout;
-        c.oot_first_acceptable = first;
-        c.runtime_indices      = indices;
-        if (lapack) c.relative_pivot_threshold = T(1);
+        c.tile_size                = tile;
+        c.schedule                 = schedule;
+        c.row_interchange          = interchange;
+        c.pivot_search             = search;
+        c.layout                   = layout;
+        c.oot_first_acceptable     = first;
+        c.relative_pivot_threshold = largest ? T(1) : T(0.1);
+        c.runtime_indices          = indices;
         return c;
     }();
     using Static  = tdls::TiledLUppSolverStatic<T, n, config>;
@@ -282,6 +305,19 @@ TDLS_TEST_CASE("tiledlupp/singular/nan-under-the-other-knobs") {
     check_nan_knobs<float, physical, 3, left, col, true, false, indexed>(181030);
     check_nan_knobs<double, logical, 7, left, row, true, false, indexed>(181040);
     check_nan_knobs<double, physical, 7, left, col, false, true, indexed>(181050);
+    // The searches of the whole column, which ignore the scan: both
+    // schedules, row interchanges, layouts and thresholds.
+    constexpr auto tested    = tdls::CodegenPolicy::Tested;
+    constexpr auto deferred  = tdls::PivotSearchPolicy::InColumnDeferred;
+    constexpr auto immediate = tdls::PivotSearchPolicy::InColumnImmediate;
+    check_nan_knobs<float, logical, 3, right, row, true, true, tested, deferred>(181060);
+    check_nan_knobs<float, physical, 3, right, col, false, true, tested, deferred>(181070);
+    check_nan_knobs<double, physical, 3, left, row, true, true, tested, deferred>(181080);
+    check_nan_knobs<double, logical, 3, left, col, false, true, tested, deferred>(181090);
+    check_nan_knobs<float, logical, 3, right, row, false, true, tested, immediate>(181100);
+    check_nan_knobs<float, physical, 3, right, col, true, true, tested, immediate>(181110);
+    check_nan_knobs<double, physical, 3, left, row, false, true, tested, immediate>(181120);
+    check_nan_knobs<double, logical, 3, left, col, true, true, tested, immediate>(181130);
 }
 
 TDLS_TEST_MAIN

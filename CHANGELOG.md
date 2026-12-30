@@ -96,6 +96,39 @@ the API may change between minor versions.
   eliminates a single tile in place under both values, the rows
   exchanged under `Physical` and reached through the permutation under
   `Logical`. Both solvers, bitwise identical to each other.
+- TiledLUpp: `pivot_search`, a `tdls::PivotSearchPolicy`: where the
+  pivot of a column is searched. `InColumnDeferred` (the default, see
+  Changed) and `InColumnImmediate` search the whole column at every
+  column. The first computes the candidates under the diagonal tile for
+  the current column only, and eliminates their rows once the tile is
+  factored. The second eliminates these rows with each column of the
+  tile, in the stored matrix. Both bound every multiplier by the inverse
+  of `relative_pivot_threshold`, and run the same operations in the same
+  order. The bound of `InColumnImmediate` holds under every compiler.
+  `InColumnDeferred` computes a candidate apart from the elimination that
+  follows: its bound needs the same bits from the two computations. Where
+  the target has an instruction for the fused multiply-add, both use it
+  explicitly: in the device code for NVIDIA GPUs, GCC apart, in SPIR-V,
+  in the generic mode of AdaptiveCpp, and where the compiler announces
+  the instruction (`__FMA__`, `FP_FAST_FMA`, `FP_FAST_FMAF`, or
+  `/arch:AVX2` with MSVC). `InColumnDeferred` and `InColumnImmediate` can
+  then differ by rounding errors. Elsewhere they give the same bits as
+  long as the compiler evaluates both alike. An option that lets the
+  compiler reorder the operations (`-ffast-math`, `/fp:fast`, the
+  default model of icpx) voids the bound of `InColumnDeferred`, with the
+  instruction or without it. So does a compiler that fuses only one of
+  the two computations, without announcing the instruction. On a
+  candidate that cancels, a multiplier can then exceed the bound, a
+  matrix that can be solved can be declared singular, and a solution can
+  be wrong without a warning. `InTile` is the search of 0.3.0: the tile
+  first, the rows under it only when no entry of the tile reaches
+  `oot_pivot_threshold`. The out-of-tile count keeps its meaning under
+  `InTile`; under the two others it is the number of pivots taken from a
+  row under the tile. Both solvers, with the same bits as long as the
+  compiler evaluates both alike.
+- ArrowheadLUpp: `block_pivot_search`, the `pivot_search` of TiledLUpp on
+  the diagonal blocks, `InTile` by default: the pivots of the blocks do
+  not change.
 - `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
   one of another instantiation. The functions of
   TiledLUppSolverDynamic that test the dimension against the tile size
@@ -126,9 +159,9 @@ the API may change between minor versions.
   substitutions may thus take different configurations, a tile size each
   for instance, and the caller checks the pair with a `static_assert`.
   `row_interchange` alone fixes the format. The tile size, the schedule,
-  the pivot thresholds, the pass width, the code generation knobs and the
-  solver leave it unchanged. A substitution under the other layout solves
-  the transposed system.
+  the pivot search, the pivot thresholds, the pass width, the code
+  generation knobs and the solver leave it unchanged. A substitution
+  under the other layout solves the transposed system.
 - TiledLUpp: `factorize_forward_inplace`, the first half of
   `solve_inplace`: the factorization with the forward substitution of one
   right-hand side folded in. `backward_inplace_multirhs` with one column
@@ -222,22 +255,36 @@ the API may change between minor versions.
   `A_static_stride` and `piv_static_stride` now follow `oot_diagnostics`.
   `factorize_forward_inplace` replaces the calls that used the hook.
 - Breaking: new members sit inside the configurations. In
-  TiledLUppConfig, `row_interchange` follows `schedule` and `pass_width`
-  follows `singular_floor`. In ArrowheadLUppConfig, `condensation` follows
-  `condensation_pivot_threshold` and `block_row_interchange` follows
-  `block_tile_size`. A configuration built without designated
-  initializers must place them.
+  TiledLUppConfig, `row_interchange` and `pivot_search` follow
+  `schedule`, and `pass_width` follows `singular_floor`. In
+  ArrowheadLUppConfig, `condensation` follows
+  `condensation_pivot_threshold`, `block_row_interchange` and
+  `block_pivot_search` follow `block_tile_size`. A configuration built
+  without designated initializers must place them.
 - Breaking: in the compile-time solvers of CooperativeLUpp and
   ArrowheadLUpp, the static strides come before the deduced types: the
   barrier of CooperativeLUpp, the callables of ArrowheadLUpp. A call
   that spells out one of these types must pass the strides first,
   `tdls::dynamic_stride` to keep the function arguments.
+- Breaking: TiledLUpp takes the largest entry of the whole column as
+  pivot by default, as LAPACK does: `pivot_search` defaults to
+  `InColumnDeferred`, and `relative_pivot_threshold` to 1 (0.1 before).
+  The search of 0.3.0 accepted any entry of the diagonal tile above
+  `oot_pivot_threshold`, however large the entries under the tile: the
+  multipliers were not bounded there, and the solution lost digits on
+  matrices that need a row from under the tile. On other matrices that
+  pivot, the solutions move by rounding errors from those of 0.3.0. The
+  out-of-tile count changes meaning. `oot_pivot_threshold` and
+  `oot_first_acceptable` are read under `InTile` only.
+  `pivot_search = tdls::PivotSearchPolicy::InTile` with
+  `relative_pivot_threshold = 0.1` gives the search of 0.3.0. The
+  default configuration of the TFEL adaptors and the border system of
+  ArrowheadLUpp follow the new defaults.
 - Breaking: the `tile_size` of TiledLUpp defaults to 4 (3 before):
   tiles of 4 or 5 were the fastest inside implicit MFront behaviours
   (N = 12 to 19, double, RTX 5080), 3 up to 28 % slower at N = 19. The
-  default configuration of the TFEL adaptors follows. On matrices that
-  pivot, the tiles of 4 may choose other pivots: the solutions then
-  move by rounding errors from those of 0.3.0.
+  default configuration of the TFEL adaptors follows. The solutions move
+  by rounding errors from those of 0.3.0.
 - Breaking: the `block_tile_size` of ArrowheadLUpp defaults to 4 (3
   before): tiles of 4 are 1.1 to 1.3 times faster from blocks of 14
   (RTX 5080). The solutions of the blocks eliminated by tiles move by

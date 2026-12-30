@@ -33,17 +33,20 @@ namespace {
 /// \tparam T         scalar type
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
+/// \tparam Search    pivot_search
 /// \param[in] n         system dimension (runtime)
 /// \param[in] count     number of systems
 /// \param[in] bound     half-width of the entry distribution
 /// \param[in] tolerance backward-error bound
 /// \param[in] seed      generator seed
-template<typename T, int tile_size, tdls::Schedule Schedule>
+template<typename T, int tile_size, tdls::Schedule Schedule, tdls::PivotSearchPolicy Search>
 void anchor_case(const int n, const int count, const double bound, const double tolerance,
                  const std::uint64_t seed) {
-    using Solver = tdls::TiledLUppSolverDynamic<T, tdls::TiledLUppConfig<T>{.tile_size = tile_size,
-                                                                            .schedule  = Schedule}>;
-    auto batch   = tdls_tests::make_batch<T>(n, count, seed, bound);
+    using Solver =
+        tdls::TiledLUppSolverDynamic<T, tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                                 .schedule     = Schedule,
+                                                                 .pivot_search = Search}>;
+    auto batch = tdls_tests::make_batch<T>(n, count, seed, bound);
     tdls_tests::zero_column(batch, 0, 0);
 
     bool verdicts_agree    = true;
@@ -82,58 +85,72 @@ void anchor_case(const int n, const int count, const double bound, const double 
 
 } // namespace
 
-/// Emits the RL and LL anchor cases of one (type, n, tile_size, regime) cell.
-#define TDLS_ANCHOR_CASES(T, N, TILE_SIZE, REGIME, COUNT, BOUND, TOL, SEED)                        \
-    TDLS_TEST_CASE("tiledlupp/oracle/dynamic/" #T "/n=" #N ",tile_size=" #TILE_SIZE                \
-                   ",RL," REGIME) {                                                                \
-        anchor_case<T, TILE_SIZE, tdls::Schedule::RightLooking>(N, COUNT, BOUND, TOL, SEED);       \
+/// Emits the RL and LL anchor cases of one (type, n, tile_size,
+/// search, regime) cell.
+#define TDLS_ANCHOR_CASES(T, N, TILE_SIZE, SEARCH, REGIME, COUNT, BOUND, TOL, SEED)                \
+    TDLS_TEST_CASE("tiledlupp/oracle/dynamic/" #T "/n=" #N ",tile_size=" #TILE_SIZE ",RL," #SEARCH \
+                   "," REGIME) {                                                                   \
+        anchor_case<T, TILE_SIZE, tdls::Schedule::RightLooking, tdls::PivotSearchPolicy::SEARCH>(  \
+            N, COUNT, BOUND, TOL, SEED);                                                           \
     }                                                                                              \
-    TDLS_TEST_CASE("tiledlupp/oracle/dynamic/" #T "/n=" #N ",tile_size=" #TILE_SIZE                \
-                   ",LL," REGIME) {                                                                \
-        anchor_case<T, TILE_SIZE, tdls::Schedule::LeftLooking>(N, COUNT, BOUND, TOL, SEED + 1);    \
+    TDLS_TEST_CASE("tiledlupp/oracle/dynamic/" #T "/n=" #N ",tile_size=" #TILE_SIZE ",LL," #SEARCH \
+                   "," REGIME) {                                                                   \
+        anchor_case<T, TILE_SIZE, tdls::Schedule::LeftLooking, tdls::PivotSearchPolicy::SEARCH>(   \
+            N, COUNT, BOUND, TOL, SEED + 1);                                                       \
     }
 
 // Default regime, double: the static grid plus shapes the static suite
 // does not cover.
-TDLS_ANCHOR_CASES(double, 2, 2, "default", 1000, 0.5, 1e-9, 500220)
-TDLS_ANCHOR_CASES(double, 7, 4, "default", 1000, 0.5, 1e-9, 500740)
-TDLS_ANCHOR_CASES(double, 12, 3, "default", 1000, 0.5, 1e-9, 501230)
-TDLS_ANCHOR_CASES(double, 13, 6, "default", 1000, 0.5, 1e-9, 501360)
-TDLS_ANCHOR_CASES(double, 25, 5, "default", 400, 0.5, 1e-9, 502550)
-TDLS_ANCHOR_CASES(double, 32, 4, "default", 400, 0.5, 1e-9, 503240)
-TDLS_ANCHOR_CASES(double, 33, 5, "default", 400, 0.5, 1e-9, 503350)
-TDLS_ANCHOR_CASES(double, 64, 8, "default", 120, 0.5, 1e-8, 506480)
-TDLS_ANCHOR_CASES(double, 128, 4, "default", 40, 0.5, 1e-8, 512840)
+TDLS_ANCHOR_CASES(double, 2, 2, InColumnDeferred, "default", 1000, 0.5, 1e-9, 500220)
+TDLS_ANCHOR_CASES(double, 7, 4, InColumnDeferred, "default", 1000, 0.5, 1e-9, 500740)
+TDLS_ANCHOR_CASES(double, 12, 3, InColumnDeferred, "default", 1000, 0.5, 1e-9, 501230)
+TDLS_ANCHOR_CASES(double, 13, 6, InColumnDeferred, "default", 1000, 0.5, 1e-9, 501360)
+TDLS_ANCHOR_CASES(double, 25, 5, InColumnDeferred, "default", 400, 0.5, 1e-9, 502550)
+TDLS_ANCHOR_CASES(double, 32, 4, InColumnDeferred, "default", 400, 0.5, 1e-9, 503240)
+TDLS_ANCHOR_CASES(double, 33, 5, InColumnDeferred, "default", 400, 0.5, 1e-9, 503350)
+TDLS_ANCHOR_CASES(double, 64, 8, InColumnDeferred, "default", 120, 0.5, 1e-8, 506480)
+TDLS_ANCHOR_CASES(double, 128, 4, InColumnDeferred, "default", 40, 0.5, 1e-8, 512840)
 // Tile size exceeding the dimension: a single partial tile.
-TDLS_ANCHOR_CASES(double, 5, 8, "default", 1000, 0.5, 1e-9, 500580)
-TDLS_ANCHOR_CASES(double, 2, 6, "default", 1000, 0.5, 1e-9, 500260)
+TDLS_ANCHOR_CASES(double, 5, 8, InColumnDeferred, "default", 1000, 0.5, 1e-9, 500580)
+TDLS_ANCHOR_CASES(double, 2, 6, InColumnDeferred, "default", 1000, 0.5, 1e-9, 500260)
 // Scalar corner: a 1 x 1 system on a 1 x 1 tile grid.
-TDLS_ANCHOR_CASES(double, 1, 1, "default", 1000, 0.5, 1e-9, 500110)
+TDLS_ANCHOR_CASES(double, 1, 1, InColumnDeferred, "default", 1000, 0.5, 1e-9, 500110)
 // Beyond the static grid.
-TDLS_ANCHOR_CASES(double, 100, 3, "default", 60, 0.5, 1e-8, 510030)
+TDLS_ANCHOR_CASES(double, 100, 3, InColumnDeferred, "default", 60, 0.5, 1e-8, 510030)
 
-// Stress regime, double.
-TDLS_ANCHOR_CASES(double, 7, 4, "stress", 1000, 5e-10, 1e-9, 600740)
-TDLS_ANCHOR_CASES(double, 12, 3, "stress", 1000, 5e-10, 1e-9, 601230)
-TDLS_ANCHOR_CASES(double, 13, 6, "stress", 1000, 5e-10, 1e-9, 601360)
-TDLS_ANCHOR_CASES(double, 33, 5, "stress", 400, 5e-10, 1e-9, 603350)
-TDLS_ANCHOR_CASES(double, 100, 3, "stress", 60, 5e-10, 1e-8, 610030)
+// The other search of the whole column, and the search in the tile when it
+// seldom leaves it.
+TDLS_ANCHOR_CASES(double, 7, 4, InColumnImmediate, "default", 1000, 0.5, 1e-9, 520740)
+TDLS_ANCHOR_CASES(double, 33, 5, InColumnImmediate, "default", 400, 0.5, 1e-9, 523350)
+TDLS_ANCHOR_CASES(double, 100, 3, InColumnImmediate, "default", 60, 0.5, 1e-8, 520030)
+TDLS_ANCHOR_CASES(double, 33, 5, InTile, "default", 400, 0.5, 1e-9, 533350)
 
-// Float tolerance calibration: the float acceptable-pivot threshold
-// (oot_pivot_threshold = 1e-4) deliberately keeps in-tile pivots as small as
-// 1e-4, so the worst-case element growth is |A|max / 1e-4 and the
-// backward error can legitimately reach n * eps_float * growth, around
-// 1e-2 on this grid. The reference solver (full partial pivoting) stays
-// near eps_float; the gap is the documented cost of the policy, checked
-// here, not a defect.
-// Float: representative shapes.
-TDLS_ANCHOR_CASES(float, 12, 3, "default", 1000, 0.5, 1e-2, 701230)
-TDLS_ANCHOR_CASES(float, 5, 8, "default", 1000, 0.5, 1e-2, 700580)
+// Stress regime, double: the recovery of InTile.
+TDLS_ANCHOR_CASES(double, 7, 4, InTile, "stress", 1000, 5e-10, 1e-9, 600740)
+TDLS_ANCHOR_CASES(double, 12, 3, InTile, "stress", 1000, 5e-10, 1e-9, 601230)
+TDLS_ANCHOR_CASES(double, 13, 6, InTile, "stress", 1000, 5e-10, 1e-9, 601360)
+TDLS_ANCHOR_CASES(double, 33, 5, InTile, "stress", 400, 5e-10, 1e-9, 603350)
+TDLS_ANCHOR_CASES(double, 100, 3, InTile, "stress", 60, 5e-10, 1e-8, 610030)
+
+// Float: representative shapes. A search of the whole column bounds the
+// multipliers by 1, and the error stays near eps_float.
+TDLS_ANCHOR_CASES(float, 12, 3, InColumnDeferred, "default", 1000, 0.5, 1e-5, 701230)
+TDLS_ANCHOR_CASES(float, 5, 8, InColumnDeferred, "default", 1000, 0.5, 1e-5, 700580)
+TDLS_ANCHOR_CASES(float, 12, 3, InColumnImmediate, "default", 1000, 0.5, 1e-5, 701230)
+TDLS_ANCHOR_CASES(float, 5, 8, InColumnImmediate, "default", 1000, 0.5, 1e-5, 700580)
+// Float under InTile: the acceptable-pivot threshold (oot_pivot_threshold =
+// 1e-4) deliberately keeps in-tile pivots as small as 1e-4, so the
+// worst-case element growth is |A|max / 1e-4 and the backward error can
+// legitimately reach n * eps_float * growth, around 1e-2 on this grid. The
+// gap with the reference solver (full partial pivoting) is the documented
+// cost of the policy, checked here, not a defect.
+TDLS_ANCHOR_CASES(float, 12, 3, InTile, "default", 1000, 0.5, 1e-2, 701230)
+TDLS_ANCHOR_CASES(float, 5, 8, InTile, "default", 1000, 0.5, 1e-2, 700580)
 
 // Long double: the same two shapes under the default configuration,
 // whose thresholds are double literals. The backward error accumulates
 // in double, so the double tolerance applies.
-TDLS_ANCHOR_CASES(long double, 12, 3, "default", 1000, 0.5, 1e-9, 801230)
-TDLS_ANCHOR_CASES(long double, 5, 8, "default", 1000, 0.5, 1e-9, 800580)
+TDLS_ANCHOR_CASES(long double, 12, 3, InColumnDeferred, "default", 1000, 0.5, 1e-9, 801230)
+TDLS_ANCHOR_CASES(long double, 5, 8, InColumnDeferred, "default", 1000, 0.5, 1e-9, 800580)
 
 TDLS_TEST_MAIN

@@ -720,9 +720,9 @@ TDLS_TEST_CASE("tiledlupp/adaptors/substitution-entry-points-reproduce-raw") {
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/oot-counter-reproduces-raw") {
-    // Entries below oot_pivot_threshold on every column, so the counters
-    // carry real weight; the first column always fires.
-    tdls_tests::UniformGenerator gen(210900, 5e-11);
+    // Random entries: some pivots come from under their tile, so that the
+    // counters carry real weight.
+    tdls_tests::UniformGenerator gen(210900, 0.5);
     MockMatrix A;
     MockVector b, x;
     double A_raw[N * N], b_raw[N], x_raw[N];
@@ -890,14 +890,21 @@ TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-reproduce-raw") {
     two_halves_case<tiles_of_4, tiles_of_5>(211400);
     two_halves_case<physical, physical>(211500);
     two_halves_case<physical_single_tile, physical>(211600);
+    constexpr auto in_tile = tdls::TiledLUppConfig<double>{
+        .tile_size = 4, .pivot_search = tdls::PivotSearchPolicy::InTile};
+    constexpr auto immediate = tdls::TiledLUppConfig<double>{
+        .tile_size = 4, .pivot_search = tdls::PivotSearchPolicy::InColumnImmediate};
+    two_halves_case<in_tile, immediate>(212100);
+    two_halves_case<immediate, tiles_of_4>(212200);
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-default-config-and-strided") {
     // The default-configuration overloads, on strided views: both halves
     // reach the external residency of the default solver. The matrix and
-    // the column have a stride each.
+    // the column have a stride each. Random entries: some pivots come from
+    // under their tile.
     constexpr int stride = 3, y_stride = 2;
-    tdls_tests::UniformGenerator gen(211700, 5e-11);
+    tdls_tests::UniformGenerator gen(211700, 0.5);
     double A[N * N * stride]{}, y[N * y_stride]{}, A_raw[N * N * stride]{}, y_raw[N * y_stride]{};
     double A_free[N * N * stride]{}, y_free[N * y_stride]{};
     int piv[N], piv_raw[N], piv_free[N];
@@ -945,6 +952,13 @@ TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-runtime-matrix-and-strided-column"
     tdls::backward_inplace_multirhs(A, piv, y_view);
     RawDynamic::backward_inplace_multirhs(N, 1, A_raw, 1, piv_raw, 1, y_raw, y_stride, 0);
     TDLS_CHECK_BITWISE(y, y_raw, static_cast<std::size_t>(N) * y_stride);
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/pivot_search") {
+    explicit_config_case<tdls::TiledLUppConfig<double>{
+        .tile_size = 3, .pivot_search = tdls::PivotSearchPolicy::InTile}>(211900);
+    explicit_config_case<tdls::TiledLUppConfig<double>{
+        .tile_size = 3, .pivot_search = tdls::PivotSearchPolicy::InColumnImmediate}>(212000);
 }
 
 TDLS_TEST_MAIN

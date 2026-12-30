@@ -861,14 +861,14 @@ template<typename MatrixType, typename PivotType>
     return factorize<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv);
 }
 
-/// \brief Counting overload of factorize: also reports the number of
-/// columns whose best in-tile pivot fell below oot_pivot_threshold.
+/// \brief Counting overload of factorize: also reports the out-of-tile
+/// count (see TiledLUppConfig::pivot_search).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix.
 template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
@@ -879,8 +879,8 @@ factorize(MatrixType& A, PivotType& piv, int& oot_count) {
 /// \brief Default-configuration counting overload of factorize.
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix.
 template<typename MatrixType, typename PivotType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
@@ -923,16 +923,16 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x) {
     return solve<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, b, x);
 }
 
-/// \brief Counting overload of solve: also reports the number of
-/// columns whose best in-tile pivot fell below oot_pivot_threshold.
+/// \brief Counting overload of solve: also reports the out-of-tile count
+/// (see TiledLUppConfig::pivot_search).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in]     b         right-hand side, in original order
 /// \param[out]    x         solution, of the same shape as b
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix.
 template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
          typename RhsType, typename SolutionType>
@@ -946,8 +946,8 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in]     b         right-hand side, in original order
 /// \param[out]    x         solution, of the same shape as b
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix.
 template<typename MatrixType, typename PivotType, typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
@@ -996,15 +996,15 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
     return solve_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, y);
 }
 
-/// \brief Counting overload of solve_inplace: also reports the number
-/// of columns whose best in-tile pivot fell below oot_pivot_threshold.
+/// \brief Counting overload of solve_inplace: also reports the
+/// out-of-tile count (see TiledLUppConfig::pivot_search).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         right-hand side on entry, solution on exit
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
@@ -1019,8 +1019,8 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         right-hand side on entry, solution on exit
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
@@ -1069,16 +1069,15 @@ factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
 }
 
 /// \brief Counting overload of factorize_forward_inplace: also reports the
-/// number of columns whose best in-tile pivot fell below
-/// oot_pivot_threshold.
+/// out-of-tile count (see TiledLUppConfig::pivot_search).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         vector-like: right-hand side on entry, L^-1 P y
 ///                on exit, the column that the second half reads
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix (y is then unspecified, partially
 ///         updated or untouched depending on the path).
 template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
@@ -1094,8 +1093,8 @@ factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         vector-like: right-hand side on entry, L^-1 P y
 ///                on exit, the column that the second half reads
-/// \param[out]    oot_count number of columns whose best in-tile
-///                pivot fell below oot_pivot_threshold
+/// \param[out]    oot_count out-of-tile count (see
+///                TiledLUppConfig::pivot_search)
 /// \return false on a singular matrix (y is then unspecified, partially
 ///         updated or untouched depending on the path).
 template<typename MatrixType, typename PivotType, typename VectorType>

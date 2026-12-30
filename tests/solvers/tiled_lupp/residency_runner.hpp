@@ -48,11 +48,12 @@ enum class SolvePath {
 /// \tparam N               system dimension
 /// \tparam tile_size       tile size
 /// \tparam Schedule        elimination schedule
+/// \tparam Search          pivot_search
 /// \tparam internal_rhs    residency of the right-hand side and solution
 /// \tparam internal_piv    residency of the pivot
 /// \tparam internal_matrix residency of the matrix
-template<typename T, int N, int tile_size, tdls::Schedule Schedule, bool internal_rhs,
-         bool internal_piv, bool internal_matrix>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::PivotSearchPolicy Search,
+         bool internal_rhs, bool internal_piv, bool internal_matrix>
 struct ResidencyRunner {
     static_assert(N <= 32, "the runner keeps internal storage on the stack");
 
@@ -73,8 +74,11 @@ struct ResidencyRunner {
     /// \return false on a singular matrix.
     [[nodiscard]] static bool run(const T* A0, const T* b0, const SolvePath path, T* A_out,
                                   int* piv_out, T* x_out, int& oot) {
-        using Solver = tdls::TiledLUppSolverStatic<
-            T, N, tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule}>;
+        using Solver =
+            tdls::TiledLUppSolverStatic<T, N,
+                                        tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                                 .schedule     = Schedule,
+                                                                 .pivot_search = Search}>;
 
         // Matrix storage.
         [[maybe_unused]] T A_local[N * N];
@@ -94,8 +98,8 @@ struct ResidencyRunner {
             A_stride = arena_count;
         }
 
-        // Pivot storage.
-        [[maybe_unused]] int piv_local[N];
+        // Pivot storage, zero-filled in both residencies.
+        [[maybe_unused]] int piv_local[N] = {};
         std::vector<int> piv_arena;
         int* piv;
         int piv_stride;

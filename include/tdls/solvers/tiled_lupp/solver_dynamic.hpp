@@ -12,18 +12,17 @@
 /// licensing conditions.
 ///
 /// Same algorithm as TiledLUppSolverStatic (solver_static.hpp): tiled LU
-/// with logical partial pivoting, in-tile threshold pivoting, out-of-tile
-/// recovery,
-/// reciprocal-diagonal factored format, right- and left-looking
-/// schedules, and the same tiled elimination under the physical row
-/// interchanges (Config.row_interchange). A matrix of at most tile_size
-/// unknowns is eliminated in place as a single tile under both row
-/// interchanges, a choice made at run time. The difference is that the
-/// system dimension n is a
-/// runtime function parameter instead of a template parameter. Only the
-/// tile size (Config.tile_size) stays compile-time: register tiles keep
-/// a fixed tile_size x tile_size footprint, while all loop bounds over
-/// tiles and inside partial tiles are runtime values.
+/// with logical partial pivoting, the same searches of the pivots
+/// (Config.pivot_search) and threshold pivoting, reciprocal-diagonal
+/// factored format, right- and left-looking schedules, and the same
+/// tiled elimination under the physical row interchanges
+/// (Config.row_interchange). A matrix of at most tile_size unknowns is
+/// eliminated in place as a single tile under both row interchanges, a
+/// choice made at run time. The difference is that the system dimension
+/// n is a runtime function parameter instead of a template parameter.
+/// Only the tile size (Config.tile_size) stays compile-time: register
+/// tiles keep a fixed tile_size x tile_size footprint, while all loop
+/// bounds over tiles and inside partial tiles are runtime values.
 ///
 /// Deliberate differences with the compile-time solver:
 ///   - No unroll pragma anywhere: with runtime bounds nothing can be
@@ -175,8 +174,7 @@ struct TiledLUppSolverDynamicImpl {
 namespace tdls {
 
 /// \brief Runtime-size tiled dense LU factorization with logical partial
-/// pivoting and out-of-tile pivot recovery, solving one n x n system per
-/// call.
+/// pivoting, solving one n x n system per call.
 ///
 /// All entry points are static, host- and device-callable, and take the
 /// dimension n plus raw pointers pre-offset by the caller with one runtime

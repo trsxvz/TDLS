@@ -22,14 +22,14 @@ int main() {
 
     int piv[4];
 
-    // one more argument: the columns whose best in-tile pivot fell below the threshold
+    // one more argument: the number of pivots taken from a row under the tile
     int oot_count;
     if (!Solver::factorize<true, true>(A, 1, piv, 1, oot_count)) return 1;
 
-    const bool searched_below_the_tile = oot_count == 1 && piv[0] == 2;
+    const bool took_row_2 = oot_count == 1 && piv[0] == 2;
     // snippet end
 
-    if (!searched_below_the_tile) return 1;
+    if (!took_row_2) return 1;
     Solver::substitute<true, true, true>(A, 1, piv, 1, b, x, 1);
     return snippets::check(x, expected, 4);
 }

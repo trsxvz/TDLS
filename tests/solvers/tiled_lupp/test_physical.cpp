@@ -144,9 +144,15 @@ void strided_halves(const int n, const std::vector<T>& A, const std::vector<T>& 
 template<typename T, int N, tdls::MatrixLayout L>
 void physical_case(const int family, std::mt19937_64& g) {
     constexpr bool col = L == tdls::MatrixLayout::ColMajor;
-    constexpr tdls::TiledLUppConfig<T> lc{.tile_size = N, .layout = L};
-    constexpr tdls::TiledLUppConfig<T> pc{
-        .tile_size = N, .row_interchange = tdls::RowInterchange::Physical, .layout = L};
+    constexpr tdls::TiledLUppConfig<T> lc{.tile_size    = N,
+                                          .pivot_search = tdls::PivotSearchPolicy::InTile,
+                                          .relative_pivot_threshold = T(0.1),
+                                          .layout                   = L};
+    constexpr tdls::TiledLUppConfig<T> pc{.tile_size       = N,
+                                          .row_interchange = tdls::RowInterchange::Physical,
+                                          .pivot_search    = tdls::PivotSearchPolicy::InTile,
+                                          .relative_pivot_threshold = T(0.1),
+                                          .layout                   = L};
     using Log = tdls::TiledLUppSolverStatic<T, N, lc>;
     using Phy = tdls::TiledLUppSolverStatic<T, N, pc>;
     using Dyn = tdls::TiledLUppSolverDynamic<T, pc>;
@@ -285,8 +291,9 @@ struct Tally {
     long singular     = 0; ///< singular verdicts
 };
 
-/// \brief Logical configuration of a tiled case. The out-of-tile threshold
-/// of 0.25 sends the search of a random matrix below its tiles.
+/// \brief Logical configuration of a tiled case. Under the search InTile, the
+/// out-of-tile threshold of 0.25 sends the search of a random matrix below
+/// its tiles.
 /// \tparam T scalar type
 /// \param[in] tile   tile size
 /// \param[in] s      schedule
@@ -298,12 +305,14 @@ template<typename T>
 constexpr tdls::TiledLUppConfig<T>
 tiled(const int tile, const tdls::Schedule s, const tdls::MatrixLayout l,
       const tdls::CodegenPolicy unroll = tdls::CodegenPolicy::Forced, const bool first = true) {
-    return {.tile_size            = tile,
-            .schedule             = s,
-            .oot_pivot_threshold  = T(0.25),
-            .oot_first_acceptable = first,
-            .unroll_loops         = unroll,
-            .layout               = l};
+    return {.tile_size                = tile,
+            .schedule                 = s,
+            .pivot_search             = tdls::PivotSearchPolicy::InTile,
+            .oot_pivot_threshold      = T(0.25),
+            .oot_first_acceptable     = first,
+            .relative_pivot_threshold = T(0.1),
+            .unroll_loops             = unroll,
+            .layout                   = l};
 }
 
 /// \brief A configuration with physical row interchanges.
@@ -657,8 +666,10 @@ void runtime_case(const int n, const int family, std::mt19937_64& g, Tally& tall
 /// \tparam N dimension
 template<typename T, int N>
 void weak_pivot_case() {
-    constexpr tdls::TiledLUppConfig<T> lc{.tile_size = N};
-    constexpr tdls::TiledLUppConfig<T> pc{.row_interchange = tdls::RowInterchange::Physical};
+    constexpr tdls::TiledLUppConfig<T> lc{.tile_size    = N,
+                                          .pivot_search = tdls::PivotSearchPolicy::InTile};
+    constexpr tdls::TiledLUppConfig<T> pc{.row_interchange = tdls::RowInterchange::Physical,
+                                          .pivot_search    = tdls::PivotSearchPolicy::InTile};
     using Log    = tdls::TiledLUppSolverStatic<T, N, lc>;
     using Phy    = tdls::TiledLUppSolverStatic<T, N, pc>;
     using Dyn    = tdls::TiledLUppSolverDynamic<T, pc>;

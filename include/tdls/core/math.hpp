@@ -64,6 +64,80 @@ template<typename T>
 #pragma GCC diagnostic pop
 #endif
 
+/// \brief Whether the target has an instruction for the fused multiply-add
+/// on T, x * y + z rounded once. Without it std::fma is a slow library call.
+///
+/// True for double and float in every device pass but those of AMD. Some
+/// compilers build the host and the device code in one such pass (nvc++ for
+/// a GPU, the generic mode of AdaptiveCpp): on a processor without the
+/// instruction their host code calls the library function.
+///
+/// Elsewhere, and for AMD, the compiler announces the instruction: by
+/// FP_FAST_FMA (double) and FP_FAST_FMAF (float), which the C library
+/// derives from macros of the compiler, by __FMA__ on x86, where clang
+/// defines this one only, or by __AVX2__ under MSVC. The host pass of HIP
+/// holds the FP_FAST_FMA of the device: it reads __FMA__ only. GCC defines
+/// __FMA__ on 32-bit x86 too, where it computes on the x87 by default and
+/// std::fma is the library call. False for long double, and where nothing
+/// announces the instruction.
+/// \tparam T scalar type
+template<typename T>
+inline constexpr bool has_fused_multiply_add = false;
+#if (TDLS_DETAIL_TARGET_GPU && !defined(TDLS_DETAIL_PASS_AMDGCN)) || defined(__FMA__) ||           \
+    (defined(TDLS_DETAIL_COMPILER_MSVC) && defined(__AVX2__))
+template<>
+inline constexpr bool has_fused_multiply_add<double> = true;
+template<>
+inline constexpr bool has_fused_multiply_add<float> = true;
+#elif !(defined(TDLS_DETAIL_COMPILER_HIP_CLANG) && defined(TDLS_DETAIL_PASS_HOST))
+#if defined(FP_FAST_FMA) || defined(__FP_FAST_FMA)
+template<>
+inline constexpr bool has_fused_multiply_add<double> = true;
+#endif
+#if defined(FP_FAST_FMAF) || defined(__FP_FAST_FMAF)
+template<>
+inline constexpr bool has_fused_multiply_add<float> = true;
+#endif
+#endif
+
+/// \brief x * y + z rounded once, usable in constant expressions.
+///
+/// std::fma is not constexpr before C++23: a constant evaluation rounds the
+/// product and the sum.
+/// \tparam T scalar type
+/// \param[in] x first factor
+/// \param[in] y second factor
+/// \param[in] z term
+/// \return x * y + z
+template<typename T>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr T
+fused_multiply_add(const T x, const T y, const T z) noexcept {
+    if (__builtin_is_constant_evaluated()) return x * y + z;
+    return std::fma(x, y, z);
+}
+
+/// \def TDLS_DETAIL_ADD_PRODUCT
+/// \brief The statement value += x * y on the scalar type T of the scope.
+///
+/// A compiler may fuse this statement at one place and not at another. Two
+/// places that must compute the same bits set the constant single_rounding:
+/// both are then fused wherever has_fused_multiply_add holds. Elsewhere, and
+/// without the constant, the statement is left to the compiler. A macro, not
+/// a function: once inlined, a function gives other instructions with GCC.
+#define TDLS_DETAIL_ADD_PRODUCT(single_rounding, value, x, y)                                      \
+    if constexpr ((single_rounding) && ::tdls::detail::has_fused_multiply_add<T>)                  \
+        value = ::tdls::detail::fused_multiply_add<T>(x, y, value);                                \
+    else                                                                                           \
+        value += (x) * (y)
+
+/// \def TDLS_DETAIL_SUBTRACT_PRODUCT
+/// \brief The statement value -= x * y, the pair of TDLS_DETAIL_ADD_PRODUCT.
+#define TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, value, x, y)                                 \
+    if constexpr ((single_rounding) && ::tdls::detail::has_fused_multiply_add<T>)                  \
+        value = ::tdls::detail::fused_multiply_add<T>(-(x), y, value);                             \
+    else                                                                                           \
+        value -= (x) * (y)
+
 /// \brief A dimension hidden from the optimizer of nvcc when it compiles
 /// device code for Blackwell (sm_100 and later), the identity elsewhere.
 ///

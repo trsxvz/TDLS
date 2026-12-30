@@ -11,10 +11,10 @@
 /// (see the LICENSE file). CEA may also distribute it under specific
 /// licensing conditions.
 ///
-/// Knob types shared by the configuration of every solver family: the
+/// Knob types shared by the configurations of the solver families: the
 /// elimination schedule of a factorization, the row interchanges of its
-/// partial pivoting and the memory layout of a dense matrix. Each family
-/// configuration carries its own members of these types.
+/// partial pivoting, the search of its pivots and the memory layout of a
+/// dense matrix. Each configuration carries the members it needs.
 ///
 /// The families also share one calling convention. Every operand is a
 /// raw pointer pre-offset by the caller plus one runtime element
@@ -206,6 +206,17 @@ template<int... s>
 inline constexpr bool any_static_stride = ((s != dynamic_stride) || ...);
 
 } // namespace detail
+
+
+
+/// \brief Where TiledLUpp searches the pivot of a column, and when the rows
+/// under the diagonal tile receive the eliminations of that tile
+/// (TiledLUppConfig::pivot_search).
+enum class PivotSearchPolicy {
+    InTile,           ///< In the tile. Under it only when no entry of the tile is acceptable.
+    InColumnDeferred, ///< In the whole column. The rows under the tile are eliminated after it.
+    InColumnImmediate ///< In the whole column. The rows under the tile are eliminated with it.
+};
 
 
 

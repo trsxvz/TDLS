@@ -10,7 +10,8 @@
 # machines that have a device.
 # The test suites compile at -O3 in the GCC and Clang jobs, the default
 # of TDLS_TESTS_OPTIMIZATION and the level of the Release builds, which
-# exercises the optimizer the most. The sanitizer job compiles at -O1.
+# exercises the optimizer the most. The sanitizer job compiles at -O1,
+# except the suite contraction of TiledLUpp, which keeps -O2.
 # Two caches speed the runs up. Every compiling job compiles through
 # ccache, whose files are kept in the cache of GitHub Actions
 # (setup-ccache, save-ccache, clean_ccache). Every test includes the

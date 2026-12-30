@@ -8,14 +8,20 @@
 find_package(Threads REQUIRED)
 
 # tdls_add_solver_suites(FAMILY <family> DIRECTORY <directory>
-#                        SUITES <suite>... [LIBRARIES <library>...])
+#                        SUITES <suite>... [SOURCE <suite>]
+#                        [LIBRARIES <library>...])
 # Builds <directory>/test_<suite>.cpp into tdls_test_<family>_<suite> and
-# registers it as the ctest entry solvers.<family>.<suite>.
+# registers it as the ctest entry solvers.<family>.<suite>. SOURCE names the
+# suite whose file is built, when a suite is another build of it.
 function(tdls_add_solver_suites)
-    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "FAMILY;DIRECTORY" "SUITES;LIBRARIES")
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "FAMILY;DIRECTORY;SOURCE" "SUITES;LIBRARIES")
     foreach(suite IN LISTS ARG_SUITES)
         set(target tdls_test_${ARG_FAMILY}_${suite})
-        add_executable(${target} EXCLUDE_FROM_ALL ${ARG_DIRECTORY}/test_${suite}.cpp)
+        set(source ${suite})
+        if(ARG_SOURCE)
+            set(source ${ARG_SOURCE})
+        endif()
+        add_executable(${target} EXCLUDE_FROM_ALL ${ARG_DIRECTORY}/test_${source}.cpp)
         add_dependencies(buildtests ${target})
         target_link_libraries(${target} PRIVATE tdls::tdls ${ARG_LIBRARIES})
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
@@ -124,6 +130,8 @@ tdls_add_solver_suites(
         tile_sizes
         singular
         config_knobs
+        pivot_search
+        contraction
         adaptors
         cross_full
         dynamic_edges
@@ -134,6 +142,45 @@ tdls_add_solver_suites(
         static_strides
         runtime_indices
         factor_format)
+
+# The suite contraction is built twice. Its first build allows the contraction
+# that the other suites forbid. It compiles at -O2 whatever
+# TDLS_TESTS_OPTIMIZATION says: GCC then fuses at one place and not at another
+# most often, which the suite does not see at -O1. The second build,
+# contraction_off, forbids the contraction as the other suites do: the explicit
+# multiply-adds alone are fused, and a place written without one rounds in
+# another way. On x86 both take the FMA instructions, when a program built with
+# them runs on this processor. Elsewhere they take the default instructions of
+# the target. The default model of icpx reorders the operations, which voids the
+# bound of the search. -fp-model=precise keeps their order and allows the
+# contraction, -fno-fast-math keeps their order only. With MSVC the suite is
+# built once, at the default options, where nothing is fused.
+if(TDLS_HAVE_FFP_CONTRACT_OFF)
+    tdls_add_solver_suites(
+        FAMILY tiledlupp
+        DIRECTORY tiled_lupp
+        SOURCE contraction
+        SUITES contraction_off)
+    target_compile_options(
+        tdls_test_tiledlupp_contraction
+        PRIVATE
+            $<IF:$<CXX_COMPILER_ID:IntelLLVM>,-fp-model=precise,-ffp-contract=fast>
+            $<$<CONFIG:Release>:-O2>)
+    target_compile_options(
+        tdls_test_tiledlupp_contraction_off
+        PRIVATE $<$<CXX_COMPILER_ID:IntelLLVM>:-fno-fast-math>)
+    if(NOT CMAKE_CROSSCOMPILING)
+        include(CheckCXXSourceRuns)
+        set(CMAKE_REQUIRED_FLAGS -mfma)
+        check_cxx_source_runs("int main() { return __builtin_cpu_supports(\"fma\") ? 0 : 1; }"
+                              TDLS_HAVE_FMA_INSTRUCTIONS)
+        unset(CMAKE_REQUIRED_FLAGS)
+        if(TDLS_HAVE_FMA_INSTRUCTIONS)
+            target_compile_options(tdls_test_tiledlupp_contraction PRIVATE -mfma)
+            target_compile_options(tdls_test_tiledlupp_contraction_off PRIVATE -mfma)
+        endif()
+    endif()
+endif()
 
 tdls_add_reject_cases(
     FAMILY tiledlupp

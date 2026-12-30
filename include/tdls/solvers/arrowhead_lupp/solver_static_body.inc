@@ -2234,15 +2234,15 @@ struct ArrowheadLUppSolverStaticImpl<T, Shape, Config, TDLS_DETAIL_INLINING_VALU
     /// \brief Factors F in place in registers (ArrowheadLUppConfig::
     /// block_row_interchange), by TiledLUpp with physical row interchanges
     /// (PhysicalBlockSolver). F is the block as TiledLUpp factors it, D_k or
-    /// D_k^T under the column-major layout, S x S by rows. The pivot rule
-    /// is the in-tile rule of TiledLUpp over a single tile; the rows are
-    /// interchanged physically and whole. On exit F holds L below its
-    /// diagonal and U above it, in logical row order, with 1 / pivot on the
-    /// diagonal (the format of TiledLUpp, row by row), and p[j] is the row
-    /// interchanged with row j at step j. The multipliers of L are checked
-    /// as lower_pass checks them, inside the elimination. Once the loops are
-    /// unrolled and under runtime_indices = Tested, every index is known at
-    /// compile time and F stays in registers.
+    /// D_k^T under the column-major layout, S x S by rows. The pivot rule is
+    /// that of TiledLUpp over a single tile; the rows are interchanged
+    /// physically and whole. On exit F holds L below its diagonal and U
+    /// above it, in logical row order, with 1 / pivot on the diagonal (the
+    /// format of TiledLUpp, row by row), and p[j] is the row interchanged
+    /// with row j at step j. The multipliers of L are checked as lower_pass
+    /// checks them, inside the elimination. Once the loops are unrolled and
+    /// under runtime_indices = Tested, every index is known at compile time
+    /// and F stays in registers.
     /// \param[in,out] F the block on entry, its factors on exit
     /// \param[out]    p the interchanges
     /// \return 0 when L passes the check, 1 when it fails it, 2 when no

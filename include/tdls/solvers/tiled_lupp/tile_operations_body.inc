@@ -36,9 +36,11 @@ struct TiledLUppTileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_
     /// here, where it already had to happen.
     /// \tparam row_extent active row extent of the tile
     /// \tparam col_extent active column extent of the tile
+    /// \tparam single_rounding whether the multiply-adds are fused explicitly
+    ///         where the target has the instruction
     /// \param[in,out] t register tile
     /// \param[in]     k column to eliminate
-    template<int row_extent, int col_extent>
+    template<int row_extent, int col_extent, bool single_rounding = false>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     eliminate_column(T* TDLS_RESTRICT t, int k) noexcept {
         const T inv_pivot    = T(1) / t[k * tile_size + k];
@@ -49,13 +51,15 @@ struct TiledLUppTileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_
                 t[i * tile_size + k] *= inv_pivot;
                 TDLS_FORCE_UNROLL
                 for (int j = k + 1; j < col_extent; ++j)
-                    t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
+                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, t[i * tile_size + j],
+                                                 t[i * tile_size + k], t[k * tile_size + j]);
             }
         } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
             for (int i = k + 1; i < row_extent; ++i) {
                 t[i * tile_size + k] *= inv_pivot;
                 for (int j = k + 1; j < col_extent; ++j)
-                    t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
+                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, t[i * tile_size + j],
+                                                 t[i * tile_size + k], t[k * tile_size + j]);
             }
         } else {
             TDLS_NO_UNROLL
@@ -63,7 +67,8 @@ struct TiledLUppTileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_
                 t[i * tile_size + k] *= inv_pivot;
                 TDLS_NO_UNROLL
                 for (int j = k + 1; j < col_extent; ++j)
-                    t[i * tile_size + j] -= t[i * tile_size + k] * t[k * tile_size + j];
+                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, t[i * tile_size + j],
+                                                 t[i * tile_size + k], t[k * tile_size + j]);
             }
         }
     }

@@ -90,13 +90,16 @@ using tdls_tests::W;
 /// \param[in] schedule  schedule
 /// \param[in] layout    layout of the stored matrix
 /// \param[in] relative  relative pivot threshold
+/// \param[in] search    where the pivots are searched
 /// \return the configuration
 template<typename T>
-constexpr tdls::TiledLUppConfig<T> one_tile(const int tile_size, const tdls::Schedule schedule,
-                                            const tdls::MatrixLayout layout,
-                                            const double relative = 1.0) {
+constexpr tdls::TiledLUppConfig<T>
+one_tile(const int tile_size, const tdls::Schedule schedule, const tdls::MatrixLayout layout,
+         const double relative                = 1.0,
+         const tdls::PivotSearchPolicy search = tdls::PivotSearchPolicy::InTile) {
     return tdls::TiledLUppConfig<T>{.tile_size                = tile_size,
                                     .schedule                 = schedule,
+                                    .pivot_search             = search,
                                     .relative_pivot_threshold = static_cast<T>(relative),
                                     .layout                   = layout};
 }
@@ -619,6 +622,22 @@ TDLS_TEST_CASE("tiledlupp/single_tile/tiled") {
     tiled_case<float, 2, one_tile<float>(2, Schedule::LeftLooking, MatrixLayout::RowMajor)>(171150);
     tiled_case<double, 1, one_tile<double>(1, Schedule::RightLooking, MatrixLayout::RowMajor)>(
         171160);
+}
+// The searches of the whole column: the row of diag(A, 1) under the tile
+// takes part in them, and changes nothing.
+TDLS_TEST_CASE("tiledlupp/single_tile/as-leading-tile/whole-column") {
+    tiled_case<double, 5,
+               one_tile<double>(5, Schedule::RightLooking, MatrixLayout::RowMajor, 1.0,
+                                tdls::PivotSearchPolicy::InColumnDeferred)>(171170);
+    tiled_case<double, 4,
+               one_tile<double>(4, Schedule::LeftLooking, MatrixLayout::ColMajor, 0.1,
+                                tdls::PivotSearchPolicy::InColumnDeferred)>(171180);
+    tiled_case<double, 5,
+               one_tile<double>(5, Schedule::LeftLooking, MatrixLayout::RowMajor, 1.0,
+                                tdls::PivotSearchPolicy::InColumnImmediate)>(171190);
+    tiled_case<float, 4,
+               one_tile<float>(4, Schedule::RightLooking, MatrixLayout::RowMajor, 0.1,
+                               tdls::PivotSearchPolicy::InColumnImmediate)>(171200);
 }
 
 TDLS_TEST_MAIN

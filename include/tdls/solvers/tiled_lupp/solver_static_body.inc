@@ -33,12 +33,37 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \brief Acceptable-pivot threshold of the out-of-tile search, read
     /// once from the configuration (see TiledLUppConfig::oot_pivot_threshold).
     static constexpr T oot_pivot_threshold = Config.oot_pivot_threshold;
-    /// \brief Relative threshold of the in-tile pivot choice, read once
-    /// from the configuration (see TiledLUppConfig::relative_pivot_threshold).
+    /// \brief Relative threshold of the pivot choice, read once from the
+    /// configuration (see TiledLUppConfig::relative_pivot_threshold).
     static constexpr T relative_pivot_threshold = Config.relative_pivot_threshold;
-    /// \brief Singularity floor of the out-of-tile recovery, read once
-    /// from the configuration (see TiledLUppConfig::singular_floor).
+    /// \brief Singularity floor, read once from the configuration (see
+    /// TiledLUppConfig::singular_floor).
     static constexpr T singular_floor = Config.singular_floor;
+    /// \brief Whether the pivot is searched in the tile first, the rows
+    /// under it being a recovery (see TiledLUppConfig::pivot_search).
+    static constexpr bool in_tile = Config.pivot_search == PivotSearchPolicy::InTile;
+    /// \brief Whether the rows under the tile receive each elimination of
+    /// the tile before the next column is searched, in the stored matrix
+    /// (see TiledLUppConfig::pivot_search).
+    static constexpr bool immediate = Config.pivot_search == PivotSearchPolicy::InColumnImmediate;
+    /// \brief Whether the multiply-adds that eliminate a row are fused
+    /// explicitly where the target has the instruction. Under
+    /// PivotSearchPolicy::InColumnDeferred a value is computed twice, to be
+    /// compared and to be eliminated, and both must be the same bits. A single
+    /// tile rounds alike, to keep the bits of the tiled elimination.
+    static constexpr bool single_rounding =
+        Config.pivot_search == PivotSearchPolicy::InColumnDeferred;
+    /// \brief Magnitude that a candidate must reach to be preferred to a
+    /// larger one, besides the relative threshold: oot_pivot_threshold for
+    /// a search in the tile, singular_floor for a search in the column.
+    static constexpr T kept_pivot_floor = in_tile ? oot_pivot_threshold : singular_floor;
+    /// \brief Unroll policy of the loops that bring a candidate under the
+    /// tile up to date: unroll_loops where every column runs them, no
+    /// pragma under PivotSearchPolicy::InTile, where they are a cold path.
+    /// The conversion drops the const of the member: nvcc 12.3 and 12.4
+    /// refuse a conditional whose two enumerators differ by it.
+    static constexpr CodegenPolicy search_unroll_loops =
+        in_tile ? CodegenPolicy::CompilerChoice : CodegenPolicy(Config.unroll_loops);
     /// \brief Whether the solve uses the transpose of the factored matrix.
     /// The solver factors S, the stored matrix read row-major, so that the
     /// tiles are read in address order whatever the layout. Under
@@ -87,8 +112,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                   "TiledLUppSolverStatic: relative_pivot_threshold must be in (0, 1]");
     static_assert(singular_floor > T(0), "TiledLUppSolverStatic: singular_floor must be positive");
     static_assert(singular_floor <= oot_pivot_threshold,
-                  "TiledLUppSolverStatic: singular_floor must not exceed oot_pivot_threshold (the "
-                  "floor applies to the out-of-tile recovery path)");
+                  "TiledLUppSolverStatic: singular_floor must not exceed oot_pivot_threshold "
+                  "(InTile accepts any pivot of the tile that reaches this threshold)");
     static_assert(tile_size >= 1, "TiledLUppSolverStatic: tile size must be >= 1");
     static_assert(pass_width >= 0, "TiledLUppSolverStatic: pass_width must not be negative");
 
@@ -377,18 +402,57 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /* =====================================================================
-       Diagonal-tile factorization with out-of-tile pivoting.
+       Diagonal-tile factorization and search of its pivots.
        Shared by both schedules; the only schedule-dependent part is the
        replay a candidate row needs before it can be compared:
          RL: the trailing matrix is already Schur-updated, so a candidate
              only misses the current tile's columns t < c.
          LL: rows below additionally miss every prior tile's L*U
-             contribution (columns [0, k0)), replayed term by term.
+             contribution (columns [0, k0)), replayed by ll_correct_tile
+             as in the elimination that follows: a candidate and the value
+             written later come from the same operations. The search InTile
+             replays term by term.
+       Under PivotSearchPolicy::InColumnImmediate there is no replay. The
+       stored rows below receive the prior tiles before the tile is
+       factored (LL). Then the search of each column first eliminates the
+       column before it in every row it visits: one pass over the rows per
+       column.
        ===================================================================== */
 
+    /// \brief Elimination of column c of the diagonal tile in one row under
+    /// it, in the stored matrix (PivotSearchPolicy::InColumnImmediate): the
+    /// row receives its multiplier in column c and the update of the columns
+    /// after it, up to the last one of the tile.
+    /// \tparam internal_matrix residency of A
+    /// \param[in,out] A        matrix (caller-pre-offset)
+    /// \param[in]     A_stride element stride of A (external mode)
+    /// \param[in]     phys     physical row
+    /// \param[in]     k0       first global column of the tile
+    /// \param[in]     tile     diagonal tile, factored up to column c
+    /// \param[in]     c        tile column to eliminate
+    template<bool internal_matrix>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    eliminate_row_below(T* TDLS_RESTRICT A, const int A_stride, const int phys, const int k0,
+                        const T* TDLS_RESTRICT tile, const int c) noexcept {
+        const T l = TDLS_LUPP_A(phys, k0 + c) * tile[c * tile_size + c]; // diag holds 1/pivot
+        TDLS_LUPP_A(phys, k0 + c) = l;
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int j = c + 1; j < tile_size; ++j)
+                TDLS_LUPP_A(phys, k0 + j) -= l * tile[c * tile_size + j];
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int j = c + 1; j < tile_size; ++j)
+                TDLS_LUPP_A(phys, k0 + j) -= l * tile[c * tile_size + j];
+        } else {
+            TDLS_NO_UNROLL
+            for (int j = c + 1; j < tile_size; ++j)
+                TDLS_LUPP_A(phys, k0 + j) -= l * tile[c * tile_size + j];
+        }
+    }
+
     /// \brief One column step of the diagonal-tile factorization: pivot
-    /// search (in-tile, then out-of-tile recovery), permutation update,
-    /// row swap or cross-tile pull, column elimination.
+    /// search (in the tile, then under it as Config.pivot_search asks),
+    /// permutation update, row swap or cross-tile pull, column elimination.
     ///
     /// `tile` holds the (LL: prior-corrected) KExKE diagonal tile. Under
     /// the logical row interchanges, rows are swapped in the register tile
@@ -454,18 +518,20 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
 
         // Threshold pivoting inside the tile: the row in place keeps the
         // pivot when it reaches both relative_pivot_threshold times the
-        // best in-tile candidate and oot_pivot_threshold. The out-of-tile
-        // recovery below keeps its own absolute trigger. A threshold of 1
-        // compiles the test out: the best in-tile candidate wins.
-        if constexpr (relative_pivot_threshold < T(1)) {
+        // best in-tile candidate and kept_pivot_floor. The out-of-tile
+        // recovery below keeps its own absolute trigger. A search of the
+        // whole column decides after it, but for the trailing tile, which
+        // has no rows below. A threshold of 1 compiles the test out: the
+        // best in-tile candidate wins.
+        if constexpr ((in_tile || k_extent < tile_size) && relative_pivot_threshold < T(1)) {
             const T in_place = detail::abs(tile[c * tile_size + c]);
-            if (in_place >= relative_pivot_threshold * best && in_place >= oot_pivot_threshold)
+            if (in_place >= relative_pivot_threshold * best && in_place >= kept_pivot_floor)
                 best_r = c;
         }
 
         int piv_row; // winning global (logical) row
 
-        if (best >= oot_pivot_threshold) {
+        if (in_tile && best >= oot_pivot_threshold) {
             piv_row = k0 + best_r;
         } else if constexpr (k_extent < tile_size) {
             // Trailing tile: no rows below to recover from. Diagnostic
@@ -473,43 +539,90 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             // (full tiles count before the verdict). The verdict asks the
             // pivot to reach the floor, which a NaN never does.
             if (!(best >= singular_floor)) return false;
-            if constexpr (oot_diagnostics) ++oot_count;
+            if constexpr (in_tile && oot_diagnostics) ++oot_count;
             piv_row = k0 + best_r;
         } else {
-            // Out-of-tile recovery: scan the rows below the tile and
-            // evaluate each candidate as if it had received the
-            // eliminations it is missing, keeping the best (or, with
-            // Config.oot_first_acceptable, the first to reach the threshold).
-            // Cold path, never unroll-annotated.
-            if constexpr (oot_diagnostics) ++oot_count;
+            // Search below the tile: scan the rows and evaluate each
+            // candidate as if it had received the eliminations it is
+            // missing, keeping the best (or, in an out-of-tile recovery
+            // with Config.oot_first_acceptable, the first to reach the
+            // threshold). The loops over the rows and over the prior tiles
+            // are never unroll-annotated.
+            if constexpr (in_tile && oot_diagnostics) ++oot_count;
             T gbest       = best;
             int gbest_row = k0 + best_r;
 
             for (int row = k0 + k_extent; row < N; ++row) {
                 const int phys = TDLS_LUPP_ROW(row);
 
-                T corrected = TDLS_LUPP_A(phys, gc);
-                if constexpr (schedule == Schedule::LeftLooking) {
-                    for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
-                        for (int p = 0; p < tile_size; ++p)
-                            corrected -= TDLS_LUPP_A(phys, bj0 + p) *
-                                         TDLS_LUPP_A(TDLS_LUPP_ROW(bj0 + p), gc);
-                }
+                if constexpr (immediate)
+                    if (c > 0)
+                        eliminate_row_below<internal_matrix>(A, A_stride, phys, k0, tile, c - 1);
 
-                if (c > 0) {
-                    T L_row[tile_size];
-                    for (int t = 0; t < c; ++t) {
-                        T a_t = TDLS_LUPP_A(phys, k0 + t);
-                        if constexpr (schedule == Schedule::LeftLooking) {
-                            for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
-                                for (int p = 0; p < tile_size; ++p)
-                                    a_t -= TDLS_LUPP_A(phys, bj0 + p) *
-                                           TDLS_LUPP_A(TDLS_LUPP_ROW(bj0 + p), k0 + t);
+                T corrected = TDLS_LUPP_A(phys, gc);
+                if constexpr (!immediate) {
+                    if constexpr (schedule == Schedule::LeftLooking && in_tile) {
+                        for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
+                            for (int p = 0; p < tile_size; ++p)
+                                corrected -= TDLS_LUPP_A(phys, bj0 + p) *
+                                             TDLS_LUPP_A(TDLS_LUPP_ROW(bj0 + p), gc);
+                    } else if constexpr (schedule == Schedule::LeftLooking) {
+                        ll_correct_tile<1, 1, internal_piv, internal_matrix>(
+                            A, A_stride, piv, piv_stride, row, gc, k0, &corrected);
+                    }
+
+                    if (c > 0) {
+                        T L_row[tile_size];
+                        if constexpr (search_unroll_loops == CodegenPolicy::Forced) {
+                            TDLS_FORCE_UNROLL
+                            for (int t = 0; t < c; ++t) {
+                                T a_t = TDLS_LUPP_A(phys, k0 + t);
+                                if constexpr (schedule == Schedule::LeftLooking)
+                                    ll_correct_tile<1, 1, internal_piv, internal_matrix>(
+                                        A, A_stride, piv, piv_stride, row, k0 + t, k0, &a_t);
+                                TDLS_FORCE_UNROLL
+                                for (int p = 0; p < t; ++p)
+                                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, a_t, L_row[p],
+                                                                 tile[p * tile_size + t]);
+                                L_row[t] = a_t * tile[t * tile_size + t]; // diag holds 1/pivot
+                                TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, corrected, L_row[t],
+                                                             tile[t * tile_size + c]);
+                            }
+                        } else if constexpr (search_unroll_loops == CodegenPolicy::CompilerChoice) {
+                            for (int t = 0; t < c; ++t) {
+                                T a_t = TDLS_LUPP_A(phys, k0 + t);
+                                if constexpr (schedule == Schedule::LeftLooking && in_tile) {
+                                    for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
+                                        for (int p = 0; p < tile_size; ++p)
+                                            a_t -= TDLS_LUPP_A(phys, bj0 + p) *
+                                                   TDLS_LUPP_A(TDLS_LUPP_ROW(bj0 + p), k0 + t);
+                                } else if constexpr (schedule == Schedule::LeftLooking) {
+                                    ll_correct_tile<1, 1, internal_piv, internal_matrix>(
+                                        A, A_stride, piv, piv_stride, row, k0 + t, k0, &a_t);
+                                }
+                                for (int p = 0; p < t; ++p)
+                                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, a_t, L_row[p],
+                                                                 tile[p * tile_size + t]);
+                                L_row[t] = a_t * tile[t * tile_size + t]; // diag holds 1/pivot
+                                TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, corrected, L_row[t],
+                                                             tile[t * tile_size + c]);
+                            }
+                        } else {
+                            TDLS_NO_UNROLL
+                            for (int t = 0; t < c; ++t) {
+                                T a_t = TDLS_LUPP_A(phys, k0 + t);
+                                if constexpr (schedule == Schedule::LeftLooking)
+                                    ll_correct_tile<1, 1, internal_piv, internal_matrix>(
+                                        A, A_stride, piv, piv_stride, row, k0 + t, k0, &a_t);
+                                TDLS_NO_UNROLL
+                                for (int p = 0; p < t; ++p)
+                                    TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, a_t, L_row[p],
+                                                                 tile[p * tile_size + t]);
+                                L_row[t] = a_t * tile[t * tile_size + t]; // diag holds 1/pivot
+                                TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, corrected, L_row[t],
+                                                             tile[t * tile_size + c]);
+                            }
                         }
-                        for (int p = 0; p < t; ++p)
-                            a_t -= L_row[p] * tile[p * tile_size + t];
-                        L_row[t] = a_t * tile[t * tile_size + t]; // diag holds 1/pivot
-                        corrected -= L_row[t] * tile[t * tile_size + c];
                     }
                 }
 
@@ -523,13 +636,28 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 // reaches the threshold already beats the sub-threshold
                 // in-tile pivot, so stop scanning. The running max above is
                 // kept as the fallback when no candidate is acceptable.
-                if constexpr (Config.oot_first_acceptable)
+                if constexpr (in_tile && Config.oot_first_acceptable)
                     if (v >= oot_pivot_threshold) break;
             }
 
             // The pivot must reach the floor, which a NaN never does.
             if (!(gbest >= singular_floor)) return false;
             piv_row = gbest_row;
+
+            // Threshold pivoting over the whole column: the row in place,
+            // then the best row of the tile, takes the pivot when it
+            // reaches both relative_pivot_threshold times the largest
+            // candidate and kept_pivot_floor.
+            if constexpr (!in_tile && relative_pivot_threshold < T(1)) {
+                const T in_place = detail::abs(tile[c * tile_size + c]);
+                const T bound    = relative_pivot_threshold * gbest;
+                if (in_place >= bound && in_place >= kept_pivot_floor)
+                    piv_row = gc;
+                else if (best >= bound && best >= kept_pivot_floor)
+                    piv_row = k0 + best_r;
+            }
+            if constexpr (!in_tile && oot_diagnostics)
+                if (piv_row >= k0 + k_extent) ++oot_count;
         }
 
         {
@@ -599,6 +727,33 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
 
             if (piv_row < k0 + k_extent) {
                 Operations::template swap_rows<k_extent>(tile, c, piv_row - k0);
+            } else if constexpr (immediate) {
+                // Cross-tile swap of two rows that received the same
+                // eliminations: the new row enters the tile, and the stored
+                // matrix takes the one it replaces, multipliers included.
+                const int entering = TDLS_LUPP_ROW(gc);
+                const int leaving  = TDLS_LUPP_ROW(piv_row);
+                if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+                    TDLS_FORCE_UNROLL
+                    for (int j = 0; j < k_extent; ++j) {
+                        const T t                    = tile[c * tile_size + j];
+                        tile[c * tile_size + j]      = TDLS_LUPP_A(entering, k0 + j);
+                        TDLS_LUPP_A(leaving, k0 + j) = t;
+                    }
+                } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+                    for (int j = 0; j < k_extent; ++j) {
+                        const T t                    = tile[c * tile_size + j];
+                        tile[c * tile_size + j]      = TDLS_LUPP_A(entering, k0 + j);
+                        TDLS_LUPP_A(leaving, k0 + j) = t;
+                    }
+                } else {
+                    TDLS_NO_UNROLL
+                    for (int j = 0; j < k_extent; ++j) {
+                        const T t                    = tile[c * tile_size + j];
+                        tile[c * tile_size + j]      = TDLS_LUPP_A(entering, k0 + j);
+                        TDLS_LUPP_A(leaving, k0 + j) = t;
+                    }
+                }
             } else {
                 // Cross-tile swap: pull the new row into the tile and
                 // replay everything it missed: prior tiles (LL), then
@@ -608,7 +763,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                     TDLS_FORCE_UNROLL
                     for (int j = 0; j < k_extent; ++j) {
                         tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
-                        if constexpr (schedule == Schedule::LeftLooking) {
+                        if constexpr (schedule == Schedule::LeftLooking && in_tile) {
                             for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
                                 for (int p = 0; p < tile_size; ++p)
                                     tile[c * tile_size + j] -=
@@ -619,7 +774,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
                     for (int j = 0; j < k_extent; ++j) {
                         tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
-                        if constexpr (schedule == Schedule::LeftLooking) {
+                        if constexpr (schedule == Schedule::LeftLooking && in_tile) {
                             for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
                                 for (int p = 0; p < tile_size; ++p)
                                     tile[c * tile_size + j] -=
@@ -631,7 +786,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                     TDLS_NO_UNROLL
                     for (int j = 0; j < k_extent; ++j) {
                         tile[c * tile_size + j] = TDLS_LUPP_A(phys, k0 + j);
-                        if constexpr (schedule == Schedule::LeftLooking) {
+                        if constexpr (schedule == Schedule::LeftLooking && in_tile) {
                             for (int bj0 = 0; bj0 < k0; bj0 += tile_size)
                                 for (int p = 0; p < tile_size; ++p)
                                     tile[c * tile_size + j] -=
@@ -640,30 +795,40 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                         }
                     }
                 }
+                if constexpr (schedule == Schedule::LeftLooking && !in_tile)
+                    ll_correct_tile<1, k_extent, internal_piv, internal_matrix>(
+                        A, A_stride, piv, piv_stride, gc, k0, k0, &tile[c * tile_size]);
 
                 if (c > 0) {
                     T L_row[tile_size];
                     for (int t = 0; t < c; ++t) {
                         T a_t = tile[c * tile_size + t];
                         for (int p = 0; p < t; ++p)
-                            a_t -= L_row[p] * tile[p * tile_size + t];
+                            TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, a_t, L_row[p],
+                                                         tile[p * tile_size + t]);
                         L_row[t] = a_t * tile[t * tile_size + t]; // diag holds 1/pivot
                         tile[c * tile_size + t] = L_row[t];
                     }
                     for (int j = c; j < k_extent; ++j) {
                         for (int t = 0; t < c; ++t)
-                            tile[c * tile_size + j] -= L_row[t] * tile[t * tile_size + j];
+                            TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, tile[c * tile_size + j],
+                                                         L_row[t], tile[t * tile_size + j]);
                     }
                 }
+
+                // The compiler may have evaluated the candidate otherwise:
+                // the pivot itself must reach the floor.
+                if constexpr (!in_tile)
+                    if (!(detail::abs(tile[c * tile_size + c]) >= singular_floor)) return false;
             }
         }
 
-        Operations::template eliminate_column<k_extent, k_extent>(tile, c);
+        Operations::template eliminate_column<k_extent, k_extent, single_rounding>(tile, c);
         return true;
     }
 
-    /// \brief Factor the KExKE diagonal tile in registers, with
-    /// out-of-tile pivot recovery (drives the per-column loop of
+    /// \brief Factor the KExKE diagonal tile in registers, its pivots
+    /// searched as Config.pivot_search asks (drives the per-column loop of
     /// factor_diag_column).
     /// \tparam k_extent        extent of the diagonal tile
     /// \tparam internal_piv    residency of piv
@@ -712,6 +877,12 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                                                                 tile, oot_count, c, y, rhs_stride))
                     return false;
             }
+        }
+        // No search follows the last column of the tile
+        if constexpr (immediate && k_extent == tile_size) {
+            for (int row = k0 + tile_size; row < N; ++row)
+                eliminate_row_below<internal_matrix>(A, A_stride, TDLS_LUPP_ROW(row), k0, tile,
+                                                     tile_size - 1);
         }
         return true;
     }
@@ -840,7 +1011,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief RL: TRSM down + Schur sweep of one row block below the
-    /// diagonal, with the optional fused forward-substitution push.
+    /// diagonal, with the optional fused forward-substitution push. Under
+    /// PivotSearchPolicy::InColumnImmediate the block holds its L panel
+    /// already.
     /// \tparam k_extent        extent of the diagonal tile
     /// \tparam i_extent        row extent of the updated block row
     /// \tparam internal_piv    residency of piv
@@ -883,8 +1056,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         // TRSM down: Aik := Aik * U^-1
         T Aik[tile_size * tile_size];
         load_tile<i_extent, k_extent, internal_matrix>(A, A_stride, pi, k0, Aik);
-        Operations::template trsm_right<k_extent, i_extent>(tile, Aik);
-        store_tile<i_extent, k_extent, internal_matrix>(A, A_stride, pi, k0, Aik);
+        if constexpr (!immediate) {
+            Operations::template trsm_right<k_extent, i_extent, single_rounding>(tile, Aik);
+            store_tile<i_extent, k_extent, internal_matrix>(A, A_stride, pi, k0, Aik);
+        }
 
         // Fused forward substitution: push the solved y_k segment into this
         // row block while its L panel sits in registers (this is the whole
@@ -1044,9 +1219,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
        contribution into the current block column/row, then factor the
        diagonal tile and triangular-solve its panels. Each tile of the
        trailing matrix is written once per factorization (vs once per step
-       for RL) at the cost of replaying prior tiles on each visit. The
-       permutation is read inline (one read per row), never cached in
-       segments.
+       for RL) at the cost of replaying prior tiles on each visit. Under
+       PivotSearchPolicy::InColumnImmediate the tiles under the diagonal
+       one are also written at each of its columns. The permutation is
+       read inline (one read per row), never cached in segments.
        ===================================================================== */
 
     /// \brief LL: t (RExCE, rows row0.., cols col0..) -= sum over prior tiles
@@ -1075,12 +1251,41 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             T Ut[tile_size * tile_size];
             load_tile_piv<tile_size, col_extent, internal_piv, internal_matrix>(
                 A, A_stride, piv, piv_stride, bj0, col0, Ut);
-            Operations::template gemm_sub<row_extent, col_extent, tile_size>(t, Lt, Ut);
+            Operations::template gemm_sub<row_extent, col_extent, tile_size, single_rounding>(t, Lt,
+                                                                                              Ut);
         }
     }
 
+    /// \brief LL: correct one L-panel tile below the diagonal in the stored
+    /// matrix, before the diagonal tile is factored
+    /// (PivotSearchPolicy::InColumnImmediate).
+    /// \tparam k_extent        extent of the diagonal tile
+    /// \tparam i_extent        row extent of the updated tile
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \param[in,out] A          matrix (caller-pre-offset)
+    /// \param[in]     A_stride   element stride of A (external mode)
+    /// \param[in]     piv        pivot array (see TDLS_LUPP_ROW)
+    /// \param[in]     piv_stride element stride of piv (external mode)
+    /// \param[in]     k0         first global row/column of the step
+    /// \param[in]     i0         first global row of the updated tile
+    template<int k_extent, int i_extent, bool internal_piv, bool internal_matrix>
+    TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
+    ll_correct_below_one(T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
+                         const int piv_stride, const int k0, const int i0) noexcept {
+        T B[tile_size * tile_size];
+        load_tile_piv<i_extent, k_extent, internal_piv, internal_matrix>(A, A_stride, piv,
+                                                                         piv_stride, i0, k0, B);
+        ll_correct_tile<i_extent, k_extent, internal_piv, internal_matrix>(
+            A, A_stride, piv, piv_stride, i0, k0, k0, B);
+        store_tile_piv<i_extent, k_extent, internal_piv, internal_matrix>(A, A_stride, piv,
+                                                                          piv_stride, i0, k0, B);
+    }
+
     /// \brief LL: correct + TRSM one L-panel tile below the diagonal, with
-    /// the optional fused forward-substitution push.
+    /// the optional fused forward-substitution push. Under
+    /// PivotSearchPolicy::InColumnImmediate the matrix holds that tile
+    /// already: the push alone is left.
     /// \tparam k_extent        extent of the diagonal tile
     /// \tparam i_extent        row extent of the updated tile
     /// \tparam internal_piv    residency of piv
@@ -1106,11 +1311,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         T B[tile_size * tile_size];
         load_tile_piv<i_extent, k_extent, internal_piv, internal_matrix>(A, A_stride, piv,
                                                                          piv_stride, i0, k0, B);
-        ll_correct_tile<i_extent, k_extent, internal_piv, internal_matrix>(
-            A, A_stride, piv, piv_stride, i0, k0, k0, B);
-        Operations::template trsm_right<k_extent, i_extent>(tile, B);
-        store_tile_piv<i_extent, k_extent, internal_piv, internal_matrix>(A, A_stride, piv,
-                                                                          piv_stride, i0, k0, B);
+        if constexpr (!immediate) {
+            ll_correct_tile<i_extent, k_extent, internal_piv, internal_matrix>(
+                A, A_stride, piv, piv_stride, i0, k0, k0, B);
+            Operations::template trsm_right<k_extent, i_extent, single_rounding>(tile, B);
+            store_tile_piv<i_extent, k_extent, internal_piv, internal_matrix>(
+                A, A_stride, piv, piv_stride, i0, k0, B);
+        }
 
         // Fused forward substitution: B is the final L(i,k) panel, so push the
         // solved y_k segment into this row block while it is in registers.
@@ -1237,6 +1444,16 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                                                                          piv_stride, k0, k0, tile);
         ll_correct_tile<k_extent, k_extent, internal_piv, internal_matrix>(
             A, A_stride, piv, piv_stride, k0, k0, k0, tile);
+
+        // The rows below take part in the factorization of the tile
+        if constexpr (immediate) {
+            for (int i = k + 1; i < full_tiles; ++i)
+                ll_correct_below_one<k_extent, tile_size, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, k0, i * tile_size);
+            if constexpr (last_tile_tail > 0 && k_extent == tile_size)
+                ll_correct_below_one<k_extent, last_tile_tail, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, k0, full_tiles * tile_size);
+        }
 
         if (!factor_diag_tile<k_extent, internal_piv, internal_matrix, oot_diagnostics, fuse_rhs,
                               internal_rhs>(A, A_stride, piv, piv_stride, k0, tile, oot_count, y,
@@ -1431,9 +1648,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     u           bound of the check (check only)
     /// \param[in,out] singular    set when the column has no candidate that
     ///                            reaches singular_floor
-    /// \param[in,out] weak        incremented when the best candidate of the
+    /// \param[in,out] weak        out-of-tile count of a single tile:
+    ///                            incremented when the best candidate of the
     ///                            column falls below oot_pivot_threshold
-    ///                            (the out-of-tile count of a single tile)
+    ///                            under PivotSearchPolicy::InTile, never
+    ///                            under the other values
     /// \return false when a multiplier of the column exceeds 1 / u (check)
     template<bool check>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
@@ -1448,12 +1667,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             })
         if constexpr (relative_pivot_threshold < T(1)) {
             const T in_place = detail::abs(A[j * N + j]);
-            if (in_place >= relative_pivot_threshold * best && in_place >= oot_pivot_threshold)
-                r = j;
+            if (in_place >= relative_pivot_threshold * best && in_place >= kept_pivot_floor) r = j;
         }
         const bool pivot_ok = best >= singular_floor;
         singular            = singular || !pivot_ok;
-        weak += best < oot_pivot_threshold ? 1 : 0;
+        if constexpr (in_tile) weak += best < oot_pivot_threshold ? 1 : 0;
         interchange[j] = r;
         // Rarely taken on matrices that keep their rows: uniform across a warp.
         if (r != j) {
@@ -1476,7 +1694,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 const T l    = A[i * N + j] * inv;
                 A[i * N + j] = l;
                 if constexpr (check) ok = ok && u * detail::abs(l) <= T(1);
-                TDLS_LUPP_FOR(c, 0, N, if (c > j) A[i * N + c] -= l * A[j * N + c];)
+                TDLS_LUPP_FOR(
+                    c, 0, N, if (c > j) {
+                        TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, A[i * N + c], l,
+                                                     A[j * N + c]);
+                    })
             })
         return ok;
     }
@@ -1487,8 +1709,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in,out] A           caller-local tile on entry, its factors on
     ///                            exit
     /// \param[out]    interchange caller-local interchanges
-    /// \param[out]    weak        number of columns whose best candidate
-    ///                            fell below oot_pivot_threshold
+    /// \param[out]    weak        out-of-tile count (see one_tile_step)
     /// \return false on a singular matrix
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     one_tile_factorize(T* TDLS_RESTRICT A, int* TDLS_RESTRICT interchange, int& weak) noexcept {
@@ -1899,8 +2120,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     A_stride    element stride of A (external mode)
     /// \param[out]    piv         pivot array
     /// \param[in]     piv_stride  element stride of piv (external mode)
-    /// \param[out]    weak        number of columns whose best candidate
-    ///                            fell below oot_pivot_threshold
+    /// \param[out]    weak        out-of-tile count (see one_tile_step)
     /// \param[in]     b           right-hand sides (source 1)
     /// \param[in,out] x           the columns (stages other than 0)
     /// \param[in]     rhs_stride  element stride of b and x (external mode)
@@ -2089,8 +2309,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     A_stride   element stride of A (external mode)
     /// \param[out]    piv        permutation storage (always caller-provided)
     /// \param[in]     piv_stride element stride of piv (external mode)
-    /// \param[out]    oot_count  number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count  out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix.
     template<bool internal_piv, bool internal_matrix, bool oot_diagnostics = true,
              int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride>
@@ -2158,8 +2378,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in,out] y          right-hand side on entry, the column that
     ///                the second half reads on exit
     /// \param[in]     rhs_stride element stride of y (external mode)
-    /// \param[out]    oot_count  number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count  out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix (y then unspecified: partially
     ///         updated or untouched, depending on the path).
     template<bool internal_rhs, bool internal_piv, bool internal_matrix,
@@ -4265,8 +4485,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     b          right-hand side, in original order
     /// \param[out]    x          solution
     /// \param[in]     rhs_stride element stride of b and x (external mode)
-    /// \param[out]    oot_count  number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count  out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix.
     template<bool internal_rhs, bool internal_piv, bool internal_matrix,
              bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
@@ -4356,8 +4576,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of b and x (external mode)
     /// \param[in]     xcol_stride element stride between columns of b and
     ///                x (external mode)
-    /// \param[out]    oot_count   number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count   out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix.
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
              bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
@@ -4467,8 +4687,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     piv_stride element stride of piv (external mode)
     /// \param[in,out] y          right-hand side on entry, solution on exit
     /// \param[in]     rhs_stride element stride of y (external mode)
-    /// \param[out]    oot_count  number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count  out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix (y then unspecified: partially
     ///         updated or untouched, depending on the path).
     template<bool internal_rhs, bool internal_piv, bool internal_matrix,
@@ -4574,8 +4794,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of y (external mode)
     /// \param[in]     xcol_stride element stride between columns of y
     ///                (external mode)
-    /// \param[out]    oot_count   number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count   out-of-tile count (see
+    ///                TiledLUppConfig::pivot_search)
     /// \return false on a singular matrix (y left untouched).
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
              bool oot_diagnostics = true, int A_static_stride = dynamic_stride,

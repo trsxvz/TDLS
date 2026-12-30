@@ -13,7 +13,8 @@
 /// the out-of-tile counter must be bitwise identical. The bridge runs on
 /// the boundary-covering shape grid so that the structural code paths of
 /// factorize and substitute (trailing tiles, tile_size = N, tile_size > N, the scalar
-/// corner) are crossed by the equivalence proof.
+/// corner) are crossed by the equivalence proof, under the three values of
+/// pivot_search.
 
 #include <algorithm>
 #include <cstdint>
@@ -34,15 +35,17 @@ namespace {
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
+/// \tparam Search    pivot_search
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule, tdls::PivotSearchPolicy Search>
 void bridge_case(const int count, const double bound, const std::uint64_t seed) {
-    constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule};
-    using Static          = tdls::TiledLUppSolverStatic<T, N, config>;
-    using Dynamic         = tdls::TiledLUppSolverDynamic<T, config>;
-    auto batch            = tdls_tests::make_batch<T>(N, count, seed, bound);
+    constexpr auto config = tdls::TiledLUppConfig<T>{
+        .tile_size = tile_size, .schedule = Schedule, .pivot_search = Search};
+    using Static  = tdls::TiledLUppSolverStatic<T, N, config>;
+    using Dynamic = tdls::TiledLUppSolverDynamic<T, config>;
+    auto batch    = tdls_tests::make_batch<T>(N, count, seed, bound);
     tdls_tests::zero_column(batch, 0, 0);
 
     bool verdicts_agree = true;
@@ -73,45 +76,59 @@ void bridge_case(const int count, const double bound, const std::uint64_t seed) 
 
 } // namespace
 
-/// Emits the RL and LL bridge cases of one (type, N, tile_size, regime) cell.
-#define TDLS_BRIDGE_CASES(T, N, TILE_SIZE, REGIME, COUNT, BOUND, SEED)                             \
+/// Emits the RL and LL bridge cases of one (type, N, tile_size,
+/// search, regime) cell.
+#define TDLS_BRIDGE_CASES(T, N, TILE_SIZE, SEARCH, REGIME, COUNT, BOUND, SEED)                     \
     TDLS_TEST_CASE("tiledlupp/bridge/static-dynamic/" #T "/N=" #N ",tile_size=" #TILE_SIZE         \
-                   ",RL," REGIME) {                                                                \
-        bridge_case<T, N, TILE_SIZE, tdls::Schedule::RightLooking>(COUNT, BOUND, SEED);            \
+                   ",RL," #SEARCH "," REGIME) {                                                    \
+        bridge_case<T, N, TILE_SIZE, tdls::Schedule::RightLooking,                                 \
+                    tdls::PivotSearchPolicy::SEARCH>(COUNT, BOUND, SEED);                          \
     }                                                                                              \
     TDLS_TEST_CASE("tiledlupp/bridge/static-dynamic/" #T "/N=" #N ",tile_size=" #TILE_SIZE         \
-                   ",LL," REGIME) {                                                                \
-        bridge_case<T, N, TILE_SIZE, tdls::Schedule::LeftLooking>(COUNT, BOUND, SEED + 1);         \
+                   ",LL," #SEARCH "," REGIME) {                                                    \
+        bridge_case<T, N, TILE_SIZE, tdls::Schedule::LeftLooking,                                  \
+                    tdls::PivotSearchPolicy::SEARCH>(COUNT, BOUND, SEED + 1);                      \
     }
 
 // Default regime over the boundary-covering grid, double.
-TDLS_BRIDGE_CASES(double, 2, 2, "default", 400, 0.5, 810220)
-TDLS_BRIDGE_CASES(double, 7, 4, "default", 400, 0.5, 810740)
-TDLS_BRIDGE_CASES(double, 12, 3, "default", 400, 0.5, 811230)
-TDLS_BRIDGE_CASES(double, 12, 12, "default", 400, 0.5, 811212)
-TDLS_BRIDGE_CASES(double, 13, 6, "default", 400, 0.5, 811360)
-TDLS_BRIDGE_CASES(double, 25, 5, "default", 200, 0.5, 812550)
-TDLS_BRIDGE_CASES(double, 32, 4, "default", 200, 0.5, 813240)
-TDLS_BRIDGE_CASES(double, 33, 5, "default", 200, 0.5, 813350)
-TDLS_BRIDGE_CASES(double, 64, 8, "default", 60, 0.5, 816480)
-TDLS_BRIDGE_CASES(double, 128, 4, "default", 30, 0.5, 822840)
+TDLS_BRIDGE_CASES(double, 2, 2, InColumnDeferred, "default", 400, 0.5, 810220)
+TDLS_BRIDGE_CASES(double, 7, 4, InColumnDeferred, "default", 400, 0.5, 810740)
+TDLS_BRIDGE_CASES(double, 12, 3, InColumnDeferred, "default", 400, 0.5, 811230)
+TDLS_BRIDGE_CASES(double, 12, 12, InColumnDeferred, "default", 400, 0.5, 811212)
+TDLS_BRIDGE_CASES(double, 13, 6, InColumnDeferred, "default", 400, 0.5, 811360)
+TDLS_BRIDGE_CASES(double, 25, 5, InColumnDeferred, "default", 200, 0.5, 812550)
+TDLS_BRIDGE_CASES(double, 32, 4, InColumnDeferred, "default", 200, 0.5, 813240)
+TDLS_BRIDGE_CASES(double, 33, 5, InColumnDeferred, "default", 200, 0.5, 813350)
+TDLS_BRIDGE_CASES(double, 64, 8, InColumnDeferred, "default", 60, 0.5, 816480)
+TDLS_BRIDGE_CASES(double, 128, 4, InColumnDeferred, "default", 30, 0.5, 822840)
 // Scalar corner and a tile size exceeding the dimension (single
 // partial tile).
-TDLS_BRIDGE_CASES(double, 1, 1, "default", 400, 0.5, 810110)
-TDLS_BRIDGE_CASES(double, 5, 8, "default", 400, 0.5, 810580)
+TDLS_BRIDGE_CASES(double, 1, 1, InColumnDeferred, "default", 400, 0.5, 810110)
+TDLS_BRIDGE_CASES(double, 5, 8, InColumnDeferred, "default", 400, 0.5, 810580)
+
+// The other search of the whole column: several tiles, a trailing one, a
+// single one.
+TDLS_BRIDGE_CASES(double, 12, 3, InColumnImmediate, "default", 400, 0.5, 831230)
+TDLS_BRIDGE_CASES(double, 13, 6, InColumnImmediate, "default", 400, 0.5, 831360)
+TDLS_BRIDGE_CASES(double, 33, 5, InColumnImmediate, "default", 200, 0.5, 833350)
+TDLS_BRIDGE_CASES(double, 5, 8, InColumnImmediate, "default", 400, 0.5, 830580)
 
 // Stress regime: the out-of-tile recovery and its counter are exercised
 // on most columns, so the counter equality check carries real weight.
-TDLS_BRIDGE_CASES(double, 12, 3, "stress", 400, 5e-10, 911230)
-TDLS_BRIDGE_CASES(double, 13, 6, "stress", 400, 5e-10, 911360)
-TDLS_BRIDGE_CASES(double, 33, 5, "stress", 200, 5e-10, 913350)
-TDLS_BRIDGE_CASES(double, 128, 4, "stress", 30, 5e-10, 922840)
+TDLS_BRIDGE_CASES(double, 12, 3, InTile, "stress", 400, 5e-10, 911230)
+TDLS_BRIDGE_CASES(double, 13, 6, InTile, "stress", 400, 5e-10, 911360)
+TDLS_BRIDGE_CASES(double, 33, 5, InTile, "stress", 200, 5e-10, 913350)
+TDLS_BRIDGE_CASES(double, 128, 4, InTile, "stress", 30, 5e-10, 922840)
 // Single partial tile under stress: the sub-threshold trailing branch
 // (singularity verdict, then counter) fires on most columns.
-TDLS_BRIDGE_CASES(double, 5, 8, "stress", 400, 5e-10, 910580)
+TDLS_BRIDGE_CASES(double, 5, 8, InTile, "stress", 400, 5e-10, 910580)
+
+// The search in the tile when it seldom leaves it.
+TDLS_BRIDGE_CASES(double, 12, 3, InTile, "default", 400, 0.5, 841230)
+TDLS_BRIDGE_CASES(double, 13, 6, InTile, "default", 400, 0.5, 841360)
 
 // Float: one nominal and one trailing-tile shape.
-TDLS_BRIDGE_CASES(float, 12, 3, "default", 400, 0.5, 951230)
-TDLS_BRIDGE_CASES(float, 13, 6, "default", 400, 0.5, 951360)
+TDLS_BRIDGE_CASES(float, 12, 3, InColumnDeferred, "default", 400, 0.5, 951230)
+TDLS_BRIDGE_CASES(float, 13, 6, InColumnDeferred, "default", 400, 0.5, 951360)
 
 TDLS_TEST_MAIN

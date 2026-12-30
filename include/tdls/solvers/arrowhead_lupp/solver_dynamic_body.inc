@@ -1766,11 +1766,11 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// (RowInterchange::Physical), by TiledLUpp with physical
     /// row interchanges (PhysicalBlockSolver): the operations of
     /// ArrowheadLUppSolverStatic::register_factor in the same order, so
-    /// that both solvers agree bit for bit. The in-tile pivot rule of
-    /// TiledLUpp over a single tile, the rows interchanged physically and
-    /// whole; on exit the block holds L below its diagonal and U above it,
-    /// in logical row order, 1 / pivot on the diagonal, and piv[j] the row
-    /// interchanged with row j at step j.
+    /// that both solvers agree bit for bit. The pivot rule of TiledLUpp over
+    /// a single tile, the rows interchanged physically and whole; on exit
+    /// the block holds L below its diagonal and U above it, in logical row
+    /// order, 1 / pivot on the diagonal, and piv[j] the row interchanged
+    /// with row j at step j.
     /// \param[in]     z           sizes of the shape
     /// \param[in]     o           the offsets of the workspace (Dl)
     /// \param[in,out] work        workspace

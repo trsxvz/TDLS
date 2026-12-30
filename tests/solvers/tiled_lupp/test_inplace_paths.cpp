@@ -36,15 +36,18 @@ namespace {
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
 /// \tparam Layout    matrix layout
+/// \tparam Search    pivot_search
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::MatrixLayout Layout = tdls::MatrixLayout::RowMajor>
+template<typename T, int N, int tile_size, tdls::MatrixLayout Layout = tdls::MatrixLayout::RowMajor,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void inplace_case(const int count, const double bound, const std::uint64_t seed) {
-    constexpr auto config = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .layout = Layout};
-    using Static          = tdls::TiledLUppSolverStatic<T, N, config>;
-    using Dynamic         = tdls::TiledLUppSolverDynamic<T, config>;
-    const auto batch      = tdls_tests::make_batch<T>(N, count, seed, bound);
+    constexpr auto config =
+        tdls::TiledLUppConfig<T>{.tile_size = tile_size, .pivot_search = Search, .layout = Layout};
+    using Static     = tdls::TiledLUppSolverStatic<T, N, config>;
+    using Dynamic    = tdls::TiledLUppSolverDynamic<T, config>;
+    const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
 
     std::vector<T> A_static(static_cast<std::size_t>(N) * N);
     std::vector<T> A_dynamic(static_cast<std::size_t>(N) * N);
@@ -85,6 +88,14 @@ void inplace_case(const int count, const double bound, const std::uint64_t seed)
         inplace_case<double, N, TILE_SIZE>(COUNT, BOUND, SEED);                                    \
     }
 
+/// Emits the in-place bridge case of one (N, tile_size) cell in the stress
+/// regime, whose pivots InTile takes under the tile.
+#define TDLS_INPLACE_STRESS_CASE(N, TILE_SIZE, COUNT, SEED)                                        \
+    TDLS_TEST_CASE("tiledlupp/bridge/inplace/double/N=" #N ",tile_size=" #TILE_SIZE ",stress") {   \
+        inplace_case<double, N, TILE_SIZE, tdls::MatrixLayout::RowMajor,                           \
+                     tdls::PivotSearchPolicy::InTile>(COUNT, 5e-10, SEED);                         \
+    }
+
 /// Emits the column-major in-place bridge case of one (N, tile_size, regime) cell.
 #define TDLS_INPLACE_COLMAJOR_CASE(N, TILE_SIZE, REGIME, COUNT, BOUND, SEED)                       \
     TDLS_TEST_CASE("tiledlupp/bridge/inplace/colmajor/double/N=" #N ",tile_size=" #TILE_SIZE       \
@@ -97,10 +108,10 @@ TDLS_INPLACE_CASE(31, 4, "default", 150, 0.5, 160310)
 TDLS_INPLACE_CASE(32, 4, "default", 150, 0.5, 160320)
 // The 64-bit mask domain and its two boundaries.
 TDLS_INPLACE_CASE(33, 5, "default", 150, 0.5, 160330)
-TDLS_INPLACE_CASE(33, 5, "stress", 150, 5e-10, 160331)
+TDLS_INPLACE_STRESS_CASE(33, 5, 150, 160331)
 TDLS_INPLACE_CASE(63, 7, "default", 100, 0.5, 160630)
 TDLS_INPLACE_CASE(64, 8, "default", 100, 0.5, 160640)
-TDLS_INPLACE_CASE(64, 8, "stress", 100, 5e-10, 160641)
+TDLS_INPLACE_STRESS_CASE(64, 8, 100, 160641)
 // The cycle-leader domain.
 TDLS_INPLACE_CASE(65, 5, "default", 100, 0.5, 160650)
 TDLS_INPLACE_CASE(100, 5, "default", 60, 0.5, 161000)

@@ -31,6 +31,8 @@
 /// like any other. The default configuration certifies the
 /// unroll_loops branches; one no-unroll cell certifies the others.
 
+#include <type_traits>
+
 #include <tdls/tdls.hpp>
 
 #include "harness.hpp"
@@ -181,13 +183,15 @@ constexpr bool solve_external_certificate(const unsigned seed, const double tole
     return backward_error<T, N>(A0, xc, bc) <= tolerance;
 }
 
-/// \brief Configuration whose threshold no entry can reach: the
-/// out-of-tile recovery fires on every full-tile column.
+/// \brief Configuration of the search InTile whose threshold no entry can
+/// reach: the out-of-tile recovery fires on every full-tile column.
 /// \tparam T         scalar type
 /// \tparam tile_size tile size
 template<typename T, int tile_size>
 constexpr auto always_oot_config =
-    tdls::TiledLUppConfig<T>{.tile_size = tile_size, .oot_pivot_threshold = T(1e30)};
+    tdls::TiledLUppConfig<T>{.tile_size           = tile_size,
+                             .pivot_search        = tdls::PivotSearchPolicy::InTile,
+                             .oot_pivot_threshold = T(1e30)};
 
 /// \brief Certificate: the out-of-tile recovery path (candidate replay
 /// included) is exercised on every column.
@@ -538,6 +542,7 @@ constexpr bool indexed_certificate(const unsigned seed) {
     constexpr tdls::TiledLUppConfig<T> tc{.tile_size           = tile_size,
                                           .schedule            = Schedule,
                                           .row_interchange     = Interchange,
+                                          .pivot_search        = tdls::PivotSearchPolicy::InTile,
                                           .oot_pivot_threshold = T(1e30)};
     using Tested  = tdls::TiledLUppSolverStatic<T, N, tc>;
     using Indexed = tdls::TiledLUppSolverStatic<T, N, indexed_of(tc)>;
@@ -577,6 +582,63 @@ constexpr bool indexed_certificate(const unsigned seed) {
     return moved;
 }
 
+/// \brief Certificate: the two searches of the whole column, on both solvers.
+/// The same pivots. The same factors and solutions, bit for bit: from both
+/// solvers, and from both searches where they round alike. At run time the
+/// deferred one fuses its multiply-adds where the target can. A small
+/// backward error, and rows moved.
+/// \tparam T         scalar type
+/// \tparam N         system dimension
+/// \tparam tile_size tile size
+/// \tparam Schedule  elimination schedule
+/// \param[in] seed      generator seed
+/// \param[in] tolerance backward-error bound
+/// \return true when every output matches
+template<typename T, int N, int tile_size, tdls::Schedule Schedule>
+constexpr bool search_certificate(const unsigned seed, const double tolerance) {
+    constexpr tdls::TiledLUppConfig<T> dc{.tile_size = tile_size,
+                                          .schedule  = Schedule,
+                                          .pivot_search =
+                                              tdls::PivotSearchPolicy::InColumnDeferred};
+    constexpr tdls::TiledLUppConfig<T> ic{.tile_size = tile_size,
+                                          .schedule  = Schedule,
+                                          .pivot_search =
+                                              tdls::PivotSearchPolicy::InColumnImmediate};
+    T A0[N * N]   = {};
+    T F[4][N * N] = {};
+    T b[N]        = {};
+    T x[4][N]     = {};
+    int piv[4][N];
+    unsigned s = seed;
+    for (int e = 0; e < N * N; ++e)
+        A0[e] = F[0][e] = F[1][e] = F[2][e] = F[3][e] = static_cast<T>(lcg(s));
+    for (int i = 0; i < N; ++i)
+        b[i] = static_cast<T>(lcg(s));
+    if (!tdls::TiledLUppSolverStatic<T, N, dc>::template solve<true, true, true>(F[0], 1, piv[0], 1,
+                                                                                 b, x[0], 1))
+        return false;
+    if (!tdls::TiledLUppSolverStatic<T, N, ic>::template solve<true, true, true>(F[1], 1, piv[1], 1,
+                                                                                 b, x[1], 1))
+        return false;
+    if (!tdls::TiledLUppSolverDynamic<T, dc>::solve(N, F[2], 1, piv[2], 1, b, x[2], 1))
+        return false;
+    if (!tdls::TiledLUppSolverDynamic<T, ic>::solve(N, F[3], 1, piv[3], 1, b, x[3], 1))
+        return false;
+    bool alike = !tdls::detail::has_fused_multiply_add<T>;
+    if (std::is_constant_evaluated()) alike = true;
+    bool moved = false;
+    for (int i = 0; i < N; ++i) {
+        if (piv[1][i] != piv[0][i] || piv[2][i] != piv[0][i] || piv[3][i] != piv[0][i])
+            return false;
+        if (x[2][i] != x[0][i] || x[3][i] != x[1][i] || (alike && x[1][i] != x[0][i])) return false;
+        moved = moved || piv[0][i] != i;
+    }
+    for (int e = 0; e < N * N; ++e)
+        if (F[2][e] != F[0][e] || F[3][e] != F[1][e] || (alike && F[1][e] != F[0][e])) return false;
+    return moved && backward_error<T, N>(A0, x[0], b) <= tolerance &&
+           backward_error<T, N>(A0, x[1], b) <= tolerance;
+}
+
 /// \brief Certificate: the physical row interchanges against the logical
 /// ones, on both solvers. The pivot arrays start uninitialized, so that
 /// every entry read was written by the solver. The interchanges, composed,
@@ -598,6 +660,7 @@ constexpr bool physical_certificate(const unsigned seed, const double tolerance)
     // No entry reaches the threshold: every search leaves its tile.
     constexpr tdls::TiledLUppConfig<T> lc{.tile_size           = tile_size,
                                           .schedule            = Schedule,
+                                          .pivot_search        = tdls::PivotSearchPolicy::InTile,
                                           .oot_pivot_threshold = T(1e30),
                                           .layout              = Layout};
     using Log            = tdls::TiledLUppSolverStatic<T, N, lc>;
@@ -830,18 +893,29 @@ static_assert(indexed_certificate<double, 6, 3, RightLooking, Logical>(170));
 static_assert(indexed_certificate<double, 5, 2, LeftLooking, Physical>(171));
 static_assert(indexed_certificate<double, 4, 4, RightLooking, Logical>(172));
 static_assert(indexed_certificate<double, 4, 4, RightLooking, Physical>(174));
+// The two searches of the whole column: a divisible grid, a trailing tile,
+// both schedules. Under the left-looking one, tiles of 2 in a matrix of 7:
+// the candidates replay up to two earlier tiles.
+static_assert(search_certificate<double, 6, 3, RightLooking>(190, 1e-14));
+static_assert(search_certificate<double, 7, 2, LeftLooking>(191, 1e-14));
+static_assert(search_certificate<float, 5, 2, RightLooking>(192, 1e-6));
 
 // The two halves of solve_inplace, in pairs: one configuration, two tile
 // sizes, then the same under the physical row interchanges and the
-// column-major layout, a single tile written and read in tiles.
+// column-major layout, a single tile written and read in tiles. The three
+// configurations cut in tiles take one value of pivot_search each.
+constexpr auto InTile    = tdls::PivotSearchPolicy::InTile;
+constexpr auto Immediate = tdls::PivotSearchPolicy::InColumnImmediate;
 constexpr tdls::TiledLUppConfig<double> tiles_of_3{.tile_size = 3};
-constexpr tdls::TiledLUppConfig<double> tiles_of_2{.tile_size = 2, .schedule = LeftLooking};
+constexpr tdls::TiledLUppConfig<double> tiles_of_2{
+    .tile_size = 2, .schedule = LeftLooking, .pivot_search = Immediate};
 constexpr tdls::TiledLUppConfig<double> physical_of_2{
-    .tile_size = 2, .row_interchange = Physical, .layout = ColMajor};
+    .tile_size = 2, .row_interchange = Physical, .pivot_search = InTile, .layout = ColMajor};
 constexpr tdls::TiledLUppConfig<double> physical_single_tile{
     .tile_size = 8, .row_interchange = Physical, .layout = ColMajor};
 static_assert(two_halves_certificate<double, 5, tiles_of_3, tiles_of_3>(180, 1e-9));
 static_assert(two_halves_certificate<double, 5, tiles_of_3, tiles_of_2>(181, 1e-9));
+static_assert(two_halves_certificate<double, 5, tiles_of_2, tiles_of_2>(184, 1e-9));
 static_assert(two_halves_certificate<double, 5, physical_of_2, physical_of_2>(182, 1e-9));
 static_assert(two_halves_certificate<double, 5, physical_single_tile, physical_of_2>(183, 1e-9));
 
@@ -859,6 +933,9 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((solve_internal_certificate<float, 4, 2, RightLooking>(109, 1e-2)));
     TDLS_CHECK((solve_external_certificate<double, 5, 3, RightLooking>(110, 1e-9)));
     TDLS_CHECK((oot_certificate<double, 6, 3>(111, 1e-9)));
+    TDLS_CHECK((search_certificate<double, 6, 3, RightLooking>(190, 1e-14)));
+    TDLS_CHECK((search_certificate<double, 7, 2, LeftLooking>(191, 1e-14)));
+    TDLS_CHECK((search_certificate<float, 5, 2, RightLooking>(192, 1e-6)));
     TDLS_CHECK((fused_matches_solve_certificate<double, 5, 3, RightLooking>(112)));
     TDLS_CHECK((canonical_certificate<double, 4, 2>(113, 1e-9)));
     TDLS_CHECK((no_unroll_certificate<double, 5, 3>(114, 1e-9)));
@@ -895,6 +972,7 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((indexed_certificate<double, 4, 4, RightLooking, Physical>(174)));
     TDLS_CHECK((two_halves_certificate<double, 5, tiles_of_3, tiles_of_3>(180, 1e-9)));
     TDLS_CHECK((two_halves_certificate<double, 5, tiles_of_3, tiles_of_2>(181, 1e-9)));
+    TDLS_CHECK((two_halves_certificate<double, 5, tiles_of_2, tiles_of_2>(184, 1e-9)));
     TDLS_CHECK((two_halves_certificate<double, 5, physical_of_2, physical_of_2>(182, 1e-9)));
     TDLS_CHECK((two_halves_certificate<double, 5, physical_single_tile, physical_of_2>(183, 1e-9)));
 }

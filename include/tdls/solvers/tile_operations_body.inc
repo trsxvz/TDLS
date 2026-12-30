@@ -124,9 +124,11 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
     /// divisions here.
     /// \tparam diag_extent extent of the factored diagonal tile
     /// \tparam row_extent  row extent of B
+    /// \tparam single_rounding whether the multiply-adds are fused explicitly
+    ///         where the target has the instruction
     /// \param[in]     lu factored diagonal tile (L\\U, reciprocal diagonal)
     /// \param[in,out] B  updated register tile
-    template<int diag_extent, int row_extent>
+    template<int diag_extent, int row_extent, bool single_rounding = false>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     trsm_right(const T* TDLS_RESTRICT lu, T* TDLS_RESTRICT B) noexcept {
         if constexpr (unroll_loops == CodegenPolicy::Forced) {
@@ -141,7 +143,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                     const T U_kj = lu[k * tile_size + j];
                     TDLS_FORCE_UNROLL
                     for (int i = 0; i < row_extent; ++i)
-                        B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
+                        TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, B[i * tile_size + j],
+                                                     B[i * tile_size + k], U_kj);
                 }
             }
         } else if constexpr (unroll_loops == CodegenPolicy::CompilerChoice) {
@@ -152,7 +155,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                 for (int j = k + 1; j < diag_extent; ++j) {
                     const T U_kj = lu[k * tile_size + j];
                     for (int i = 0; i < row_extent; ++i)
-                        B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
+                        TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, B[i * tile_size + j],
+                                                     B[i * tile_size + k], U_kj);
                 }
             }
         } else {
@@ -167,7 +171,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                     const T U_kj = lu[k * tile_size + j];
                     TDLS_NO_UNROLL
                     for (int i = 0; i < row_extent; ++i)
-                        B[i * tile_size + j] -= B[i * tile_size + k] * U_kj;
+                        TDLS_DETAIL_SUBTRACT_PRODUCT(single_rounding, B[i * tile_size + j],
+                                                     B[i * tile_size + k], U_kj);
                 }
             }
         }
@@ -178,10 +183,12 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam row_extent row extent of Ct and At
     /// \tparam col_extent column extent of Ct and Bt
     /// \tparam k_extent   inner extent (columns of At, rows of Bt)
+    /// \tparam single_rounding whether the multiply-adds are fused explicitly
+    ///         where the target has the instruction
     /// \param[in,out] Ct accumulator tile
     /// \param[in]     At left factor tile
     /// \param[in]     Bt right factor tile
-    template<int row_extent, int col_extent, int k_extent>
+    template<int row_extent, int col_extent, int k_extent, bool single_rounding = false>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     gemm_sub(T* TDLS_RESTRICT Ct, const T* TDLS_RESTRICT At, const T* TDLS_RESTRICT Bt) noexcept {
         if constexpr (unroll_loops == CodegenPolicy::Forced) {
@@ -192,7 +199,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                     T sum = T(0);
                     TDLS_FORCE_UNROLL
                     for (int k = 0; k < k_extent; ++k)
-                        sum += At[i * tile_size + k] * Bt[k * tile_size + j];
+                        TDLS_DETAIL_ADD_PRODUCT(single_rounding, sum, At[i * tile_size + k],
+                                                Bt[k * tile_size + j]);
                     Ct[i * tile_size + j] -= sum;
                 }
             }
@@ -201,7 +209,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                 for (int j = 0; j < col_extent; ++j) {
                     T sum = T(0);
                     for (int k = 0; k < k_extent; ++k)
-                        sum += At[i * tile_size + k] * Bt[k * tile_size + j];
+                        TDLS_DETAIL_ADD_PRODUCT(single_rounding, sum, At[i * tile_size + k],
+                                                Bt[k * tile_size + j]);
                     Ct[i * tile_size + j] -= sum;
                 }
             }
@@ -213,7 +222,8 @@ struct TileOperations<T, tile_size, unroll_loops, TDLS_DETAIL_INLINING_VALUE> {
                     T sum = T(0);
                     TDLS_NO_UNROLL
                     for (int k = 0; k < k_extent; ++k)
-                        sum += At[i * tile_size + k] * Bt[k * tile_size + j];
+                        TDLS_DETAIL_ADD_PRODUCT(single_rounding, sum, At[i * tile_size + k],
+                                                Bt[k * tile_size + j]);
                     Ct[i * tile_size + j] -= sum;
                 }
             }

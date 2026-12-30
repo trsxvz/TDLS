@@ -153,8 +153,9 @@ $$
 
 ## Pivot thresholds
 
-The last pivot is tiny. The default thresholds accept it, raised ones
-declare the matrix singular.
+The last pivot is tiny. The default floor accepts it, a raised one
+declares the matrix singular. The floor may not exceed
+`oot_pivot_threshold`, which is raised with it.
 
 $$
 A = \left(\begin{array}{cc|cc}
@@ -174,10 +175,36 @@ $$
 :dedent: 4
 ```
 
+## Search of the pivots
+
+The best candidate of column 0 inside the first tile, in red, is far
+smaller than the 3 under it, in blue. `InTile` accepts it, and the
+multipliers under the tile reach three million. The two searches of the
+whole column take row 3.
+
+$$
+A = \left(\begin{array}{cc|cc}
+10^{-7} & 1 & 0 & 2 \\
+\textcolor{red}{10^{-6}} & 5 & 1 & 0 \\ \hline
+1 & 1 & 6 & 1 \\
+\textcolor{blue}{3} & 0 & 1 & 7
+\end{array}\right), \quad
+b = \begin{pmatrix} 10 \\ 13 \\ 24 \\ 31 \end{pmatrix}, \quad
+x = \begin{pmatrix} 0 \\ 2 \\ 3 \\ 4 \end{pmatrix}
+$$
+
+```{literalinclude} ../../../snippets/tiled_lupp/config_pivot_search.cpp
+:language: cpp
+:start-after: // snippet begin
+:end-before: // snippet end
+:dedent: 4
+```
+
 ## Full out-of-tile scan
 
-Column 0 has no acceptable pivot inside its tile. Two rows below can
-provide one: the first acceptable, in red, or the largest, in blue.
+Under `pivot_search = InTile`, column 0 has no acceptable pivot inside
+its tile. Two rows below can provide one: the first acceptable, in red,
+or the largest, in blue.
 
 $$
 A = \left(\begin{array}{cc|cc}
@@ -199,11 +226,10 @@ $$
 
 ## Relative pivot threshold
 
-Column 0 of the first tile holds 3 in place, below the 4 of row 1. A
-threshold of 1 takes the largest in-tile candidate and swaps the two
-rows. The default threshold 0.1 keeps the row in place, since 3
-reaches a tenth of 4: no row moves at all. The threshold governs this
-in-tile choice only: the out-of-tile search keeps its absolute trigger.
+Column 0 holds 3 in place, below the 4 of row 1. The default threshold,
+1, takes the largest candidate and swaps the two rows. A threshold of 0.1
+keeps the row in place, since 3 reaches a tenth of 4: no row moves at
+all. The multipliers may then reach 10.
 
 $$
 A = \left(\begin{array}{cc|cc}

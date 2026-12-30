@@ -14,7 +14,7 @@
 /// column sits half a matrix under the diagonal, back to the first rows
 /// past the last one, and the others under the out-of-tile threshold: half
 /// of the columns at least exchange two rows, and every tile with rows
-/// under it takes a pivot from there.
+/// under it takes a pivot from there, under each value of pivot_search.
 ///
 /// Each case runs its eight variants on the device and on the host, and
 /// compares within 1e-12, the device contracting products and sums its own
@@ -39,8 +39,8 @@ namespace {
 /// \brief Number of right-hand sides of a block.
 constexpr int nrhs = 3;
 
-/// \brief Configuration of one variant. The out-of-tile threshold of 0.25
-/// sits above the small entries of the matrix.
+/// \brief Configuration of one variant. Under the search InTile, the
+/// out-of-tile threshold of 0.25 sits above the small entries of the matrix.
 ///
 /// Written member by member: in a template, the host pass of nvcc 12.0
 /// drops the designated initializers that follow a skipped member, and the
@@ -48,15 +48,18 @@ constexpr int nrhs = 3;
 /// \tparam R     row interchanges
 /// \tparam S     schedule
 /// \tparam L     layout of the matrix
+/// \tparam P     where the pivots are searched
 /// \tparam tile  tile size
 /// \tparam width pass width
 /// \return the configuration
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int tile, int width = 0>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int tile, int width = 0>
 TDLS_HOST_DEVICE constexpr tdls::TiledLUppConfig<double> case_config() {
     tdls::TiledLUppConfig<double> c;
     c.tile_size           = tile;
     c.schedule            = S;
     c.row_interchange     = R;
+    c.pivot_search        = P;
     c.oot_pivot_threshold = 0.25;
     c.pass_width          = width;
     c.layout              = L;
@@ -130,6 +133,7 @@ TDLS_HOST_DEVICE void store(double* out, const double* x, const int n, const int
 /// \tparam R       row interchanges
 /// \tparam S       schedule
 /// \tparam L       layout of the matrix
+/// \tparam P       where the pivots are searched
 /// \tparam n       dimension
 /// \tparam tile    tile size
 /// \tparam runtime runtime solver (true) or compile-time solver
@@ -138,14 +142,14 @@ TDLS_HOST_DEVICE void store(double* out, const double* x, const int n, const int
 /// \param[out] out   results<n> results
 /// \param[out] work  4 * n * n + 4 * nrhs * n entries, used when remote
 /// \param[out] iwork 4 * n entries, used when remote
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
-         bool runtime, bool remote>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int n, int tile, bool runtime, bool remote>
 TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
                                  [[maybe_unused]] int* iwork) {
-    using Sta                = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, tile>()>;
-    using Dyn                = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, tile>()>;
-    constexpr bool own       = !remote;
-    constexpr int st         = remote ? 2 : 1;
+    using Sta          = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, P, tile>()>;
+    using Dyn          = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, P, tile>()>;
+    constexpr bool own = !remote;
+    constexpr int st   = remote ? 2 : 1;
     constexpr std::size_t xs = static_cast<std::size_t>(st) * n;
     constexpr int block      = nrhs * n;
     [[maybe_unused]] double own_F[n * n], own_A[n * n], own_x[nrhs * n], own_b[nrhs * n];
@@ -209,8 +213,8 @@ TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
 
     // A block: out of place and in place in passes of 2, the two stages,
     // two canonical columns.
-    using StaCut = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, tile, 2>()>;
-    using DynCut = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, tile, 2>()>;
+    using StaCut = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, P, tile, 2>()>;
+    using DynCut = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, P, tile, 2>()>;
     load(b, n, nrhs, st);
     if constexpr (runtime)
         DynCut::substitute_multirhs(n, nrhs, F, st, piv, st, b, x, st, xs);
@@ -247,6 +251,7 @@ TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
 /// \tparam R       row interchanges
 /// \tparam S       schedule
 /// \tparam L       layout of the matrix
+/// \tparam P       where the pivots are searched
 /// \tparam n       dimension
 /// \tparam tile    tile size of the first half
 /// \tparam runtime runtime solver (true) or compile-time solver
@@ -255,8 +260,8 @@ TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
 /// \param[out] out   results<n> results
 /// \param[out] work  2 * n * n + 2 * n entries, used when remote
 /// \param[out] iwork 2 * n entries, used when remote
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
-         bool runtime, bool remote>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int n, int tile, bool runtime, bool remote>
 TDLS_HOST_DEVICE void halves_case(double* out, [[maybe_unused]] double* work,
                                   [[maybe_unused]] int* iwork) {
     constexpr int other = tile == 2 ? 3 : 2;
@@ -277,13 +282,13 @@ TDLS_HOST_DEVICE void halves_case(double* out, [[maybe_unused]] double* work,
         A[e * st] = entry(e, n);
     load(y, n, 1, st);
     if constexpr (runtime) {
-        using First  = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, tile>()>;
-        using Second = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, other>()>;
+        using First  = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, P, tile>()>;
+        using Second = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, P, other>()>;
         if (!First::factorize_forward_inplace(n, A, st, piv, st, y, st)) return;
         Second::backward_inplace_multirhs(n, 1, A, st, piv, st, y, st, 0);
     } else {
-        using First  = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, tile>()>;
-        using Second = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, other>()>;
+        using First  = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, P, tile>()>;
+        using Second = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, P, other>()>;
         if (!First::template factorize_forward_inplace<own, own, own>(A, st, piv, st, y, st))
             return;
         Second::template backward_inplace_multirhs<1, own, own, own>(A, st, piv, st, y, st, 0);
@@ -295,6 +300,7 @@ TDLS_HOST_DEVICE void halves_case(double* out, [[maybe_unused]] double* work,
 /// \tparam R       row interchanges
 /// \tparam S       schedule
 /// \tparam L       layout of the matrix
+/// \tparam P       where the pivots are searched
 /// \tparam n       dimension
 /// \tparam tile    tile size
 /// \tparam runtime runtime solver or compile-time solver
@@ -302,16 +308,17 @@ TDLS_HOST_DEVICE void halves_case(double* out, [[maybe_unused]] double* work,
 /// \param[out] out   the results
 /// \param[out] work  device memory of the operands
 /// \param[out] iwork device memory of the pivots
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
-         bool runtime, bool remote>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int n, int tile, bool runtime, bool remote>
 __global__ void device_case(double* out, double* work, int* iwork) {
-    solve_case<R, S, L, n, tile, runtime, remote>(out, work, iwork);
+    solve_case<R, S, L, P, n, tile, runtime, remote>(out, work, iwork);
 }
 
 /// \brief One thread runs the two halves of one variant on the device.
 /// \tparam R       row interchanges
 /// \tparam S       schedule
 /// \tparam L       layout of the matrix
+/// \tparam P       where the pivots are searched
 /// \tparam n       dimension
 /// \tparam tile    tile size of the first half
 /// \tparam runtime runtime solver or compile-time solver
@@ -319,10 +326,10 @@ __global__ void device_case(double* out, double* work, int* iwork) {
 /// \param[out] out   the results
 /// \param[out] work  device memory of the operands
 /// \param[out] iwork device memory of the pivots
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
-         bool runtime, bool remote>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int n, int tile, bool runtime, bool remote>
 __global__ void device_halves_case(double* out, double* work, int* iwork) {
-    halves_case<R, S, L, n, tile, runtime, remote>(out, work, iwork);
+    halves_case<R, S, L, P, n, tile, runtime, remote>(out, work, iwork);
 }
 
 /// \brief The results of one variant, on the device and on the host.
@@ -337,13 +344,14 @@ struct Results {
 /// \tparam R       row interchanges
 /// \tparam S       schedule
 /// \tparam L       layout of the matrix
+/// \tparam P       where the pivots are searched
 /// \tparam n       dimension
 /// \tparam tile    tile size
 /// \tparam runtime runtime solver or compile-time solver
 /// \tparam remote  operands in device memory or in thread-local arrays
 /// \param[out] r the results
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
-         bool runtime, bool remote>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P,
+         int n, int tile, bool runtime, bool remote>
 void run_variant(Results<n>& r) {
     constexpr int work_size  = 4 * n * n + 4 * nrhs * n;
     constexpr int iwork_size = 4 * n;
@@ -352,10 +360,10 @@ void run_variant(Results<n>& r) {
     GPU_CHECK(gpuMalloc(&d_out, sizeof(double) * results<n>));
     GPU_CHECK(gpuMalloc(&d_work, sizeof(double) * work_size));
     GPU_CHECK(gpuMalloc(&d_iwork, sizeof(int) * iwork_size));
-    device_case<R, S, L, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
+    device_case<R, S, L, P, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
     GPU_CHECK(gpuGetLastError());
     GPU_CHECK(gpuDeviceSynchronize());
-    device_halves_case<R, S, L, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
+    device_halves_case<R, S, L, P, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
     GPU_CHECK(gpuGetLastError());
     GPU_CHECK(gpuDeviceSynchronize());
     GPU_CHECK(gpuMemcpy(r.device, d_out, sizeof r.device, gpuMemcpyDeviceToHost));
@@ -364,8 +372,8 @@ void run_variant(Results<n>& r) {
     GPU_CHECK(gpuFree(d_iwork));
     double work[work_size];
     int iwork[iwork_size];
-    solve_case<R, S, L, n, tile, runtime, remote>(r.host, work, iwork);
-    halves_case<R, S, L, n, tile, runtime, remote>(r.host, work, iwork);
+    solve_case<R, S, L, P, n, tile, runtime, remote>(r.host, work, iwork);
+    halves_case<R, S, L, P, n, tile, runtime, remote>(r.host, work, iwork);
 }
 
 /// \brief Number of entries of a that are off those of b by more than
@@ -437,10 +445,11 @@ int tiles_without_pivot_under(const double* p, const int tile) {
 /// \brief Runs the eight variants of one case and compares them.
 /// \tparam S    schedule
 /// \tparam L    layout of the matrix
+/// \tparam P    where the pivots are searched
 /// \tparam n    dimension
 /// \tparam tile tile size
 /// \return the number of wrong entries
-template<tdls::Schedule S, tdls::MatrixLayout L, int n, int tile>
+template<tdls::Schedule S, tdls::MatrixLayout L, tdls::PivotSearchPolicy P, int n, int tile>
 int run_case() {
     constexpr auto Physical = tdls::RowInterchange::Physical;
     constexpr auto Logical  = tdls::RowInterchange::Logical;
@@ -448,14 +457,14 @@ int run_case() {
     // Index: 4 for the physical scheme, 2 for the runtime solver, 1 for
     // the operands in device memory.
     Results<n> r[8]{};
-    run_variant<Logical, S, L, n, tile, false, false>(r[0]);
-    run_variant<Logical, S, L, n, tile, false, true>(r[1]);
-    run_variant<Logical, S, L, n, tile, true, false>(r[2]);
-    run_variant<Logical, S, L, n, tile, true, true>(r[3]);
-    run_variant<Physical, S, L, n, tile, false, false>(r[4]);
-    run_variant<Physical, S, L, n, tile, false, true>(r[5]);
-    run_variant<Physical, S, L, n, tile, true, false>(r[6]);
-    run_variant<Physical, S, L, n, tile, true, true>(r[7]);
+    run_variant<Logical, S, L, P, n, tile, false, false>(r[0]);
+    run_variant<Logical, S, L, P, n, tile, false, true>(r[1]);
+    run_variant<Logical, S, L, P, n, tile, true, false>(r[2]);
+    run_variant<Logical, S, L, P, n, tile, true, true>(r[3]);
+    run_variant<Physical, S, L, P, n, tile, false, false>(r[4]);
+    run_variant<Physical, S, L, P, n, tile, false, true>(r[5]);
+    run_variant<Physical, S, L, P, n, tile, true, false>(r[6]);
+    run_variant<Physical, S, L, P, n, tile, true, true>(r[7]);
     int wrong = 0;
     for (int v = 0; v < 8; ++v) {
         wrong += mismatches(r[v].device, r[v].host, 0, results<n>);
@@ -496,14 +505,23 @@ int main() {
     constexpr auto LeftLooking  = tdls::Schedule::LeftLooking;
     constexpr auto RowMajor     = tdls::MatrixLayout::RowMajor;
     constexpr auto ColMajor     = tdls::MatrixLayout::ColMajor;
+    constexpr auto InTile       = tdls::PivotSearchPolicy::InTile;
+    constexpr auto Deferred     = tdls::PivotSearchPolicy::InColumnDeferred;
+    constexpr auto Immediate    = tdls::PivotSearchPolicy::InColumnImmediate;
     // Two tiles of 3 and a row, three tiles of 2, two tiles of 4, then a
     // single tile. The matrices stay small: the other entry points sit in one
     // kernel, and the compiler of ROCm 5.3 fails to allocate the registers
     // of that kernel from a matrix of 10.
-    const int wrong =
-        run_case<RightLooking, RowMajor, 7, 3>() + run_case<LeftLooking, ColMajor, 7, 3>() +
-        run_case<LeftLooking, RowMajor, 6, 2>() + run_case<RightLooking, ColMajor, 8, 4>() +
-        run_case<RightLooking, RowMajor, 6, 6>() + run_case<RightLooking, ColMajor, 6, 6>();
+    const int wrong = run_case<RightLooking, RowMajor, InTile, 7, 3>() +
+                      run_case<LeftLooking, ColMajor, InTile, 7, 3>() +
+                      run_case<LeftLooking, RowMajor, InTile, 6, 2>() +
+                      run_case<RightLooking, ColMajor, InTile, 8, 4>() +
+                      run_case<RightLooking, RowMajor, InTile, 6, 6>() +
+                      run_case<RightLooking, ColMajor, InTile, 6, 6>() +
+                      run_case<RightLooking, RowMajor, Deferred, 7, 3>() +
+                      run_case<LeftLooking, ColMajor, Deferred, 7, 3>() +
+                      run_case<RightLooking, RowMajor, Immediate, 7, 3>() +
+                      run_case<LeftLooking, ColMajor, Immediate, 7, 3>();
     std::printf("%s\n",
                 wrong == 0 ? "device physical: all cases match" : "device physical: FAILED");
     return wrong == 0 ? 0 : 1;

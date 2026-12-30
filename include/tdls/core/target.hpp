@@ -80,9 +80,9 @@
 ///     (NVCXX_CUDA, ACPP_GENERIC) count as GPU, their code being meant for
 ///     it, and so does a SPIR-V pass, whatever its device. The defaults
 ///     that depend on the hardware (the elimination of the blocks of
-///     ArrowheadLUpp) read it: a wrong guess costs speed, never results,
-///     as they shape only the work of one call, never data kept between
-///     calls.
+///     ArrowheadLUpp) and the fused multiply-add of core/math.hpp read
+///     it: a wrong guess costs speed, never results, as they shape only
+///     the work of one call, never data kept between calls.
 
 
 

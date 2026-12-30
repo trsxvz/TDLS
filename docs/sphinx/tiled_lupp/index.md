@@ -38,20 +38,82 @@ operation runs on them. The compile-time solver bounds its loops by
 the extent of each tile at compile time, the runtime solver at run
 time.
 
-The pivot is searched inside the diagonal tile first. There, the row
-in place keeps the pivot when it reaches both
-`relative_pivot_threshold` times the best in-tile candidate and
-`oot_pivot_threshold`; otherwise the best in-tile candidate wins. This
-relative threshold governs the in-tile choice only. When the
-best in-tile candidate falls below `oot_pivot_threshold`, the search
-extends to the rows under the tile: out-of-tile pivoting. Each candidate is
-corrected on the fly for the eliminations it has not received yet.
-With `oot_first_acceptable`, the scan stops at the first candidate
-reaching the threshold. A pivot that does not reach `singular_floor`
-declares the matrix singular, and the entry point returns `false`. As in
-LAPACK, this tests the pivots, not the conditioning: after rounding, a
-singular matrix can pass. A
-NaN never reaches the floor: a matrix that holds a NaN is declared
+The pivot of a column is searched in the whole column by default: the
+rows of the diagonal tile, held in registers, and the rows under it. The
+first of three candidates to reach `relative_pivot_threshold` times the
+largest one becomes the pivot: the row in place, the best row of the
+tile, the best row of the column. At the default threshold, 1, this is
+the partial pivoting of LAPACK. The multipliers are bounded by the
+inverse of the threshold.
+
+The rows under the tile miss its eliminations while it is factored, and
+`pivot_search` chooses when they receive them:
+
+- `InColumnDeferred`, the default: once the tile is factored. Until
+  then each candidate is computed at each column, for that column only.
+- `InColumnImmediate`: one elimination at a time, before the next column
+  is searched, in the stored matrix. This is the classic factorization of
+  a panel, and a candidate is the stored entry.
+- `InTile`: the search of TiledLUpp up to version 0.3.0, in the tile
+  first. The rows under it are searched only when the best in-tile
+  candidate falls below `oot_pivot_threshold`: the out-of-tile recovery.
+  The multipliers under the tile are not bounded, and a pivot far
+  smaller than an entry under the tile costs digits of the solution.
+
+`InColumnImmediate` compares the values it eliminates: its bound holds
+under every compiler. `InColumnDeferred` computes a candidate apart from
+the elimination that follows, and its bound needs the same bits from
+both. Where the target has an instruction for the fused multiply-add,
+both use it explicitly:
+
+- in the device code of nvcc, nvc++, Clang and DPC++ for NVIDIA GPUs, in
+  SPIR-V, and in the generic mode of AdaptiveCpp. nvc++ and this mode
+  compile the host code in the same pass: without the instruction, a host
+  solve calls a library function for each multiply-add, and is slower;
+- on x86, where the compiler defines `__FMA__`: GCC, Clang and icpx do
+  under `-march=x86-64-v3`, `-mfma`, or `-march=native` on a processor
+  that has the instruction. With MSVC, under `/arch:AVX2`. GCC also
+  defines it on 32-bit x86, where it computes on the x87 by default: each
+  multiply-add then calls the library function, and is slower;
+- on the other targets, where the compiler defines `FP_FAST_FMA` (double)
+  and `FP_FAST_FMAF` (float), or the same names after two underscores.
+  Clang does for AMD GPUs, and for 64-bit Arm in versions 15 and later,
+  not in version 12. GCC documents these names for every target that has
+  the instruction.
+
+Elsewhere the compiler evaluates both as it wants, and the two can part
+where it fuses at one place only:
+
+- in `long double`, on a target that fuses it;
+- on a target whose compiler announces nothing and fuses: MSVC for Arm
+  under `/fp:contract`, for instance;
+- in the device code of GCC, which it derives from the code parsed for the
+  host: the options of the host decide.
+
+The bound also needs the operations in the order of the source: an option
+that lets the compiler reorder them voids it, with the instruction or
+without it. These are `-ffast-math`, `/fp:fast`, and the default model of
+icpx, which `-fp-model=precise` replaces.
+
+Where they part on a candidate that cancels, three things can happen:
+
+- a multiplier exceeds the bound;
+- a matrix that can be solved is declared singular;
+- the solution is wrong, the entry point returns `true` and nothing warns
+  the caller.
+
+The two `InColumn` values run the same operations in the same order,
+under both schedules. The explicit multiply-adds of `InColumnDeferred`
+round once, those of `InColumnImmediate` as the compiler chooses: the
+factors and the solutions can then differ by rounding errors. So can the
+pivots where two candidates are within rounding errors of each other,
+equal entries for instance. Without explicit multiply-adds, the two
+values give the same bits as long as the compiler evaluates both alike.
+
+A pivot that does not reach `singular_floor` declares the matrix
+singular, and the entry point returns `false`. As in LAPACK, this tests
+the pivots, not the conditioning: after rounding, a singular matrix can
+pass. A NaN never reaches the floor: a matrix that holds a NaN is declared
 singular, under every configuration. Infinite entries are not looked
 for: one is refused only when the elimination makes a NaN pivot of it,
 and the entry point may return `true` with a solution that is not
@@ -62,9 +124,10 @@ lets the compiler assume that no NaN occurs (`-ffast-math`,
 Two elimination schedules exist. Right-looking factors the diagonal
 tile and pushes its updates into the trailing matrix. Left-looking
 pulls the updates of the prior tiles when a tile is visited, so each
-tile of the trailing matrix is written once per factorization. Both
-leave the factors in the same layout, so the substitutions do not
-depend on the schedule.
+tile of the trailing matrix is written once per factorization. Under
+`InColumnImmediate` the tiles under the diagonal one are also written at
+each of its columns. Both schedules leave the factors in the same layout,
+so the substitutions do not depend on the schedule.
 
 The factored matrix holds L and U in place. Its diagonal holds the
 reciprocals of the pivots, not the pivots: the factors are consumed by
@@ -112,10 +175,10 @@ read the factors of each other. Factors read under the other format can
 give a wrong solution, or a call that never returns.
 
 The tile size of the substitution can change the rounding of the
-solution. Its schedule, its pivot thresholds, its pass width and its code
-generation knobs do not change a bit of it, under the same contraction
-of multiply-adds. A substitution under the other layout solves the
-transposed system.
+solution. Its schedule, its pivot search, its pivot thresholds, its pass
+width and its code generation knobs do not change a bit of it, under the
+same contraction of multiply-adds. A substitution under the other layout
+solves the transposed system.
 
 `solve_inplace` splits in two halves. `factorize_forward_inplace`
 factorizes the matrix and leaves in the right-hand side the column
@@ -153,7 +216,7 @@ every bitwise identity of these pages between two code paths.
 
 ## Configuration
 
-`TiledLUppConfig<T>` is an aggregate of twelve knobs, passed to the
+`TiledLUppConfig<T>` is an aggregate of knobs, passed to the
 solvers as a constexpr value. Designated initializers override
 individual knobs; `TiledLUppConfig<double>{}` keeps the defaults.
 
@@ -162,10 +225,11 @@ individual knobs; `TiledLUppConfig<double>{}` keeps the defaults.
 | `tile_size` | 4 | extent of the register tiles, the main performance axis; may exceed the dimension; on an RTX 5080, one thread per system inside implicit MFront behaviours (N = 12 to 19, double), tiles of 4 or 5 were the fastest, 3 up to 28 % slower at N = 19 (3 up to version 0.3.0) |
 | `schedule` | `RightLooking` | elimination schedule, `RightLooking` or `LeftLooking` |
 | `row_interchange` | `Logical` | where the rows are stored, the tiled elimination being the same (tile size, schedule, pivots). `Logical`: the rows never move, the tiles go back to the rows the pivot array gives. `Physical`: the two rows of an interchange are exchanged in the stored matrix, as in LAPACK; the tiles are read and written at fixed rows, the pivot array holds the interchanges, and the factors (rows reordered) and the solutions are those of `Logical` bit for bit. A single tile (a `tile_size` of at least the dimension) is eliminated under both values by one kernel of the compile-time solver, on caller-local arrays, every index known at compile time once the loops are unrolled and under `runtime_indices = Tested`, so that on GPU a caller-local matrix, its pivots and its right-hand sides stay in registers (Clang 18 as CUDA compiler needs `inline_functions = Forced` for that, Clang 22 does not); an operand in memory is loaded into a local array before and stored after, the right-hand sides one pass at a time; `Physical` then stores the rows in the pivoted order with the interchanges, `Logical` every row in its place with the permutation, and the factors and the solutions are those of the tiled elimination over that tile, bit for bit; the runtime solver eliminates a single tile in place under both values, the rows exchanged under `Physical` and reached through the permutation under `Logical`; for small systems, whose matrix fits in the registers of a thread (about N^2 sizeof(T) / 4 <= 200 on NVIDIA GPUs): the block solver of ArrowheadLUpp up to blocks of 10 in double on GPU. Both solvers, bitwise identical. `Auto` is rejected: it is the default of the blocks of ArrowheadLUpp only |
-| `oot_pivot_threshold` | 1e-10 for `double` and `long double`<br>1e-4 for `float` | an in-tile pivot at least this large is accepted without searching below the tile |
-| `oot_first_acceptable` | `true` | the search below the tile stops at the first candidate reaching `oot_pivot_threshold` |
-| `relative_pivot_threshold` | 0.1 | in the diagonal tile only, the row in place keeps the pivot when it reaches this fraction of the best in-tile candidate and `oot_pivot_threshold`; 1 takes the best in-tile candidate; in (0, 1] |
-| `singular_floor` | `numeric_limits<T>::min()` | a pivot below it, or a NaN, is singular, after an out-of-tile search or in the last diagonal tile, where no row is left to search; positive, at most `oot_pivot_threshold` |
+| `pivot_search` | `InColumnDeferred` | where the pivot of a column is searched. `InColumnDeferred`: in the whole column, at every column, the candidates under the tile computed for that column only. `InColumnImmediate`: in the whole column too, the rows under the tile receiving each elimination in the stored matrix before the next column is searched. `InTile`: in the tile first, under it only when no entry of the tile reaches `oot_pivot_threshold` (the search up to version 0.3.0). In a tile without rows under it, a single tile or the last one, the three values follow the same rule, but for a row in place below `oot_pivot_threshold` under a `relative_pivot_threshold` below 1. Both solvers, bitwise identical |
+| `oot_pivot_threshold` | 1e-10 for `double` and `long double`<br>1e-4 for `float` | under `pivot_search = InTile` only: an in-tile pivot at least this large is accepted without searching below the tile |
+| `oot_first_acceptable` | `true` | under `pivot_search = InTile` only: the search below the tile stops at the first candidate reaching `oot_pivot_threshold` |
+| `relative_pivot_threshold` | 1 | the row in place keeps the pivot when it reaches this fraction of the largest candidate, that of the whole column, or that of the tile under `pivot_search = InTile`, and the floor of the search, `singular_floor`, or `oot_pivot_threshold` under `InTile`; 1 takes the largest candidate; a smaller value moves fewer rows and allows larger multipliers, up to its inverse; in (0, 1] (0.1 in version 0.3.0) |
+| `singular_floor` | `numeric_limits<T>::min()` | a column whose largest candidate does not reach it is singular, a NaN never reaching it; under `InColumnDeferred`, so is a column whose pivot, taken from under the tile, does not reach it once its row is eliminated; under `pivot_search = InTile`, tested after an out-of-tile search or in the last diagonal tile, where no row is left to search; positive, at most `oot_pivot_threshold` |
 | `pass_width` | 0 | right-hand sides solved together in one pass of a substitution over several; 0, or a width of at least their number, solves them all in one pass; the last pass takes the remainder. With several tiles, each tile of the factors is loaded once per pass. Read by the `_multirhs` entry points of both solvers and by the TFEL adaptors on matrix-like right-hand sides, ignored with one right-hand side. The factors do not depend on it, and the solutions are the same bits under every width. Two widths in one program are two solvers: the factorization is compiled for each. Distinct from the `rhs_pass_width` of ArrowheadLUpp; not negative |
 | `unroll_loops` | `Forced` | unroll policy (`CodegenPolicy`) of the loops where offering the choice can noticeably change the performance: the in-tile loops and the loops over the N entries of the pivot and vector operands. `Forced`: a forced-unroll pragma, which keeps the tiles in registers on GPU (a caller-local matrix stays in local memory anyway, its rows indexed at run time, a single tile excepted). `CompilerChoice`: no pragma. `Forbidden`: a pragma that forbids the unrolling, for tests and measurements. The tile sweeps never carry a pragma; ignored by the runtime solver |
 | `inline_functions` | `CompilerChoice` | inlining policy (`CodegenPolicy`) of the functions of the solver, its entry points and its tile kernels included. `CompilerChoice`: plain `inline`, the compiler decides. `Forced`: every function inlined into its caller, on every target; each call of an entry point then holds a full copy of the solve, so a program that calls one from many places grows, and its build time with it. `Forbidden`: no function inlined, for tests and measurements. Whether `Forced` pays depends on the compiler: nvcc already inlines the whole solve, the compilers built on Clang keep calls that `Forced` removes, on CPU and on GPU; to measure. With Clang, `Forced` can move a `loop not unrolled` warning (`-Wpass-failed`, a forced unrolling that the optimizer gave up) into the calling function, out of reach of the suppression of the TDLS headers: a lost hint, not an error. Followed by the runtime solver too |
@@ -177,10 +241,12 @@ exactly, as `StructuralReal` values, so that a configuration remains a
 template argument on every compiler.
 
 Every factorizing entry point has an overload with a trailing
-`int& oot_count`. It counts the columns whose best in-tile pivot fell
-below `oot_pivot_threshold`, the trigger of the out-of-tile search. A weak
-pivot of the last diagonal tile counts too, although no row is left to
-search. Without the argument, the counter is compiled out.
+`int& oot_count`, the out-of-tile count. By default it is the number of
+pivots taken from a row under the tile. Under `pivot_search = InTile` it
+is the number of columns whose best in-tile candidate fell below
+`oot_pivot_threshold`, the trigger of the out-of-tile recovery. A weak
+pivot of the last diagonal tile counts there too, although no row is left
+to search. Without the argument, the counter is compiled out.
 
 ## Snippets
 

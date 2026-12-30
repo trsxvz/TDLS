@@ -315,9 +315,9 @@ $$
 
 ## Out-of-tile counter
 
-The two candidates of column 0 inside the first tile, in red, are below
-the threshold. The search below the tile takes row 2, in blue, and the
-counter reports the column.
+The two candidates of column 0 inside the first tile, in red, are tiny.
+The search takes row 2, in blue, under the tile, and the counter reports
+that pivot.
 
 $$
 A = \left(\begin{array}{cc|cc|c}
@@ -325,7 +325,7 @@ A = \left(\begin{array}{cc|cc|c}
 \textcolor{red}{2 \cdot 10^{-12}} & 6 & 1 & 0 & 0 \\ \hline
 \textcolor{blue}{3} & 1 & 7 & 1 & 0 \\
 0 & 0 & 1 & 8 & 1 \\ \hline
-1 & 0 & 0 & 1 & 9
+0 & 0 & 0 & 1 & 9
 \end{array}\right), \quad
 b = \begin{pmatrix} 7 \\ 15 \\ 27 \\ 40 \\ 49 \end{pmatrix}, \quad
 x = \begin{pmatrix} 0 \\ 2 \\ 3 \\ 4 \\ 5 \end{pmatrix}

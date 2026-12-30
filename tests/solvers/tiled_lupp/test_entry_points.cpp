@@ -33,13 +33,17 @@ namespace {
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
 /// \tparam Schedule  elimination schedule
+/// \tparam Search    pivot_search
 /// \param[in] count number of systems
 /// \param[in] bound half-width of the entry distribution
 /// \param[in] seed  generator seed
-template<typename T, int N, int tile_size, tdls::Schedule Schedule>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void entry_points_case(const int count, const double bound, const std::uint64_t seed) {
-    using Solver = tdls::TiledLUppSolverStatic<
-        T, N, tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule}>;
+    using Solver = tdls::TiledLUppSolverStatic<T, N,
+                                               tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                                        .schedule     = Schedule,
+                                                                        .pivot_search = Search}>;
     const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
 
     std::vector<T> A_split(N * N), A_other(N * N);
@@ -189,16 +193,26 @@ TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=12,tile_size=3,RL,default
     entry_points_case<double, 12, 3, tdls::Schedule::RightLooking>(200, 0.5, 150100);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=12,tile_size=3,RL,stress") {
-    entry_points_case<double, 12, 3, tdls::Schedule::RightLooking>(200, 5e-10, 150200);
+    entry_points_case<double, 12, 3, tdls::Schedule::RightLooking, tdls::PivotSearchPolicy::InTile>(
+        200, 5e-10, 150200);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=13,tile_size=6,LL,default") {
     entry_points_case<double, 13, 6, tdls::Schedule::LeftLooking>(200, 0.5, 150300);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=13,tile_size=6,LL,stress") {
-    entry_points_case<double, 13, 6, tdls::Schedule::LeftLooking>(200, 5e-10, 150400);
+    entry_points_case<double, 13, 6, tdls::Schedule::LeftLooking, tdls::PivotSearchPolicy::InTile>(
+        200, 5e-10, 150400);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/entry-points/float/N=12,tile_size=3,RL,default") {
     entry_points_case<float, 12, 3, tdls::Schedule::RightLooking>(200, 0.5, 150500);
+}
+TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=12,tile_size=3,RL,immediate") {
+    entry_points_case<double, 12, 3, tdls::Schedule::RightLooking,
+                      tdls::PivotSearchPolicy::InColumnImmediate>(200, 0.5, 150600);
+}
+TDLS_TEST_CASE("tiledlupp/bridge/entry-points/double/N=13,tile_size=6,LL,immediate") {
+    entry_points_case<double, 13, 6, tdls::Schedule::LeftLooking,
+                      tdls::PivotSearchPolicy::InColumnImmediate>(200, 0.5, 150700);
 }
 
 TDLS_TEST_MAIN

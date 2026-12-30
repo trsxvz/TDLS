@@ -27,6 +27,10 @@
 /// blocks, and every threshold of the pivot check and of the blocks
 /// keeps the backward error at the level of the reference, but the
 /// threshold 0, which keeps the pivot-poor blocks and their growth.
+/// block_pivot_search reaches the solvers of the blocks and not that of
+/// the border: a search of the whole column refuses fewer blocks cut in
+/// tiles, and changes no bit of a block that is one tile, unless it fuses
+/// its multiply-adds.
 
 #include <algorithm>
 #include <cstdint>
@@ -274,6 +278,49 @@ constexpr ArrowheadLUppConfig<double> with_blocks(ArrowheadLUppConfig<double> c,
     return c;
 }
 
+/// \brief The configuration with a search of the pivots of the blocks.
+/// \param[in] c      configuration
+/// \param[in] search block_pivot_search
+/// \return the configuration
+constexpr ArrowheadLUppConfig<double> with_search(ArrowheadLUppConfig<double> c,
+                                                  const tdls::PivotSearchPolicy search) {
+    c.block_pivot_search = search;
+    return c;
+}
+
+/// \brief Whether a configuration passes block_pivot_search on to the
+/// configurations of its block solvers, the border system keeping the
+/// defaults of TiledLUpp.
+/// \tparam Shape  shape
+/// \tparam Config configuration
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Config>
+constexpr bool passes_search_on =
+    tdls::detail::arrowhead_block_config(Config).pivot_search == Config.block_pivot_search &&
+    tdls::detail::arrowhead_physical_block_config(Config, Shape.block).pivot_search ==
+        Config.block_pivot_search &&
+    tdls::detail::arrowhead_border_config(Config).pivot_search ==
+        tdls::TiledLUppConfig<double>{}.pivot_search &&
+    tdls::detail::arrowhead_border_config(Config).relative_pivot_threshold ==
+        tdls::TiledLUppConfig<double>{}.relative_pivot_threshold;
+
+/// \brief The runtime solver against the compile-time one on a standard
+/// batch: the same refusals and solutions, bit for bit.
+/// \tparam Shape  shape
+/// \tparam Config configuration
+/// \param[in] count number of systems
+/// \param[in] seed  generator seed
+template<ArrowheadShape Shape, ArrowheadLUppConfig<double> Config>
+void both_solvers_case(const int count, const std::uint64_t seed) {
+    constexpr bool diag = Config.coupling == tdls::ArrowheadCoupling::Diagonal;
+    for (int s = 0; s < count; ++s) {
+        const auto p = tdls_tests::batch_problem<double>(Shape, diag, s, seed);
+        const Run a = run<Shape, Config>(p), b = run_runtime<Shape, Config>(p);
+        TDLS_CHECK(a.ok && b.ok);
+        TDLS_CHECK(a.refused == b.refused);
+        TDLS_CHECK(tdls_tests::same_bits(a.x, b.x));
+    }
+}
+
 /// \brief Every pass width of a shape against one pass.
 /// \tparam Shape shape
 /// \tparam Base  base configuration
@@ -493,6 +540,40 @@ TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/condensation_pivot_threshold")
     TDLS_CHECK_LE(be2, 1e-12);
     // The pivot-poor blocks kept at 0 grow the error, within bounds here.
     TDLS_CHECK_LE(be0, 1e-8);
+}
+
+TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/block_pivot_search") {
+    using tdls::PivotSearchPolicy;
+    static_assert(ArrowheadLUppConfig<double>{}.block_pivot_search == PivotSearchPolicy::InTile);
+    static_assert(passes_search_on<polycrystal, base(true, false)>);
+    static_assert(passes_search_on<polycrystal, with_search(base(true, false),
+                                                            PivotSearchPolicy::InColumnDeferred)>);
+    static_assert(passes_search_on<polycrystal, with_search(base(true, false),
+                                                            PivotSearchPolicy::InColumnImmediate)>);
+    // Blocks of 6 in tiles of 2: the search of the whole column refuses
+    // fewer of them.
+    constexpr auto tiles     = with_blocks(base(false, false), 0.1, 1e-12, 2, 8);
+    constexpr auto deferred  = with_search(tiles, PivotSearchPolicy::InColumnDeferred);
+    constexpr auto immediate = with_search(tiles, PivotSearchPolicy::InColumnImmediate);
+    double be_tile = 0, be_column = 0;
+    const int in_tile   = refusals<dense_shape, tiles>(60, 907700, be_tile);
+    const int in_column = refusals<dense_shape, deferred>(60, 907700, be_column);
+    TDLS_CHECK(in_column < in_tile);
+    TDLS_CHECK_LE(be_tile, 1e-12);
+    TDLS_CHECK_LE(be_column, 1e-12);
+    // The deferred search fuses its multiply-adds where the target can.
+    // Elsewhere both searches of the whole column leave the same bits.
+    constexpr bool same_rounding = !tdls::detail::has_fused_multiply_add<double>;
+    if constexpr (same_rounding) same_case<dense_shape, deferred, immediate>(12, 907800);
+    both_solvers_case<dense_shape, deferred>(12, 907900);
+    both_solvers_case<dense_shape, immediate>(12, 908000);
+    // A block in one tile: the search changes nothing.
+    constexpr auto one_tile = with_blocks(base(true, false), 0.01, 1e-12, 6, 12);
+    if constexpr (same_rounding)
+        same_case<polycrystal, one_tile,
+                  with_search(one_tile, PivotSearchPolicy::InColumnDeferred)>(9, 908100);
+    same_case<polycrystal, registers(one_tile),
+              with_search(registers(one_tile), PivotSearchPolicy::InColumnImmediate)>(9, 908200);
 }
 
 TDLS_TEST_CASE("arrowheadlupp/bridge/config_knobs/blocks_and_border") {

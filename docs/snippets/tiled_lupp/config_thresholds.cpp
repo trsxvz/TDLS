@@ -27,10 +27,10 @@ int main() {
 
     int piv[4];
 
-    // the last pivot, 1e-8, reaches the default threshold: accepted inside its tile
+    // the last pivot, 1e-8, reaches the default floor
     const bool ok_lenient = Lenient::solve_inplace<true, true, true>(A, 1, piv, 1, y, 1);
 
-    // below 1e-6 the search finds no row left, and the floor declares the matrix singular
+    // it does not reach the raised floor, 1e-6: the matrix is declared singular
     const bool ok_strict = Strict::solve_inplace<true, true, true>(A2, 1, piv, 1, y2, 1);
     // snippet end
 

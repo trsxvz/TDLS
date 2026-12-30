@@ -195,13 +195,14 @@ struct ArrowheadLUppConfig {
     /// Tile size of TiledLUpp on the diagonal blocks, when they are not
     /// eliminated in registers (block_row_interchange). Tiles of 4 beat tiles
     /// of 3 by 1.1 to 1.3 times from blocks of 14 (RTX 5080, float and the
-    /// register budget of double, the three paths). TiledLUpp searches the
-    /// pivot inside the tile first: a tile of the size of the block pivots
-    /// over the whole block, as the physical interchanges do. On blocks that
-    /// pivot, this refuses far fewer blocks (random blocks of 16, dense
-    /// coupling: 0.16 refused per system with tiles of 3, 0.01 with one
-    /// tile) and runs 1.3 to 3 times faster than tiles of 3 at S = 12 and 16
-    /// (RTX 5080, float, the matrix stored).
+    /// register budget of double, the three paths). Under the default
+    /// block_pivot_search the pivot is searched inside the tile first: a
+    /// tile of the size of the block pivots over the whole block, as the
+    /// physical interchanges do. On blocks that pivot, this refuses far
+    /// fewer blocks (random blocks of 16, dense coupling: 0.16 refused per
+    /// system with tiles of 3, 0.01 with one tile) and runs 1.3 to 3 times
+    /// faster than tiles of 3 at S = 12 and 16 (RTX 5080, float, the matrix
+    /// stored).
     int block_tile_size = 4;
 
     /// Row interchanges of TiledLUpp on the diagonal blocks
@@ -231,23 +232,38 @@ struct ArrowheadLUppConfig {
     /// better in float.
     RowInterchange block_row_interchange = RowInterchange::Auto;
 
-    /// Relative threshold of the in-tile pivot choice of TiledLUpp on the
-    /// blocks (TiledLUppConfig::relative_pivot_threshold), in (0, 1]. The
-    /// row in place keeps the pivot down to this fraction of the best
-    /// in-tile candidate: on the blocks of a polycrystal no row moves, so
-    /// the pivot arrays stay alike across a warp and the reads of the
-    /// block copy at pivot-dependent offsets stay coalesced. The pivot
-    /// check of the condensation bounds the multipliers by
-    /// 1 / condensation_pivot_threshold anyway.
+    /// Where TiledLUpp searches the pivots of the blocks
+    /// (TiledLUppConfig::pivot_search). InTile, the default, unlike the one
+    /// of TiledLUpp: the pivot check of the condensation measures the
+    /// multipliers of the whole block, border rows included, and the
+    /// second pass takes the blocks that exceed its bound. A search of the
+    /// whole column of the block refuses fewer blocks cut in several tiles.
+    /// It changes no pivot of a block eliminated in one tile, the blocks
+    /// in registers among them, but for a row in place below
+    /// block_oot_pivot_threshold, and where rounding decides between two
+    /// candidates.
+    PivotSearchPolicy block_pivot_search = PivotSearchPolicy::InTile;
+
+    /// Relative threshold of the pivot choice of TiledLUpp on the blocks
+    /// (TiledLUppConfig::relative_pivot_threshold), in (0, 1]. The row in
+    /// place keeps the pivot down to this fraction of the best candidate,
+    /// that of the tile under block_pivot_search = InTile: on the blocks of
+    /// a polycrystal no row moves, so the pivot arrays stay alike across a
+    /// warp and the reads of the block copy at pivot-dependent offsets stay
+    /// coalesced. The pivot check of the condensation bounds the multipliers
+    /// by 1 / condensation_pivot_threshold anyway.
     StructuralReal<T> block_relative_pivot_threshold = T(0.01);
 
     /// Out-of-tile trigger of TiledLUpp on the blocks
     /// (TiledLUppConfig::oot_pivot_threshold), two orders below the default
     /// of TiledLUpp: the out-of-tile recovery, a divergent path, fires only
-    /// on a nearly zero in-tile column.
+    /// on a nearly zero in-tile column. Read under block_pivot_search =
+    /// InTile only.
     StructuralReal<T> block_oot_pivot_threshold = std::is_same_v<T, float> ? T(1e-6f) : T(1e-12);
 
-    /// Tile size of TiledLUpp on the border system.
+    /// Tile size of TiledLUpp on the border system, whose pivots follow the
+    /// defaults of TiledLUppConfig: the largest candidate of the whole
+    /// column.
     int border_tile_size = 3;
 
     /// Right-hand sides [A_kb | y_k] of a block solved per pass, in
@@ -357,14 +373,15 @@ namespace detail {
 /// ArrowheadLUpp solver.
 /// \tparam T scalar type
 /// \param[in] config configuration of the ArrowheadLUpp solver
-/// \return the block tile size, the two block thresholds, the layout and
-///         the three code generation knobs of config, the other knobs at
-///         their default
+/// \return the block tile size, the search and the two thresholds of the
+///         blocks, the layout and the three code generation knobs of
+///         config, the other knobs at their default
 template<typename T>
 [[nodiscard]] constexpr TiledLUppConfig<T>
 arrowhead_block_config(const ArrowheadLUppConfig<T>& config) noexcept {
     TiledLUppConfig<T> c;
     c.tile_size                = config.block_tile_size;
+    c.pivot_search             = config.block_pivot_search;
     c.relative_pivot_threshold = config.block_relative_pivot_threshold;
     c.oot_pivot_threshold      = config.block_oot_pivot_threshold;
     c.unroll_loops             = config.unroll_loops;

@@ -10,7 +10,8 @@
 # suites check the code that the users compile, where the optimizer
 # may miscompile it or exploit an undefined behaviour. -O1 builds the
 # fully-unrolled solver templates about 3.5 times faster, for quick
-# local iterations; the sanitizer job of the CI builds them at -O1.
+# local iterations; the sanitizer job of the CI builds them at -O1. The
+# suite contraction of TiledLUpp keeps -O2 (solvers/CMakeLists.txt).
 set(TDLS_TESTS_OPTIMIZATION "-O3" CACHE STRING
     "Optimization flag of the test suites in the Release configuration")
 # Clang >=22 flags the harness's __COUNTER__ (unique test-case ids) under

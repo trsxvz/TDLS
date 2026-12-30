@@ -138,10 +138,13 @@ void layouts_case(const int count, const double bound, const std::uint64_t seed)
 }
 
 /// \brief Static-solver front end of layouts_case.
-template<typename T, int N, int tile_size, tdls::Schedule Schedule>
+template<typename T, int N, int tile_size, tdls::Schedule Schedule,
+         tdls::PivotSearchPolicy Search = tdls::PivotSearchPolicy::InColumnDeferred>
 void layouts_case_static(const int count, const double bound, const std::uint64_t seed) {
-    using Solver = tdls::TiledLUppSolverStatic<
-        T, N, tdls::TiledLUppConfig<T>{.tile_size = tile_size, .schedule = Schedule}>;
+    using Solver = tdls::TiledLUppSolverStatic<T, N,
+                                               tdls::TiledLUppConfig<T>{.tile_size    = tile_size,
+                                                                        .schedule     = Schedule,
+                                                                        .pivot_search = Search}>;
     layouts_case<Solver, T, N>(count, bound, seed);
 }
 
@@ -168,7 +171,8 @@ TDLS_TEST_CASE("tiledlupp/bridge/layouts/static/double/N=12,tile_size=3,RL,defau
     layouts_case_static<double, 12, 3, tdls::Schedule::RightLooking>(200, 0.5, 140100);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/layouts/static/double/N=12,tile_size=3,RL,stress") {
-    layouts_case_static<double, 12, 3, tdls::Schedule::RightLooking>(200, 5e-10, 140200);
+    layouts_case_static<double, 12, 3, tdls::Schedule::RightLooking,
+                        tdls::PivotSearchPolicy::InTile>(200, 5e-10, 140200);
 }
 TDLS_TEST_CASE("tiledlupp/bridge/layouts/static/double/N=13,tile_size=6,LL,default") {
     layouts_case_static<double, 13, 6, tdls::Schedule::LeftLooking>(200, 0.5, 140300);
