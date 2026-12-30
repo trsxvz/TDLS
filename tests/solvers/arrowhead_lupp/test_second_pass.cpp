@@ -20,11 +20,11 @@
 /// reference LU succeeds too and the backward errors stay at its level;
 /// the solvers agree bit for bit, and the counts of refused blocks are
 /// checked where they are known. Two 2 x 2 matrices put a subnormal pivot
-/// in the second pass.
+/// in the second pass. A NaN and an infinite of each sign, planted at every
+/// entry of the pattern in turn, are refused.
 
 #include <algorithm>
 #include <cstdint>
-#include <limits>
 #include <vector>
 
 #include <tdls/tdls.hpp>
@@ -163,15 +163,15 @@ void subnormal_cases() {
     check_problem<shape, diag, col>(uncoupled, true, -1);
 }
 
-/// \brief A NaN at every entry of the pattern in turn, in a diagonal
-/// block, a coupling or the border block, of a matrix that both solvers
-/// accept without it: no pivot that is a NaN reaches the singular floor,
-/// in the blocks, in the second pass or in the border system, and both
-/// solvers refuse the matrix, as the reference does. With a singular
-/// block, the second pass runs before the NaN is planted: a border row
-/// takes the pivot of the zeroed unknown, and the rows that hold a zero
-/// in that column are skipped. A NaN of that pivot row then reaches no
-/// other row, and the second pass must refuse the row itself.
+/// \brief A NaN, then an infinite of each sign, at every entry of the
+/// pattern in turn, in a diagonal block, a coupling or the border block, of
+/// a matrix that both solvers accept without it: no pivot that is not
+/// finite is accepted, in the blocks, in the second pass or in the border
+/// system, and both solvers refuse the matrix, as the reference does. With
+/// a singular block, the second pass runs before the value is planted: a
+/// border row takes the pivot of the zeroed unknown, and the rows that hold
+/// a zero in that column are skipped. The value then reaches no other row
+/// from that pivot row, and the second pass must refuse the row itself.
 /// \tparam Shape          shape
 /// \tparam diag           diagonal coupling (and pattern)
 /// \tparam col            column-major layout
@@ -180,7 +180,7 @@ void subnormal_cases() {
 /// \param[in] seed generator seed
 template<ArrowheadShape Shape, bool diag, bool col, tdls::RowInterchange interchange,
          bool singular_block = false>
-void nan_cases(const std::uint64_t seed) {
+void not_finite_cases(const std::uint64_t seed) {
     constexpr auto config = [] {
         tdls::ArrowheadLUppConfig<double> c;
         c.block_row_interchange = interchange;
@@ -215,19 +215,21 @@ void nan_cases(const std::uint64_t seed) {
         if (pattern[e] == 0.0) continue; // outside the pattern, never read
         double& entry     = p.A[e];
         const double kept = entry;
-        entry             = std::numeric_limits<double>::quiet_NaN();
-        auto Ms           = tdls_tests::store_arrow<typename Static::storage_map>(p);
-        auto Md           = Ms;
-        auto Ar           = p.A;
-        const bool oks    = Static::template solve<true, true, true>(Ms.data(), 1, ws.data(), 1,
-                                                                     p.b.data(), xs.data(), 1);
-        const bool okd    = Dynamic::solve(Shape, Md.data(), 1, piv.data(), 1, wd.data(), 1,
-                                           p.b.data(), xd.data(), 1);
-        const bool okr =
-            tdls_tests::reference_solve(Ar.data(), pivr.data(), p.b.data(), xr.data(), n);
-        TDLS_CHECK(!oks);
-        TDLS_CHECK(!okd);
-        TDLS_CHECK(!okr);
+        for (const double value : tdls_tests::not_finite<double>) {
+            entry          = value;
+            auto Ms        = tdls_tests::store_arrow<typename Static::storage_map>(p);
+            auto Md        = Ms;
+            auto Ar        = p.A;
+            const bool oks = Static::template solve<true, true, true>(Ms.data(), 1, ws.data(), 1,
+                                                                      p.b.data(), xs.data(), 1);
+            const bool okd = Dynamic::solve(Shape, Md.data(), 1, piv.data(), 1, wd.data(), 1,
+                                            p.b.data(), xd.data(), 1);
+            const bool okr =
+                tdls_tests::reference_solve(Ar.data(), pivr.data(), p.b.data(), xr.data(), n);
+            TDLS_CHECK(!oks);
+            TDLS_CHECK(!okd);
+            TDLS_CHECK(!okr);
+        }
         entry = kept;
         ++planted;
     }
@@ -267,30 +269,30 @@ TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/subnormal_pivots") {
     subnormal_cases<true, true>();
 }
 
-TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/nan_entry") {
+TDLS_TEST_CASE("arrowheadlupp/oracle/second_pass/not_finite_entry") {
     constexpr auto logical  = tdls::RowInterchange::Logical;
     constexpr auto physical = tdls::RowInterchange::Physical;
     // Both couplings under both layouts and both row interchanges of the
     // blocks, then blocks of two tiles.
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, logical>(1001200);
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical>(1001201);
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical>(1001210);
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, physical>(1001211);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical>(1001220);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, physical>(1001221);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, logical>(1001230);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical>(1001231);
-    nan_cases<ArrowheadShape{3, 6, 2, 0}, false, false, logical>(1001240);
-    nan_cases<ArrowheadShape{3, 6, 2, 0}, false, true, physical>(1001250);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, false, logical>(1001200);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical>(1001201);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical>(1001210);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, true, physical>(1001211);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical>(1001220);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, false, physical>(1001221);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, true, logical>(1001230);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical>(1001231);
+    not_finite_cases<ArrowheadShape{3, 6, 2, 0}, false, false, logical>(1001240);
+    not_finite_cases<ArrowheadShape{3, 6, 2, 0}, false, true, physical>(1001250);
     // A singular block first: rows are skipped in the second pass.
-    nan_cases<ArrowheadShape{1, 1, 4, 0}, false, false, logical, true>(1001260);
-    nan_cases<ArrowheadShape{1, 1, 4, 0}, false, true, physical, true>(1001261);
-    nan_cases<ArrowheadShape{2, 1, 5, 1}, true, false, physical, true>(1001262);
-    nan_cases<ArrowheadShape{2, 1, 5, 1}, true, true, logical, true>(1001263);
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical, true>(1001270);
-    nan_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical, true>(1001271);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical, true>(1001272);
-    nan_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical, true>(1001273);
+    not_finite_cases<ArrowheadShape{1, 1, 4, 0}, false, false, logical, true>(1001260);
+    not_finite_cases<ArrowheadShape{1, 1, 4, 0}, false, true, physical, true>(1001261);
+    not_finite_cases<ArrowheadShape{2, 1, 5, 1}, true, false, physical, true>(1001262);
+    not_finite_cases<ArrowheadShape{2, 1, 5, 1}, true, true, logical, true>(1001263);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, false, physical, true>(1001270);
+    not_finite_cases<ArrowheadShape{2, 3, 2, 0}, false, true, logical, true>(1001271);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, false, logical, true>(1001272);
+    not_finite_cases<ArrowheadShape{3, 3, 2, 0}, true, true, physical, true>(1001273);
 }
 
 TDLS_TEST_MAIN

@@ -8,19 +8,22 @@
 ///
 /// The solver declares a matrix singular when the best pivot of a column
 /// does not reach the singularity floor (numeric_limits::min() by
-/// default: a zero or subnormal pivot), the criterion of the reference
-/// solver and of the TiledLUpp solvers. A NaN never reaches the floor, so
-/// a matrix that holds one is refused as well. On a set of structurally
-/// singular constructions (zero column at several positions, zero row,
-/// all-zero matrix, fully subnormal matrix), on a NaN planted at every
-/// position in turn and on a solvable extreme case (uniformly tiny but
-/// normal entries), the verdicts of solve(), solve_inplace() and
+/// default: a zero or subnormal pivot) or is not finite, the criterion of
+/// the reference solver and of the TiledLUpp solvers. A matrix that holds
+/// a NaN or an infinite, or whose elimination overflows, is thus refused
+/// as well. On a set of structurally singular constructions (zero column
+/// at several positions, zero row, all-zero matrix, fully subnormal
+/// matrix), on a NaN and on an infinite of each sign planted at every
+/// position in turn, on an elimination that overflows and on solvable
+/// extreme cases (uniformly tiny but normal entries, pivots at the
+/// largest finite value), the verdicts of solve(), solve_inplace() and
 /// factorize() of both solvers must match the reference and be uniform
 /// across the threads of the group, on the sequential path, on a full
 /// group and on a group with a mixed slot, under both row interchanges.
-/// The NaN is planted again under the threshold of LAPACK. The verdict is
-/// returned after a full sequence of barriers, never by an
-/// early exit, so every path also runs to completion on a singular matrix.
+/// The three values are planted again under the threshold of LAPACK. The
+/// verdict is returned after a full sequence of barriers, never by an
+/// early exit, so every path also runs to completion on a singular
+/// matrix.
 
 #include <algorithm>
 #include <limits>
@@ -186,39 +189,57 @@ TDLS_TEST_CASE("cooperativelupp/singular/tiny-but-normal-matrix-is-solvable") {
     check_verdicts(batch.matrix(0), batch.rhs(0), true);
 }
 
-TDLS_TEST_CASE("cooperativelupp/singular/nan-at-every-position") {
-    // In place, the NaN stops the search of its column and keeps the
-    // pivot, under every threshold. Elsewhere it spreads to its row and to
-    // the rows below until one of them comes in place. Either way the
-    // test of the floor refuses it.
+TDLS_TEST_CASE("cooperativelupp/singular/largest-finite-pivots-are-solvable") {
+    // Every pivot is the largest finite value: accepted.
+    auto batch = tdls_tests::make_batch<double>(N, 1, 660710, 0.5);
+    tdls_tests::scaled_identity(batch, 0, std::numeric_limits<double>::max());
+    check_verdicts(batch.matrix(0), batch.rhs(0), true);
+}
+
+TDLS_TEST_CASE("cooperativelupp/singular/overflow-in-the-elimination") {
+    // Finite entries only: pivot k + 1 is twice the largest finite value.
+    for (int k = 0; k < N - 1; ++k) {
+        auto batch = tdls_tests::make_batch<double>(N, 1, 660720, 0.5);
+        tdls_tests::overflowing_pivot(batch, 0, k);
+        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+    }
+}
+
+TDLS_TEST_CASE("cooperativelupp/singular/not-finite-at-every-position") {
+    // In its column, an infinite is the largest candidate. A NaN in place
+    // stops the search and keeps the pivot, under every threshold.
+    // Elsewhere the value spreads to its row and to the rows below until
+    // one of them comes in place. Either way the pivot is refused.
     auto batch = tdls_tests::make_batch<double>(N, 1, 660800, 0.5);
     for (int e = 0; e < N * N; ++e) {
-        const double kept  = batch.matrix(0)[e];
-        batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
-        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        const double kept = batch.matrix(0)[e];
+        for (const double value : tdls_tests::not_finite<double>) {
+            batch.matrix(0)[e] = value;
+            check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        }
         batch.matrix(0)[e] = kept;
     }
 }
 
-TDLS_TEST_CASE("cooperativelupp/singular/nan-under-the-threshold-of-lapack") {
+TDLS_TEST_CASE("cooperativelupp/singular/not-finite-under-the-threshold-of-lapack") {
     // With relative_pivot_threshold = 1 the row in place keeps the pivot
     // only when it holds the largest magnitude: another branch of the
-    // pivot choice. The matrix is accepted without the NaN.
+    // pivot choice. The matrix is accepted without the planted value.
     constexpr auto logical  = tdls::RowInterchange::Logical;
     constexpr auto physical = tdls::RowInterchange::Physical;
     auto batch              = tdls_tests::make_batch<double>(N, 1, 660900, 0.5);
-    // Entry N * N stands for the matrix without a NaN.
-    for (int e = 0; e <= N * N; ++e) {
-        const bool solvable = e == N * N;
-        const double kept   = solvable ? 0.0 : batch.matrix(0)[e];
-        if (!solvable) batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
+    // Case 3 * N * N stands for the matrix without a planted value.
+    for (int e = 0; e <= 3 * N * N; ++e) {
+        const bool solvable = e == 3 * N * N;
+        const double kept   = solvable ? 0.0 : batch.matrix(0)[e / 3];
+        if (!solvable) batch.matrix(0)[e / 3] = tdls_tests::not_finite<double>[e % 3];
         check_mapping<5, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
         check_mapping<5, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
         check_mapping<5, physical, true, tdls::CodegenPolicy::Indexed>(batch.matrix(0),
                                                                        batch.rhs(0), solvable);
         check_mapping_dynamic<3, logical, true>(batch.matrix(0), batch.rhs(0), solvable);
         check_mapping_dynamic<3, physical, true>(batch.matrix(0), batch.rhs(0), solvable);
-        if (!solvable) batch.matrix(0)[e] = kept;
+        if (!solvable) batch.matrix(0)[e / 3] = kept;
     }
 }
 

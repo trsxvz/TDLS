@@ -2112,9 +2112,9 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of y
     /// \param[in]     xcol_stride element stride between columns of y
     /// \param[in]     nrhs        number of right-hand sides when NC is 0
-    /// \return false when no candidate of a column of a refused block
-    ///         reaches the floor, or when a pivot row holds a NaN: the
-    ///         matrix is singular
+    /// \return false when a refused block has no pivot that
+    ///         detail::accepts_pivot accepts, or when a pivot row holds a
+    ///         NaN or an infinite: the matrix is singular
     template<int NC, bool canonical>
     TDLS_HOST_DEVICE TDLS_NO_INLINE static constexpr bool
     second_pass(const ArrowheadShape& shape, const Sizes& z, const Offsets& o, T* TDLS_RESTRICT A,
@@ -2188,7 +2188,7 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                         pblk = e;
                     }
                 }
-                if (!(vmax >= singular_floor)) return false;
+                if (!detail::accepts_pivot(vmax, singular_floor)) return false;
                 const int p = pblk >= 0 && vblk >= u * vmax && vblk >= singular_floor ? pblk : pmax;
                 if (p != j) {
                     for (int c = j; c < front_cols; ++c) {
@@ -2211,12 +2211,12 @@ struct ArrowheadLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
             }
             // As in the compile-time solver: the elimination above skips a
             // row whose multiplier is zero, so the pass refuses a pivot row
-            // that holds a NaN in its matrix columns.
-            bool nan_in_pivot_row = false;
+            // that holds a NaN or an infinite in its matrix columns.
+            bool finite = true;
             for (int i = 0; i < S; ++i)
                 for (int c = i + 1; c < S + B; ++c)
-                    nan_in_pivot_row |= TDLS_ARROW_LUPP_DYN_F(i, c) != TDLS_ARROW_LUPP_DYN_F(i, c);
-            if (nan_in_pivot_row) return false;
+                    finite &= detail::is_finite_magnitude(detail::abs(TDLS_ARROW_LUPP_DYN_F(i, c)));
+            if (!finite) return false;
             if constexpr (!canonical) {
                 for (int c = S; c < front_cols; ++c) {
                     for (int i = S - 1; i >= 0; --i) {

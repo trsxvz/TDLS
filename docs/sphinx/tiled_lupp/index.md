@@ -110,16 +110,17 @@ pivots where two candidates are within rounding errors of each other,
 equal entries for instance. Without explicit multiply-adds, the two
 values give the same bits as long as the compiler evaluates both alike.
 
-A pivot that does not reach `singular_floor` declares the matrix
-singular, and the entry point returns `false`. As in LAPACK, this tests
-the pivots, not the conditioning: after rounding, a singular matrix can
-pass. A NaN never reaches the floor: a matrix that holds a NaN is declared
-singular, under every configuration. Infinite entries are not looked
-for: one is refused only when the elimination makes a NaN pivot of it,
-and the entry point may return `true` with a solution that is not
-finite. The verdict on a NaN needs IEEE comparisons: an option that
-lets the compiler assume that no NaN occurs (`-ffast-math`,
-`-ffinite-math-only`) voids it.
+A pivot that does not reach `singular_floor`, or that is not finite,
+declares the matrix singular, and the entry point returns `false`. As in
+LAPACK, this tests the pivots, not the conditioning: after rounding, a
+singular matrix can pass. A NaN or an infinite, wherever it sits in the
+matrix, spreads until it reaches a pivot: a matrix that holds one, or
+whose elimination overflows, is declared singular, under every
+configuration. The right-hand side is not tested: one that is not finite,
+or that overflows in the substitution, gives a solution that is not
+finite. The verdict needs IEEE comparisons: an option that lets the
+compiler assume finite values (`-ffast-math`, `-ffinite-math-only`) voids
+it.
 
 Two elimination schedules exist. Right-looking factors the diagonal
 tile and pushes its updates into the trailing matrix. Left-looking
@@ -229,7 +230,7 @@ individual knobs; `TiledLUppConfig<double>{}` keeps the defaults.
 | `oot_pivot_threshold` | 1e-10 for `double` and `long double`<br>1e-4 for `float` | under `pivot_search = InTile` only: an in-tile pivot at least this large is accepted without searching below the tile |
 | `oot_first_acceptable` | `true` | under `pivot_search = InTile` only: the search below the tile stops at the first candidate reaching `oot_pivot_threshold` |
 | `relative_pivot_threshold` | 1 | the row in place keeps the pivot when it reaches this fraction of the largest candidate, that of the whole column, or that of the tile under `pivot_search = InTile`, and the floor of the search, `singular_floor`, or `oot_pivot_threshold` under `InTile`; 1 takes the largest candidate; a smaller value moves fewer rows and allows larger multipliers, up to its inverse; in (0, 1] (0.1 in version 0.3.0) |
-| `singular_floor` | `numeric_limits<T>::min()` | a column whose largest candidate does not reach it is singular, a NaN never reaching it; under `InColumnDeferred`, so is a column whose pivot, taken from under the tile, does not reach it once its row is eliminated; under `pivot_search = InTile`, tested after an out-of-tile search or in the last diagonal tile, where no row is left to search; positive, at most `oot_pivot_threshold` |
+| `singular_floor` | `numeric_limits<T>::min()` | a column whose largest candidate does not reach it, or is not finite, is singular; under `InColumnDeferred` and `InTile`, so is a column whose pivot, taken from under the tile, does not reach it once its row is eliminated; under `pivot_search = InTile`, tested after an out-of-tile search or in the last diagonal tile, where no row is left to search; positive, at most `oot_pivot_threshold` |
 | `pass_width` | 0 | right-hand sides solved together in one pass of a substitution over several; 0, or a width of at least their number, solves them all in one pass; the last pass takes the remainder. With several tiles, each tile of the factors is loaded once per pass. Read by the `_multirhs` entry points of both solvers and by the TFEL adaptors on matrix-like right-hand sides, ignored with one right-hand side. The factors do not depend on it, and the solutions are the same bits under every width. Two widths in one program are two solvers: the factorization is compiled for each. Distinct from the `rhs_pass_width` of ArrowheadLUpp; not negative |
 | `unroll_loops` | `Forced` | unroll policy (`CodegenPolicy`) of the loops where offering the choice can noticeably change the performance: the in-tile loops and the loops over the N entries of the pivot and vector operands. `Forced`: a forced-unroll pragma, which keeps the tiles in registers on GPU (a caller-local matrix stays in local memory anyway, its rows indexed at run time, a single tile excepted). `CompilerChoice`: no pragma. `Forbidden`: a pragma that forbids the unrolling, for tests and measurements. The tile sweeps never carry a pragma; ignored by the runtime solver |
 | `inline_functions` | `CompilerChoice` | inlining policy (`CodegenPolicy`) of the functions of the solver, its entry points and its tile kernels included. `CompilerChoice`: plain `inline`, the compiler decides. `Forced`: every function inlined into its caller, on every target; each call of an entry point then holds a full copy of the solve, so a program that calls one from many places grows, and its build time with it. `Forbidden`: no function inlined, for tests and measurements. Whether `Forced` pays depends on the compiler: nvcc already inlines the whole solve, the compilers built on Clang keep calls that `Forced` removes, on CPU and on GPU; to measure. With Clang, `Forced` can move a `loop not unrolled` warning (`-Wpass-failed`, a forced unrolling that the optimizer gave up) into the calling function, out of reach of the suppression of the TDLS headers: a lost hint, not an error. Followed by the runtime solver too |

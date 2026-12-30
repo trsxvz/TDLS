@@ -40,10 +40,10 @@
 /// as pivot; a row of the block then takes its place in the border. A
 /// column whose best candidate does not reach BlockSolver::singular_floor
 /// makes the matrix singular: every candidate is zero, subnormal or a
-/// NaN. The border keeps B rows
-/// whatever the number of refused blocks. Its rows
-/// carry their couplings to the refused blocks still to come through a
-/// mixing matrix T (B x S under the diagonal coupling, B x B otherwise).
+/// NaN. So does an infinite candidate. The border keeps B rows whatever
+/// the number of refused blocks. Its rows carry their couplings to the
+/// refused blocks still to come through a mixing matrix T (B x S under the
+/// diagonal coupling, B x B otherwise).
 /// Each refused block leaves x_k = c_k - G_k xb - H_k w, where w gathers
 /// the couplings A_bj x_j of the refused blocks after it.
 /// Then the border system (B x B) is solved by TiledLUpp, a
@@ -68,13 +68,14 @@
 ///
 /// A refused block costs the second pass, never a failure: the solver
 /// succeeds whenever the full matrix is invertible, rounding aside. Like
-/// TiledLUpp, the solver declares singular a matrix that holds a NaN: a
-/// multiplier that is a NaN fails the pivot check, its block goes to the
-/// second pass, and no pivot that is a NaN reaches the floor, there or in
-/// the border system. The second pass skips a row whose multiplier is
-/// exactly zero, so a NaN of a pivot row would not spread to that row: it
-/// refuses a pivot row that holds a NaN. Infinite entries are not looked
-/// for. A true return is no proof of a finite solution.
+/// TiledLUpp, the solver declares singular a matrix that holds a NaN or an
+/// infinite: a multiplier that is not finite fails the pivot check, its
+/// block goes to the second pass, and no pivot that is not finite is
+/// accepted, there or in the border system. The second pass skips a row
+/// whose multiplier is exactly zero, so such a value of a pivot row would
+/// not spread to that row: it refuses a pivot row that holds one. The
+/// right-hand side and the recovery data are not tested: a true return is
+/// no proof of a finite solution.
 ///
 /// On exit y holds the solution. A holds the recovery data in place of
 /// A_kb, and in place of D_k for the refused blocks and, under the

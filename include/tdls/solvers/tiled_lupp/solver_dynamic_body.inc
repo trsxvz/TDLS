@@ -463,14 +463,13 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
 
         int piv_row; // winning global (logical) row
 
-        if (in_tile && best >= oot_pivot_threshold) {
+        if (in_tile && detail::accepts_pivot(best, oot_pivot_threshold)) {
             piv_row = k0 + best_r;
         } else if (ke < tile_size) {
             // Trailing tile: no rows below to recover from. Diagnostic
             // order: singularity verdict first, then count the weak pivot
-            // (full tiles count before the verdict). The verdict asks the
-            // pivot to reach the floor, which a NaN never does.
-            if (!(best >= singular_floor)) return false;
+            // (full tiles count before the verdict).
+            if (!detail::accepts_pivot(best, singular_floor)) return false;
             if constexpr (in_tile && oot_diagnostics) ++oot_count;
             piv_row = k0 + best_r;
         } else {
@@ -537,8 +536,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                     if (v >= oot_pivot_threshold) break;
             }
 
-            // The pivot must reach the floor, which a NaN never does.
-            if (!(gbest >= singular_floor)) return false;
+            if (!detail::accepts_pivot(gbest, singular_floor)) return false;
             piv_row = gbest_row;
 
             // Threshold pivoting over the whole column: the row in place,
@@ -631,9 +629,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                 }
 
                 // The compiler may have evaluated the candidate otherwise:
-                // the pivot itself must reach the floor.
-                if constexpr (!in_tile)
-                    if (!(detail::abs(tile[c * tile_size + c]) >= singular_floor)) return false;
+                // the pivot itself is tested.
+                if (!detail::accepts_pivot(detail::abs(tile[c * tile_size + c]), singular_floor))
+                    return false;
             }
         }
 
@@ -1169,7 +1167,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                 if (in_place >= relative_pivot_threshold * best && in_place >= kept_pivot_floor)
                     r = j;
             }
-            const bool pivot_ok = best >= singular_floor;
+            const bool pivot_ok = detail::accepts_pivot(best, singular_floor);
             singular            = singular || !pivot_ok;
             if constexpr (in_tile) weak += best < oot_pivot_threshold ? 1 : 0;
             if constexpr (physical) {

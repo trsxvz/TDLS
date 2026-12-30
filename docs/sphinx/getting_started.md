@@ -184,7 +184,9 @@ those of the runtime ArrowheadLUpp solver also on a shape they reject,
 `valid(shape, nrhs)` being false. `solve_inplace_streamed_or_tangent`
 returns a `StreamedOutcome` instead: `solved`, `tangent`, or `singular`
 where the others return `false`. As in LAPACK, the verdict tests the
-pivots, not the conditioning. The return value is `[[nodiscard]]`.
+pivots, not the conditioning. A matrix that holds a NaN or an infinite is
+refused, the right-hand side is not tested. The return value is
+`[[nodiscard]]`.
 The substitutions return nothing: they cannot fail on a factorization
 that succeeded.
 

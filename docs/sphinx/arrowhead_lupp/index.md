@@ -74,10 +74,11 @@ reaches `condensation_pivot_threshold` times the largest candidate. A
 border row may take a pivot; a row of the block then takes its place in
 the border, which keeps $B$ rows. A column without a candidate that
 reaches the `singular_floor` of TiledLUpp (each one is zero, subnormal
-or a NaN) makes the matrix singular, as in TiledLUpp; a row of the
-block below that floor is never preferred. A refused block never makes
-the solve fail: the solver succeeds whenever the whole matrix is
-invertible, rounding aside, and returns `false` on a singular matrix.
+or a NaN), or whose largest candidate is infinite, makes the matrix
+singular, as in TiledLUpp; a row of the block below that floor is never
+preferred. A refused block never makes the solve fail: the solver
+succeeds whenever the whole matrix is invertible, rounding aside, and
+returns `false` on a singular matrix.
 The compile-time solver touches the workspace only when blocks are
 refused, in this pass and in their recovery; the runtime solver keeps
 all its temporaries there.
@@ -91,17 +92,17 @@ the upper triangle of $D_k$.
 
 The solver reads the entries of the pattern only: the zeros outside the
 blocks are never read and need not be stored (see the storages below).
-Like TiledLUpp, it declares singular a matrix that holds a NaN, under
-every configuration: a multiplier that is a NaN fails the pivot check,
-its block goes to the second pass, and no pivot that is a NaN reaches
-`singular_floor`, there or in the border system. The second pass skips
-a row whose multiplier is exactly zero, so a NaN of a pivot row would
-not spread to that row: it refuses a pivot row that holds a NaN.
-Infinite entries are not looked for: one is refused only when the
-elimination makes a NaN pivot of it. The verdict on a NaN needs IEEE
-comparisons, as for TiledLUpp. On
-exit, y holds the solution and A the recovery data (see above), with
-the Schur complement in its coupled border rows under
+Like TiledLUpp, it declares singular a matrix that holds a NaN or an
+infinite, under every configuration: a multiplier that is not finite
+fails the pivot check, its block goes to the second pass, and no pivot
+that is not finite is accepted, there or in the border system. The
+second pass skips a row whose multiplier is exactly zero, so such a
+value of a pivot row would not spread to that row: it refuses a pivot
+row that holds one. The right-hand side and the recovery data are not
+tested: a right-hand side that is not finite, or an overflow of either,
+gives a solution that is not finite. The verdict needs IEEE comparisons,
+as for TiledLUpp. On exit, y holds the solution and A the recovery data
+(see above), with the Schur complement in its coupled border rows under
 `schur_in_place`; the other entries of A are only read.
 
 ## The layout picks the condensation path

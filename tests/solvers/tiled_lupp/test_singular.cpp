@@ -8,19 +8,21 @@
 ///
 /// The solvers declare a matrix singular when the best available pivot
 /// does not reach the singularity floor (numeric_limits::min() by
-/// default: a zero or subnormal pivot), mirroring the reference solver. A
-/// NaN never reaches the floor, so a matrix that holds one is refused as
-/// well. On a set of structurally singular constructions (zero column at
-/// several positions, zero row, all-zero matrix, fully subnormal matrix),
-/// on a NaN planted at every position in turn and on solvable extreme
-/// cases (uniformly tiny but normal entries), the verdicts of both
-/// TiledLUpp solvers and of the reference must all agree, under both row
-/// interchanges, both schedules and the three values of pivot_search, with
-/// several tiles, a partial last tile and a single tile. The NaN is planted
-/// again under the other knobs that steer the pivot choice (layout,
-/// relative threshold, scan to the best candidate), in single and double
-/// precision, through factorize(), factorize_forward_inplace() and
-/// solve_inplace().
+/// default: a zero or subnormal pivot) or is not finite, mirroring the
+/// reference solver. A matrix that holds a NaN or an infinite, or whose
+/// elimination overflows, is thus refused as well. On a set of
+/// structurally singular constructions (zero column at several positions,
+/// zero row, all-zero matrix, fully subnormal matrix), on a NaN and on an
+/// infinite of each sign planted at every position in turn, on an
+/// elimination that overflows and on solvable extreme cases (uniformly
+/// tiny but normal entries, pivots at the largest finite value), the
+/// verdicts of both TiledLUpp solvers and of the reference must all
+/// agree, under both row interchanges, both schedules and the three
+/// values of pivot_search, with several tiles, a partial last tile and a
+/// single tile. The three values are planted again under the other knobs
+/// that steer the pivot choice (layout, relative threshold, scan to the
+/// best candidate), in single and double precision, through every other
+/// entry point that returns a verdict.
 
 #include <algorithm>
 #include <cstdint>
@@ -120,13 +122,14 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
     TDLS_CHECK(ok_ref == solvable);
 }
 
-/// \brief A NaN at every position of a matrix under one configuration of
-/// the knobs that steer the pivot choice: factorize(),
-/// factorize_forward_inplace() and solve_inplace() of both solvers must
-/// refuse the matrix, with operands in memory and with caller-local ones.
-/// They must accept the matrix without the NaN: a refusal for another
-/// reason would hide a NaN that is accepted. Only the verdicts are read:
-/// after a refusal the operands are unspecified.
+/// \brief A NaN, then an infinite of each sign, at every position of a
+/// matrix under one configuration of the knobs that steer the pivot choice:
+/// factorize(), factorize_forward_inplace(), solve_inplace() and the solves
+/// of two right-hand sides of both solvers must refuse the matrix, with
+/// operands in memory, and solve_inplace() with caller-local ones as well.
+/// They must accept the matrix without the planted value: a refusal for
+/// another reason would hide a value that is accepted. Only the verdicts
+/// are read: after a refusal the operands are unspecified.
 /// \tparam T           scalar type
 /// \tparam interchange row interchanges
 /// \tparam tile        tile size
@@ -142,7 +145,7 @@ template<typename T, tdls::RowInterchange interchange, int tile, tdls::Schedule 
          tdls::MatrixLayout layout, bool largest, bool first,
          tdls::CodegenPolicy indices    = tdls::CodegenPolicy::Tested,
          tdls::PivotSearchPolicy search = tdls::PivotSearchPolicy::InTile>
-void check_nan_knobs(const std::uint64_t seed) {
+void check_not_finite_knobs(const std::uint64_t seed) {
     constexpr int n       = 7;
     constexpr auto config = [] {
         tdls::TiledLUppConfig<T> c;
@@ -160,13 +163,13 @@ void check_nan_knobs(const std::uint64_t seed) {
     using Dynamic = tdls::TiledLUppSolverDynamic<T, config>;
     auto batch    = tdls_tests::make_batch<T>(n, 1, seed, 0.5);
     T* const A0   = batch.matrix(0);
-    std::vector<T> A(n * n), y(n);
+    std::vector<T> A(n * n), y(n), Y(2 * n), X(2 * n);
     std::vector<int> piv(n);
-    // Entry n * n stands for the matrix without a NaN.
-    for (int e = 0; e <= n * n; ++e) {
-        const bool solvable = e == n * n;
-        const T kept        = solvable ? T(0) : A0[e];
-        if (!solvable) A0[e] = std::numeric_limits<T>::quiet_NaN();
+    // Case 3 * n * n stands for the matrix without a planted value.
+    for (int e = 0; e <= 3 * n * n; ++e) {
+        const bool solvable = e == 3 * n * n;
+        const T kept        = solvable ? T(0) : A0[e / 3];
+        if (!solvable) A0[e / 3] = tdls_tests::not_finite<T>[e % 3];
         int oot = 0;
 
         std::copy(A0, A0 + n * n, A.begin());
@@ -210,7 +213,32 @@ void check_nan_knobs(const std::uint64_t seed) {
             Dynamic::factorize_forward_inplace(n, A.data(), 1, piv.data(), 1, y.data(), 1);
         TDLS_CHECK(half_dynamic == solvable);
 
-        if (!solvable) A0[e] = kept;
+        // Two right-hand sides, the same column twice.
+        for (int i = 0; i < 2 * n; ++i)
+            Y[i] = batch.rhs(0)[i % n];
+        std::copy(A0, A0 + n * n, A.begin());
+        const bool block_static = Static::template solve_multirhs<2, false, false, false>(
+            A.data(), 1, piv.data(), 1, Y.data(), X.data(), 1, n);
+        TDLS_CHECK(block_static == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        const bool block_dynamic =
+            Dynamic::solve_multirhs(n, 2, A.data(), 1, piv.data(), 1, Y.data(), X.data(), 1, n);
+        TDLS_CHECK(block_dynamic == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        X                         = Y;
+        const bool inplace_static = Static::template solve_inplace_multirhs<2, false, false, false>(
+            A.data(), 1, piv.data(), 1, X.data(), 1, n);
+        TDLS_CHECK(inplace_static == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        X = Y;
+        const bool inplace_dynamic =
+            Dynamic::solve_inplace_multirhs(n, 2, A.data(), 1, piv.data(), 1, X.data(), 1, n);
+        TDLS_CHECK(inplace_dynamic == solvable);
+
+        if (!solvable) A0[e / 3] = kept;
     }
 }
 
@@ -262,20 +290,40 @@ TDLS_TEST_CASE("tiledlupp/singular/tiny-but-normal-matrix-is-solvable") {
     check_verdicts(batch.matrix(0), batch.rhs(0), true);
 }
 
-TDLS_TEST_CASE("tiledlupp/singular/nan-at-every-position") {
-    // Wherever the NaN sits, it comes in place as a pivot: there it stops
-    // the search, and elsewhere it spreads to its row and to the rows
-    // below. The test of the floor then refuses it.
+TDLS_TEST_CASE("tiledlupp/singular/largest-finite-pivots-are-solvable") {
+    // Every pivot is the largest finite value: accepted.
+    auto batch = tdls_tests::make_batch<double>(N, 1, 180710, 0.5);
+    tdls_tests::scaled_identity(batch, 0, std::numeric_limits<double>::max());
+    check_verdicts(batch.matrix(0), batch.rhs(0), true);
+}
+
+TDLS_TEST_CASE("tiledlupp/singular/overflow-in-the-elimination") {
+    // Finite entries only: pivot k + 1 is twice the largest finite value,
+    // in the tile of pivot k or in the next one.
+    for (int k = 0; k < N - 1; ++k) {
+        auto batch = tdls_tests::make_batch<double>(N, 1, 180720, 0.5);
+        tdls_tests::overflowing_pivot(batch, 0, k);
+        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+    }
+}
+
+TDLS_TEST_CASE("tiledlupp/singular/not-finite-at-every-position") {
+    // Wherever the value sits, it reaches a pivot. In its column, an
+    // infinite is the largest candidate and a NaN in place stops the
+    // search. Elsewhere the value spreads to its row and to the rows below,
+    // its product by zero being a NaN.
     auto batch = tdls_tests::make_batch<double>(N, 1, 180800, 0.5);
     for (int e = 0; e < N * N; ++e) {
-        const double kept  = batch.matrix(0)[e];
-        batch.matrix(0)[e] = std::numeric_limits<double>::quiet_NaN();
-        check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        const double kept = batch.matrix(0)[e];
+        for (const double value : tdls_tests::not_finite<double>) {
+            batch.matrix(0)[e] = value;
+            check_verdicts(batch.matrix(0), batch.rhs(0), false);
+        }
         batch.matrix(0)[e] = kept;
     }
 }
 
-TDLS_TEST_CASE("tiledlupp/singular/nan-under-the-other-knobs") {
+TDLS_TEST_CASE("tiledlupp/singular/not-finite-under-the-other-knobs") {
     constexpr auto logical  = tdls::RowInterchange::Logical;
     constexpr auto physical = tdls::RowInterchange::Physical;
     constexpr auto right    = tdls::Schedule::RightLooking;
@@ -285,39 +333,39 @@ TDLS_TEST_CASE("tiledlupp/singular/nan-under-the-other-knobs") {
     // Two full tiles and a partial one, in single precision: every
     // combination of the schedule, the row interchanges and the layout,
     // the two thresholds and the two scans on half of them each.
-    check_nan_knobs<float, logical, 3, right, row, false, true>(180900);
-    check_nan_knobs<float, physical, 3, right, row, true, false>(180910);
-    check_nan_knobs<float, logical, 3, left, row, true, true>(180920);
-    check_nan_knobs<float, physical, 3, left, row, false, false>(180930);
-    check_nan_knobs<float, logical, 3, right, col, true, false>(180940);
-    check_nan_knobs<float, physical, 3, right, col, false, true>(180950);
-    check_nan_knobs<float, logical, 3, left, col, false, false>(180960);
-    check_nan_knobs<float, physical, 3, left, col, true, true>(180970);
+    check_not_finite_knobs<float, logical, 3, right, row, false, true>(180900);
+    check_not_finite_knobs<float, physical, 3, right, row, true, false>(180910);
+    check_not_finite_knobs<float, logical, 3, left, row, true, true>(180920);
+    check_not_finite_knobs<float, physical, 3, left, row, false, false>(180930);
+    check_not_finite_knobs<float, logical, 3, right, col, true, false>(180940);
+    check_not_finite_knobs<float, physical, 3, right, col, false, true>(180950);
+    check_not_finite_knobs<float, logical, 3, left, col, false, false>(180960);
+    check_not_finite_knobs<float, physical, 3, left, col, true, true>(180970);
     // A single tile under the left-looking schedule, in double precision.
-    check_nan_knobs<double, logical, 7, left, row, true, false>(180980);
-    check_nan_knobs<double, physical, 7, left, row, false, true>(180990);
-    check_nan_knobs<double, logical, 7, left, col, false, true>(181000);
-    check_nan_knobs<double, physical, 7, left, col, true, false>(181010);
+    check_not_finite_knobs<double, logical, 7, left, row, true, false>(180980);
+    check_not_finite_knobs<double, physical, 7, left, row, false, true>(180990);
+    check_not_finite_knobs<double, logical, 7, left, col, false, true>(181000);
+    check_not_finite_knobs<double, physical, 7, left, col, true, false>(181010);
     // runtime_indices = Indexed: the caller-local vectors on several tiles,
     // the local arrays of the kernel on a single tile.
     constexpr auto indexed = tdls::CodegenPolicy::Indexed;
-    check_nan_knobs<float, logical, 3, right, row, false, true, indexed>(181020);
-    check_nan_knobs<float, physical, 3, left, col, true, false, indexed>(181030);
-    check_nan_knobs<double, logical, 7, left, row, true, false, indexed>(181040);
-    check_nan_knobs<double, physical, 7, left, col, false, true, indexed>(181050);
+    check_not_finite_knobs<float, logical, 3, right, row, false, true, indexed>(181020);
+    check_not_finite_knobs<float, physical, 3, left, col, true, false, indexed>(181030);
+    check_not_finite_knobs<double, logical, 7, left, row, true, false, indexed>(181040);
+    check_not_finite_knobs<double, physical, 7, left, col, false, true, indexed>(181050);
     // The searches of the whole column, which ignore the scan: both
     // schedules, row interchanges, layouts and thresholds.
     constexpr auto tested    = tdls::CodegenPolicy::Tested;
     constexpr auto deferred  = tdls::PivotSearchPolicy::InColumnDeferred;
     constexpr auto immediate = tdls::PivotSearchPolicy::InColumnImmediate;
-    check_nan_knobs<float, logical, 3, right, row, true, true, tested, deferred>(181060);
-    check_nan_knobs<float, physical, 3, right, col, false, true, tested, deferred>(181070);
-    check_nan_knobs<double, physical, 3, left, row, true, true, tested, deferred>(181080);
-    check_nan_knobs<double, logical, 3, left, col, false, true, tested, deferred>(181090);
-    check_nan_knobs<float, logical, 3, right, row, false, true, tested, immediate>(181100);
-    check_nan_knobs<float, physical, 3, right, col, true, true, tested, immediate>(181110);
-    check_nan_knobs<double, physical, 3, left, row, false, true, tested, immediate>(181120);
-    check_nan_knobs<double, logical, 3, left, col, true, true, tested, immediate>(181130);
+    check_not_finite_knobs<float, logical, 3, right, row, true, true, tested, deferred>(181060);
+    check_not_finite_knobs<float, physical, 3, right, col, false, true, tested, deferred>(181070);
+    check_not_finite_knobs<double, physical, 3, left, row, true, true, tested, deferred>(181080);
+    check_not_finite_knobs<double, logical, 3, left, col, false, true, tested, deferred>(181090);
+    check_not_finite_knobs<float, logical, 3, right, row, false, true, tested, immediate>(181100);
+    check_not_finite_knobs<float, physical, 3, right, col, true, true, tested, immediate>(181110);
+    check_not_finite_knobs<double, physical, 3, left, row, false, true, tested, immediate>(181120);
+    check_not_finite_knobs<double, logical, 3, left, col, true, true, tested, immediate>(181130);
 }
 
 TDLS_TEST_MAIN

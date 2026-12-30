@@ -531,14 +531,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
 
         int piv_row; // winning global (logical) row
 
-        if (in_tile && best >= oot_pivot_threshold) {
+        if (in_tile && detail::accepts_pivot(best, oot_pivot_threshold)) {
             piv_row = k0 + best_r;
         } else if constexpr (k_extent < tile_size) {
             // Trailing tile: no rows below to recover from. Diagnostic
             // order: singularity verdict first, then count the weak pivot
-            // (full tiles count before the verdict). The verdict asks the
-            // pivot to reach the floor, which a NaN never does.
-            if (!(best >= singular_floor)) return false;
+            // (full tiles count before the verdict).
+            if (!detail::accepts_pivot(best, singular_floor)) return false;
             if constexpr (in_tile && oot_diagnostics) ++oot_count;
             piv_row = k0 + best_r;
         } else {
@@ -640,8 +639,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                     if (v >= oot_pivot_threshold) break;
             }
 
-            // The pivot must reach the floor, which a NaN never does.
-            if (!(gbest >= singular_floor)) return false;
+            if (!detail::accepts_pivot(gbest, singular_floor)) return false;
             piv_row = gbest_row;
 
             // Threshold pivoting over the whole column: the row in place,
@@ -817,9 +815,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 }
 
                 // The compiler may have evaluated the candidate otherwise:
-                // the pivot itself must reach the floor.
-                if constexpr (!in_tile)
-                    if (!(detail::abs(tile[c * tile_size + c]) >= singular_floor)) return false;
+                // the pivot itself is tested.
+                if (!detail::accepts_pivot(detail::abs(tile[c * tile_size + c]), singular_floor))
+                    return false;
             }
         }
 
@@ -1635,19 +1633,18 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \brief Step j of the factorization of a single tile: the pivot of
     /// column j by the in-tile rule (threshold pivoting, the singularity
     /// floor), the interchange of the whole rows, the elimination below the
-    /// pivot. Branch-free over the steps: a column without a candidate that
-    /// reaches singular_floor sets `singular` and the elimination goes on
-    /// with a zero reciprocal, so that the unrolled steps run as
-    /// straight-line code. The pivot row is reached as runtime_indices
-    /// asks.
+    /// pivot. Branch-free over the steps: a column without an accepted pivot
+    /// sets `singular` and the elimination goes on with a zero reciprocal, so
+    /// that the unrolled steps run as straight-line code. The pivot row is
+    /// reached as runtime_indices asks.
     /// \tparam check bound the multipliers by 1 / u
     /// \param[in,out] A           caller-local tile, factored up to column j
     /// \param[out]    interchange caller-local array: entry j receives the
     ///                            row exchanged with row j
     /// \param[in]     j           column
     /// \param[in]     u           bound of the check (check only)
-    /// \param[in,out] singular    set when the column has no candidate that
-    ///                            reaches singular_floor
+    /// \param[in,out] singular    set when the pivot of the column is
+    ///                            refused
     /// \param[in,out] weak        out-of-tile count of a single tile:
     ///                            incremented when the best candidate of the
     ///                            column falls below oot_pivot_threshold
@@ -1669,7 +1666,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             const T in_place = detail::abs(A[j * N + j]);
             if (in_place >= relative_pivot_threshold * best && in_place >= kept_pivot_floor) r = j;
         }
-        const bool pivot_ok = best >= singular_floor;
+        const bool pivot_ok = detail::accepts_pivot(best, singular_floor);
         singular            = singular || !pivot_ok;
         if constexpr (in_tile) weak += best < oot_pivot_threshold ? 1 : 0;
         interchange[j] = r;

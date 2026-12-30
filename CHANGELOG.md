@@ -346,6 +346,18 @@ the API may change between minor versions.
   body of a solver, and the host code of nvcc 12.2 loses template
   arguments of that base class: neither builds the solvers. nvcc 12.3
   has none of these defects.
+- Breaking: every solver refuses an infinite pivot, as it refuses a NaN.
+  A matrix that holds an infinite, or whose elimination overflows, is
+  now declared singular, under every configuration. Before, the entry
+  points could return `true`, with a finite solution or not: a system
+  with an infinite entry that was solved is now refused. The largest
+  finite value is still accepted as a pivot, and the solutions of the
+  other systems keep their bits. The second pass of ArrowheadLUpp also
+  refuses a pivot row that holds an infinite. TiledLUpp under
+  `pivot_search = InTile` now tests a pivot taken from under the tile
+  once its row is eliminated, as under `InColumnDeferred`. The
+  right-hand side is not tested, nor are the data that ArrowheadLUpp
+  keeps to recover its blocks.
 
 ### Fixed
 
@@ -366,10 +378,8 @@ the API may change between minor versions.
   Its second pass skips a row whose multiplier is zero, which kept a
   NaN of a pivot row away from that row: it now refuses a pivot row
   that holds a NaN, 1 to 4 % more instructions on a solve that runs the
-  second pass, none otherwise. Infinite entries are not looked for:
-  one is refused only when the elimination makes a NaN pivot of it. The
-  verdict needs IEEE comparisons: `-ffast-math` and
-  `-ffinite-math-only` void it.
+  second pass, none otherwise. The verdict needs IEEE comparisons:
+  `-ffast-math` and `-ffinite-math-only` void it.
 - CooperativeLUpp, physical row interchanges with
   `relative_pivot_threshold` below 1, the default included: a NaN in
   place left the pivot search without a row. The compile-time solver

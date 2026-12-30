@@ -69,16 +69,16 @@ only under `pivot_search = InTile`.
 
 The diagonal of the factored matrix holds the pivots themselves. The
 factors are consumed by the substitutions of the family, under the
-same configuration. A pivot that does not reach `singular_floor`
-declares the matrix singular, and the entry point returns `false`. As in
-LAPACK, this tests the pivots, not the conditioning: after rounding, a
-singular matrix can pass. A
-NaN never reaches the floor: a matrix that holds a NaN is declared
-singular, under every configuration. Infinite entries are not looked
-for: one is refused only when the elimination makes a NaN pivot of it,
-and the entry point may return `true` with a solution that is not
-finite. The verdict on a NaN needs IEEE comparisons: an option that
-lets the compiler assume that no NaN occurs (`-ffast-math`,
+same configuration. A pivot that does not reach `singular_floor`, or
+that is not finite, declares the matrix singular, and the entry point
+returns `false`. As in LAPACK, this tests the pivots, not the
+conditioning: after rounding, a singular matrix can pass. A NaN or an
+infinite, wherever it sits in the matrix, spreads until it reaches a
+pivot: a matrix that holds one, or whose elimination overflows, is
+declared singular, under every configuration. The right-hand side is not
+tested: one that is not finite, or that overflows in the substitution,
+gives a solution that is not finite. The verdict needs IEEE comparisons:
+an option that lets the compiler assume finite values (`-ffast-math`,
 `-ffinite-math-only`) voids it.
 
 The operations are those of the MAGMA kernel applied to S, in the
@@ -350,7 +350,7 @@ defaults.
 | `rows_per_thread` | 1 | vectors held by each thread, rows of S: columns of A row-major, rows column-major; the main performance axis: a system of dimension N takes `ceil(N / rows_per_thread)` threads; from N on, one thread per system |
 | `row_interchange` | `Logical` | row interchanges, `Logical` (rows never move, as in MAGMA) or `Physical` (rows move between the threads, as in LAPACK); same pivots and operations, different factored formats and workspace sizes; `Auto` is rejected: it is the default of the blocks of ArrowheadLUpp only |
 | `relative_pivot_threshold` | 0.1 | the row in place keeps the pivot when it reaches this fraction of the largest magnitude of its column and `singular_floor`; 1 is the partial pivoting of LAPACK; in (0, 1] |
-| `singular_floor` | `numeric_limits<T>::min()` | a pivot below it, or a NaN, is singular; positive |
+| `singular_floor` | `numeric_limits<T>::min()` | a pivot below it, or not finite, is singular; positive |
 | `unroll_loops` | `Forced` | unroll policy (`CodegenPolicy`) of the loops where offering the choice can noticeably change the performance: those indexing the register rows. `Forced`: a forced-unroll pragma, which keeps them in registers on GPU. `CompilerChoice`: no pragma, the choice on CPU. `Forbidden`: a pragma that forbids the unrolling, for tests and measurements. The pivot search never carries a pragma; ignored by the runtime solver |
 | `inline_functions` | `CompilerChoice` | inlining policy (`CodegenPolicy`) of the functions of the solver, its entry points included. `CompilerChoice`: plain `inline`, the compiler decides. `Forced`: every function inlined into its caller, on every target; each call of an entry point then holds a full copy of the solve, so a program that calls one from many places grows, and its build time with it. `Forbidden`: no function inlined, for tests and measurements. Whether `Forced` pays depends on the compiler: nvcc already inlines the whole solve, the compilers built on Clang keep calls that `Forced` removes, on CPU and on GPU; to measure. With Clang, `Forced` can move a `loop not unrolled` warning (`-Wpass-failed`, a forced unrolling that the optimizer gave up) into the calling function, out of reach of the suppression of the TDLS headers: a lost hint, not an error. Followed by the runtime solver too |
 | `runtime_indices` | `Tested` | how a register row is reached where its slot is known at run time only (`CodegenPolicy`), the knob of the other families. `Tested`: every unrolled slot is compared with the value, through selects, which keeps the rows in registers on GPU. `Indexed`: the value is the index. The same bits under both values. It acts under the physical row interchanges, where the thread that holds the pivot row copies it from and to a slot that depends on the pivot; ignored by the runtime solver |

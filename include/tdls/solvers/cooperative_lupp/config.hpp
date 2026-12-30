@@ -110,12 +110,12 @@ struct CooperativeLUppConfig {
     StructuralReal<T> relative_pivot_threshold = T(0.1);
 
     /// Singularity floor: the factorization is declared singular when the
-    /// best pivot of a column does not reach it. A NaN never reaches it: a
-    /// matrix that holds a NaN is declared singular, under every
-    /// configuration. Infinite entries are not looked for: one is refused
-    /// only when the elimination makes a NaN pivot of it. The verdict on a
-    /// NaN needs IEEE comparisons: -ffast-math and -ffinite-math-only void
-    /// it. Among the pivots that are numbers, `numeric_limits<T>::min()`
+    /// best pivot of a column does not reach it, or is not finite. A NaN or
+    /// an infinite of the matrix ends in a pivot: a matrix that holds one, or
+    /// whose elimination overflows, is declared singular, under every
+    /// configuration. The right-hand side is not tested. The verdict needs
+    /// IEEE comparisons: -ffast-math and -ffinite-math-only void it. Among
+    /// the finite pivots, `numeric_limits<T>::min()`
     /// rejects only a zero or subnormal one, with the same criterion as the
     /// TiledLUpp solvers. As in LAPACK, this tests the pivots, not the
     /// conditioning: after rounding, a singular matrix can pass. The floor

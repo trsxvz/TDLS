@@ -162,6 +162,20 @@ void strong_couplings(ArrowProblem<T>& p, const T magnitude) {
         }
 }
 
+/// \brief Puts a value that is not finite in one part of the matrix: a NaN
+/// at the end of the last block, or an infinite where it is the first pivot
+/// of the first block or of the border. Such an infinite need not make a
+/// NaN: the test of the pivot itself must refuse the matrix.
+/// \tparam T scalar type
+/// \param[in,out] p    problem
+/// \param[in]     part 0 for the last block, 1 for the first block, 2 for
+///                     the border
+template<typename T>
+void make_not_finite(ArrowProblem<T>& p, const int part) {
+    const int at = part == 0 ? p.n() - 1 : part == 1 ? p.shape.border : 0;
+    p.at(at, at) = not_finite<T>[part];
+}
+
 /// \brief The standard batch of the bridge suites: system s of a batch,
 /// dominant or random blocks in turn, one block of every third system
 /// made singular and one of the next pivot-poor, so that the second pass

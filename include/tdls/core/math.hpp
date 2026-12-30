@@ -14,6 +14,7 @@
 
 
 #include <cmath>
+#include <limits>
 
 #include <tdls/core/macros.hpp>
 #include <tdls/core/target.hpp>
@@ -158,6 +159,33 @@ TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr int runtime_dimension(int v) no
     if (!__builtin_is_constant_evaluated()) asm volatile("" : "+r"(v));
 #endif
     return v;
+}
+
+/// \brief Whether a magnitude is finite: false for an infinite and for a
+/// NaN.
+/// \tparam T scalar type
+/// \param[in] magnitude absolute value
+/// \return true when the magnitude is finite
+template<typename T>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+is_finite_magnitude(const T magnitude) noexcept {
+    constexpr T largest = std::numeric_limits<T>::max();
+    return magnitude <= largest;
+}
+
+/// \brief Whether a solver accepts a pivot: its magnitude reaches the
+/// singularity floor and is finite. A NaN fails both comparisons. Every
+/// solver takes its verdict from this test. Both comparisons are always
+/// evaluated: the verdict stays one condition, as the test of the floor
+/// alone was.
+/// \tparam T scalar type
+/// \param[in] magnitude absolute value of the pivot
+/// \param[in] floor     magnitude to reach, positive
+/// \return true when the pivot is accepted
+template<typename T>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+accepts_pivot(const T magnitude, const T floor) noexcept {
+    return (magnitude >= floor) & is_finite_magnitude(magnitude);
 }
 
 } // namespace detail

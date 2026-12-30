@@ -20,6 +20,8 @@
 /// path starts from exact zeros where solve_inplace subtracts zero
 /// products), and leave the matrix as it was, bit for bit: it stores no
 /// recovery data, and only schur_in_place writes the coupled border rows.
+/// solve_inplace_multirhs and solve_multirhs refuse a matrix that holds a
+/// NaN or an infinite.
 
 #include <cstdint>
 #include <vector>
@@ -33,7 +35,8 @@
 namespace {
 
 /// \brief Every multi-right-hand-side entry point of both solvers on a
-/// standard batch, against solve_inplace on each column.
+/// standard batch, against solve_inplace on each column, then on a matrix
+/// that holds a NaN or an infinite, which they refuse.
 /// \tparam Shape  shape
 /// \tparam Config configuration
 /// \tparam nrhs   number of right-hand sides
@@ -217,6 +220,27 @@ void multirhs_case(const int count, const std::uint64_t seed) {
                 }
             }
         }
+    }
+    for (int part = 0; part < 3; ++part) {
+        auto p = tdls_tests::batch_problem<double>(Shape, diag, 0, seed);
+        tdls_tests::make_not_finite(p, part);
+        const auto M0 = tdls_tests::store_arrow<typename Static::storage_map>(p);
+        const std::vector<double> Y(static_cast<std::size_t>(n) * nrhs, 1.0);
+        auto X = Y;
+        auto M = M0;
+        TDLS_CHECK((!Static::template solve_multirhs<nrhs, false, false, false>(
+            M.data(), 1, wsm.data(), 1, Y.data(), X.data(), 1, n)));
+        M = M0;
+        X = Y;
+        TDLS_CHECK((!Static::template solve_inplace_multirhs<nrhs, false, false, false>(
+            M.data(), 1, wsm.data(), 1, X.data(), 1, n)));
+        M = M0;
+        TDLS_CHECK(!Dynamic::solve_multirhs(Shape, nrhs, M.data(), 1, piv.data(), 1, wdm.data(), 1,
+                                            Y.data(), X.data(), 1, n));
+        M = M0;
+        X = Y;
+        TDLS_CHECK(!Dynamic::solve_inplace_multirhs(Shape, nrhs, M.data(), 1, piv.data(), 1,
+                                                    wdm.data(), 1, X.data(), 1, n));
     }
 }
 

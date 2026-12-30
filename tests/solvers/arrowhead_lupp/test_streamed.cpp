@@ -24,7 +24,8 @@
 /// It also checks the contract of the provider: called exactly once per
 /// block, in order, and converged() once, after the last block. The
 /// streamed storage starts as NaN except the border block, so that a read
-/// of an entry the provider did not write would show. The paths cover the
+/// of an entry the provider did not write would show. Every entry point
+/// refuses a matrix that holds a NaN or an infinite. The paths cover the
 /// four storages, both couplings and layouts, passes of several widths,
 /// the gather of the right-hand sides, the Schur complement accumulated in
 /// place, the unroll policy at CompilerChoice, the condensation MinTraffic, and the
@@ -218,8 +219,10 @@ void streamed_case(const int count, const std::uint64_t seed) {
     std::vector<int> piv(static_cast<std::size_t>(Dynamic::pivot_size(Shape)) * st);
     Floors floors;
     int solved = 0;
-    for (int s = 0; s < count; ++s) {
-        const auto p  = tdls_tests::batch_problem<double>(Shape, diag, s, seed);
+    // The last three systems hold a NaN or an infinite.
+    for (int s = 0; s < count + 3; ++s) {
+        auto p = tdls_tests::batch_problem<double>(Shape, diag, s, seed);
+        if (s >= count) tdls_tests::make_not_finite(p, s - count);
         const auto Ms = tdls_tests::store_arrow<Map>(p);
         CallLog log;
         auto provider = make_provider<diag>(p, log);
@@ -262,6 +265,7 @@ void streamed_case(const int count, const std::uint64_t seed) {
                                                          st, wds.data(), st, y4.data(), st, r4);
         TDLS_CHECK(contract_held(log, NB, 0));
         TDLS_CHECK(ok1 == ok2 && ok1 == ok3 && ok1 == ok4);
+        if (s >= count) TDLS_CHECK(!ok1);
         TDLS_CHECK(r1 == r2 && r1 == r3 && r1 == r4);
         if (ok1) {
             TDLS_CHECK(same_strided(y1, y2, n, st));
@@ -287,6 +291,7 @@ void streamed_case(const int count, const std::uint64_t seed) {
             B * st, c4);
         TDLS_CHECK(contract_held(log, NB, 0));
         TDLS_CHECK(k1 == k2 && k1 == k3 && k1 == k4);
+        if (s >= count) TDLS_CHECK(!k1);
         TDLS_CHECK(c1 == c2 && c1 == c3 && c1 == c4);
         if (k1) {
             TDLS_CHECK(same_strided(x1, x2, B * B, st));

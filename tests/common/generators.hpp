@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -114,6 +115,45 @@ template<typename T>
 inline void zero_column(SystemBatch<T>& batch, const int system, const int column) {
     for (int r = 0; r < batch.n; ++r)
         batch.matrix(system)[r * batch.n + column] = T(0);
+}
+
+/// \brief The values that every solver must refuse in a matrix: a NaN and
+/// an infinite of each sign.
+/// \tparam T scalar type
+template<typename T>
+inline constexpr T not_finite[3] = {std::numeric_limits<T>::quiet_NaN(),
+                                    std::numeric_limits<T>::infinity(),
+                                    -std::numeric_limits<T>::infinity()};
+
+/// \brief Replaces the matrix of one system by a multiple of the identity.
+/// \tparam T scalar type
+/// \param[in,out] batch  the batch
+/// \param[in]     system system index
+/// \param[in]     scale  value of the diagonal
+template<typename T>
+inline void scaled_identity(SystemBatch<T>& batch, const int system, const T scale) {
+    for (int r = 0; r < batch.n; ++r)
+        for (int c = 0; c < batch.n; ++c)
+            batch.matrix(system)[r * batch.n + c] = r == c ? scale : T(0);
+}
+
+/// \brief Replaces the matrix of one system by a finite one whose
+/// elimination overflows: the identity, but for rows and columns k and
+/// k + 1, which hold [M, M; M, -M], M the largest finite value. Pivot k + 1
+/// is -2 M.
+/// \tparam T scalar type
+/// \param[in,out] batch  the batch
+/// \param[in]     system system index
+/// \param[in]     k      first row and column of the block
+template<typename T>
+inline void overflowing_pivot(SystemBatch<T>& batch, const int system, const int k) {
+    constexpr T largest = std::numeric_limits<T>::max();
+    scaled_identity(batch, system, T(1));
+    T* const block     = batch.matrix(system) + k * batch.n + k;
+    block[0]           = largest;
+    block[1]           = largest;
+    block[batch.n]     = largest;
+    block[batch.n + 1] = -largest;
 }
 
 /// \brief Element index of (element, system) in an SoA batch buffer:

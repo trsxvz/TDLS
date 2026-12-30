@@ -238,26 +238,26 @@ struct TiledLUppConfig {
     StructuralReal<T> relative_pivot_threshold = T(1);
 
     /// Singularity floor: the factorization is declared singular when the
-    /// largest candidate of a column does not reach it. Under pivot_search =
-    /// InTile this is the best candidate of the out-of-tile recovery, or the
-    /// best pivot of the last diagonal tile, where no row is left to search.
-    /// Under InColumnDeferred the pivot of a row taken from under the tile
-    /// must also reach it once the row is eliminated. A NaN never reaches it:
-    /// a matrix that holds a NaN is declared singular, under every
-    /// configuration. Infinite entries are not looked for: one is refused only
-    /// when the elimination makes a NaN pivot of it. The verdict on a NaN
-    /// needs IEEE comparisons: -ffast-math and -ffinite-math-only void it.
-    /// Under InTile the floor only guards the pivots below oot_pivot_threshold
-    /// (a pivot reaching it is accepted directly), so it must not exceed
-    /// oot_pivot_threshold, and it must be positive, a zero floor letting a
-    /// zero pivot through; the solvers enforce both contracts at compile time,
-    /// under every value of pivot_search. Among the pivots that are numbers,
-    /// `numeric_limits<T>::min()` rejects only a zero or subnormal one. As in
-    /// LAPACK, this tests the pivots, not the conditioning: after rounding, a
-    /// singular matrix can pass. A merely small pivot is kept on purpose: the
-    /// loss of stability is surfaced by the backward error and overflow is
-    /// caught downstream by the caller, whereas an absolute floor wrongly
-    /// flags well-conditioned matrices at small scale.
+    /// largest candidate of a column does not reach it, or is not finite.
+    /// Under pivot_search = InTile this is the best candidate of the
+    /// out-of-tile recovery, or the best pivot of the last diagonal tile,
+    /// where no row is left to search. Under InColumnDeferred and InTile the
+    /// pivot of a row taken from under the tile must also reach it once the
+    /// row is eliminated. A NaN or an infinite of the matrix ends in a pivot:
+    /// a matrix that holds one, or whose elimination overflows, is declared
+    /// singular, under every configuration. The right-hand side is not tested.
+    /// The verdict needs IEEE comparisons: -ffast-math and -ffinite-math-only
+    /// void it. Under InTile the floor only guards the pivots below
+    /// oot_pivot_threshold (a pivot reaching it is accepted directly), so it
+    /// must not exceed oot_pivot_threshold, and it must be positive, a zero
+    /// floor letting a zero pivot through; the solvers enforce both contracts
+    /// at compile time, under every value of pivot_search. Among the finite
+    /// pivots, `numeric_limits<T>::min()` rejects only a zero or subnormal
+    /// one. As in LAPACK, this tests the pivots, not the conditioning: after
+    /// rounding, a singular matrix can pass. A merely small pivot is kept on
+    /// purpose: the loss of stability is surfaced by the backward error,
+    /// whereas an absolute floor wrongly flags well-conditioned matrices at
+    /// small scale.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();
 
     /// Right-hand sides solved together in one pass of a substitution. 0,

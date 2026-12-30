@@ -238,14 +238,15 @@
 ///     magnitude per row, two barriers per column instead of three, and no
 ///     row moved while the pivot is in place. Under them a zero pivot row
 ///     is not scaled to zero: the factorization of a singular matrix is
-///     unspecified, and a pivot reciprocal of 1 keeps it finite.
+///     unspecified, and a pivot reciprocal of 1 divides by no zero.
 ///   - A relative threshold of the pivot choice, threshold pivoting: 1
 ///     keeps the choice of MAGMA and LAPACK, a smaller value keeps the
 ///     row in place more often, and the pivots and the results then
 ///     differ.
-///   - A pivot that does not reach Config.singular_floor is singular,
-///     instead of an exactly zero one. The default floor adds the
-///     subnormal pivots and the NaN, the criterion of every TDLS solver.
+///   - A pivot that does not reach Config.singular_floor, or that is not
+///     finite, is singular, instead of an exactly zero one. The default
+///     floor adds the subnormal pivots. This is the criterion of every TDLS
+///     solver.
 ///   - Real scalar types: the magnitude of the pivot search is the
 ///     absolute value, as in the real-precision variants of MAGMA.
 

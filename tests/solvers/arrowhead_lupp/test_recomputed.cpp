@@ -22,7 +22,8 @@
 ///   - with a store of none, and of one when two blocks are refused:
 ///     deferred, y untouched, the condensation stopped at the refused
 ///     block beyond the capacity;
-///   - singular: y untouched;
+///   - singular, a matrix that holds a NaN or an infinite included: y
+///     untouched;
 ///   - the provider: the condensation asks for the blocks in order, the
 ///     recovery asks for every accepted block once, the last one first,
 ///     with blk.recovery set, and never for a refused one;
@@ -172,8 +173,10 @@ void recomputed_case(const int count, const std::uint64_t seed) {
     static_assert(Static::template recomputed_workspace_size<0> == 0);
     static_assert(Static::template recomputed_workspace_size<0, 2> == 0);
     Floors floors;
-    for (int s = 0; s < count; ++s) {
+    // The last three systems hold a NaN or an infinite.
+    for (int s = 0; s < count + 3; ++s) {
         auto p = tdls_tests::batch_problem<double>(Shape, diag, s, seed);
+        if (s >= count) tdls_tests::make_not_finite(p, s - count);
         if (s == 0) {
             // A zero column of the full matrix: structurally singular.
             tdls_tests::zero_block_unknown(p, 0, 0);
@@ -217,6 +220,7 @@ void recomputed_case(const int count, const std::uint64_t seed) {
         TDLS_CHECK(r1 == r0);
         TDLS_CHECK((o1 == RO::solved) == ok0);
         TDLS_CHECK((o1 == RO::singular) == !ok0);
+        if (s >= count) TDLS_CHECK(!ok0);
         TDLS_CHECK(log1.ordered && log1.next == NB);
         if (o1 == RO::solved) {
             for (int i = 0; i < B; ++i)
