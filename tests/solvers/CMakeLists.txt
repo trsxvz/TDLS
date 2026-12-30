@@ -132,7 +132,8 @@ tdls_add_solver_suites(
         physical
         single_tile
         static_strides
-        runtime_indices)
+        runtime_indices
+        factor_format)
 
 tdls_add_reject_cases(
     FAMILY tiledlupp
@@ -150,6 +151,8 @@ tdls_add_reject_cases(
         reject_adaptors_rhs_extent_mismatch
         reject_adaptors_multirhs_extent_mismatch
         reject_adaptors_pivot_extent_mismatch
+        reject_adaptors_matrix_rhs
+        reject_adaptors_matrix_rhs_backward
         reject_config_auto_row_interchange
         reject_static_stride
         reject_config_pass_width
@@ -173,6 +176,8 @@ tdls_add_reject_cases(
         "b and x extents do not match"
         "B and X must have N rows and the same column count"
         "the pivot must be vector-like"
+        "expected a vector-like object"
+        "expected a vector-like object"
         "TiledLUppSolverStatic: row_interchange must be Logical or Physical"
         "a compile-time stride must be tdls::dynamic_stride or positive"
         "TiledLUppSolverStatic: pass_width must not be negative"

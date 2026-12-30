@@ -105,7 +105,9 @@
 /// RECIPROCALS of the U pivots (consumers multiply; each division is paid
 /// once per pivot). This deliberately differs from the LAPACK `getrf`
 /// convention. A factorization produced here must be consumed by the
-/// substitution routines of this solver.
+/// substitution routines of TiledLUppSolverStatic or
+/// TiledLUppSolverDynamic, under a configuration of the same format (see
+/// tdls::same_factor_format).
 ///
 /// Originally developed and validated in the tfelGPU project.
 
@@ -203,8 +205,8 @@ namespace tdls {
     b[internal_rhs ? unsigned((w) * N + (i))                                                       \
                    : TDLS_STRIDED(i, rhs_stride) + TDLS_STRIDED_WIDE(w, xcol_stride)]
 /// \def TDLS_LUPP_Y
-/// \brief Entry i of the fused right-hand side of solve_inplace (under the
-/// row-major layout y follows the matrix rows through pivoting).
+/// \brief Entry i of the right-hand side fused into the factorization
+/// (under the row-major layout y follows the matrix rows through pivoting).
 #define TDLS_LUPP_Y(i) y[internal_rhs ? unsigned(i) : TDLS_STRIDED(i, rhs_stride)]
 /// \def TDLS_LUPP_FOR
 /// \brief Loop of the single tile and of the interchanges of the physical
@@ -274,6 +276,8 @@ namespace tdls {
 ///   - substitute_inplace:    idem with b == x (cycle-decomposition permute)
 ///   - solve:                 factorize + substitute
 ///   - solve_inplace:         factorize with the forward pass folded in
+///   - factorize_forward_inplace: the first half of solve_inplace, its
+///     second half being backward_inplace_multirhs with nrhs = 1
 ///
 /// These are the row-major formulas. Under the column-major layout every
 /// substitution computes x := P^T L^-T U^-T b instead (see the Layout
@@ -297,7 +301,9 @@ namespace tdls {
 ///
 /// factorize/substitute stay separate so a factorization can be reused
 /// across several right-hand sides. Substitution is schedule-independent:
-/// RL and LL produce the same L\\U layout.
+/// RL and LL produce the same L\\U layout. A substitution may take its own
+/// configuration, provided that it reads the format of the factorization
+/// (see same_factor_format).
 ///
 /// The residency template booleans (internal_rhs / internal_piv /
 /// internal_matrix) deliberately have no default: they describe what the

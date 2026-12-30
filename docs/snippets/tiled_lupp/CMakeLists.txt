@@ -13,12 +13,14 @@ foreach(snippet
         config_pivot_threshold
         config_unroll
         config_layout
+        config_factor_format
         config_scalar_types
         config_constants
         static_factorize_substitute
         static_substitute_inplace
         static_solve
         static_solve_inplace
+        static_two_halves
         static_canonical
         static_canonical_block
         static_multirhs
@@ -35,6 +37,7 @@ foreach(snippet
         dynamic_substitute_inplace
         dynamic_solve
         dynamic_solve_inplace
+        dynamic_two_halves
         dynamic_canonical
         dynamic_canonical_block
         dynamic_multirhs

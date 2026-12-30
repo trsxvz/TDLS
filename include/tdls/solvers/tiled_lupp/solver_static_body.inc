@@ -1976,8 +1976,89 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /* =====================================================================
-       FACTORIZE - public entry point.
+       FACTORIZE - public entry points.
        ===================================================================== */
+
+    /// \brief Internal engine of factorize and of factorize_forward_inplace:
+    /// the factorization of the whole matrix, with or without the forward
+    /// stage of y folded in. Their overloads with the count only forward to
+    /// it. They are forced inline on CPU too (TDLS_FORCE_INLINE): one more
+    /// call level changes what GCC and Clang inline.
+    /// \tparam internal_piv    residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \tparam oot_diagnostics compile the out-of-tile counter in or out
+    /// \tparam fuse_rhs        fold the forward stage of y into the
+    ///         factorization
+    /// \tparam internal_rhs    residency of y
+    /// \param[in,out] A          matrix (caller-pre-offset)
+    /// \param[in]     A_stride   element stride of A (external mode)
+    /// \param[out]    piv        pivot array (see TDLS_LUPP_ROW)
+    /// \param[in]     piv_stride element stride of piv (external mode)
+    /// \param[out]    oot_count  out-of-tile search counter (oot_diagnostics)
+    /// \param[in,out] y          fused right-hand side (fuse_rhs only)
+    /// \param[in]     rhs_stride element stride of y (external mode)
+    /// \return false on a singular matrix.
+    template<bool internal_piv, bool internal_matrix, bool oot_diagnostics, bool fuse_rhs,
+             bool internal_rhs>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
+    factorize_impl(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                   const int piv_stride, int& oot_count, T* TDLS_RESTRICT y,
+                   const int rhs_stride) noexcept {
+        if constexpr (one_tile) {
+            int weak = 0;
+            const bool ok =
+                one_tile_solve<1, fuse_rhs ? 1 : 0, 0, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, 0);
+            if constexpr (oot_diagnostics) oot_count = weak;
+            return ok;
+        }
+
+        if constexpr (oot_diagnostics) oot_count = 0;
+
+        // Every row starts at its own position: the identity
+        // permutation under the logical row interchanges, no interchange
+        // under the physical ones, where each column then writes its
+        // own. The pivot array is thus valid after a singular verdict
+        // too, whatever the column that gave it.
+        if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
+            TDLS_FORCE_UNROLL
+            for (int i = 0; i < N; ++i)
+                TDLS_LUPP_PIV(i) = i;
+        } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
+            for (int i = 0; i < N; ++i)
+                TDLS_LUPP_PIV(i) = i;
+        } else {
+            TDLS_NO_UNROLL
+            for (int i = 0; i < N; ++i)
+                TDLS_LUPP_PIV(i) = i;
+        }
+
+        if constexpr (schedule == Schedule::RightLooking) {
+            for (int k = 0; k < full_tiles; ++k)
+                if (!rl_step<tile_size, internal_piv, internal_matrix, oot_diagnostics, fuse_rhs,
+                             internal_rhs>(A, A_stride, piv, piv_stride, k, oot_count, y,
+                                           rhs_stride))
+                    return false;
+            if constexpr (last_tile_tail > 0)
+                if (!rl_step<last_tile_tail, internal_piv, internal_matrix, oot_diagnostics,
+                             fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, full_tiles,
+                                                     oot_count, y, rhs_stride))
+                    return false;
+        } else {
+            for (int k = 0; k < full_tiles; ++k)
+                if (!ll_step<tile_size, internal_piv, internal_matrix, oot_diagnostics, fuse_rhs,
+                             internal_rhs>(A, A_stride, piv, piv_stride, k, oot_count, y,
+                                           rhs_stride))
+                    return false;
+            if constexpr (last_tile_tail > 0)
+                if (!ll_step<last_tile_tail, internal_piv, internal_matrix, oot_diagnostics,
+                             fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, full_tiles,
+                                                     oot_count, y, rhs_stride))
+                    return false;
+        }
+
+        return true;
+    }
 
     /// \brief Factor A := P*L*U in place.
     ///
@@ -1988,6 +2069,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// the pivoted row order and piv[j] is the row exchanged with row j at
     /// step j.
     ///
+    /// A substitution reads the factors under the configuration of the
+    /// factorization, or under any other of the same format (see
+    /// same_factor_format).
+    ///
     /// \tparam internal_piv true: piv is a caller-local int[N], stride
     ///         ignored; false: piv is remote, indexed with piv_stride
     /// \tparam internal_matrix true: A is a caller-local T[N*N], stride
@@ -1996,94 +2081,25 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///         compiled out entirely (no counter register, no increments,
     ///         oot_count untouched); use the overload without the
     ///         out-parameter
-    /// \param[in,out] A          matrix, pre-offset by the caller
-    /// \param[in]     A_stride   element stride of A (external mode)
-    /// \param[out]    piv        permutation storage (always caller-provided)
-    /// \param[in]     piv_stride element stride of piv (external mode)
-    /// \tparam fuse_rhs internal hook of solve_inplace: folds the forward
-    ///         substitution of y into the factorization
-    /// \tparam internal_rhs residency of the fused y (meaningful with
-    ///         fuse_rhs only)
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
     ///         piv_stride; tdls::dynamic_stride (the default) reads piv_stride
-    /// \tparam rhs_static_stride compile-time stride of the fused y, used instead of
-    ///         rhs_stride; tdls::dynamic_stride (the default) reads rhs_stride
+    /// \param[in,out] A          matrix, pre-offset by the caller
+    /// \param[in]     A_stride   element stride of A (external mode)
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv (external mode)
     /// \param[out]    oot_count  number of columns whose best in-tile
     ///                pivot fell below oot_pivot_threshold
-    /// \param[in,out] y          fused right-hand side (fuse_rhs only)
-    /// \param[in]     rhs_stride element stride of y (external mode)
     /// \return false on a singular matrix.
     template<bool internal_piv, bool internal_matrix, bool oot_diagnostics = true,
-             bool fuse_rhs = false, bool internal_rhs = true, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
-    [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE static constexpr bool
     factorize(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv, const int piv_stride,
-              int& oot_count, T* TDLS_RESTRICT y = nullptr, const int rhs_stride = 1) noexcept {
-        if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
-                                                rhs_static_stride>) {
-            return factorize<internal_piv, internal_matrix, oot_diagnostics, fuse_rhs,
-                             internal_rhs>(A, detail::stride_or<A_static_stride>(A_stride), piv,
-                                           detail::stride_or<piv_static_stride>(piv_stride),
-                                           oot_count, y,
-                                           detail::stride_or<rhs_static_stride>(rhs_stride));
-        } else {
-            if constexpr (one_tile) {
-                int weak      = 0;
-                const bool ok = one_tile_solve<1, fuse_rhs ? 1 : 0, 0, internal_rhs, internal_piv,
-                                               internal_matrix>(A, A_stride, piv, piv_stride, weak,
-                                                                nullptr, y, rhs_stride, 0);
-                if constexpr (oot_diagnostics) oot_count = weak;
-                return ok;
-            }
-
-            if constexpr (oot_diagnostics) oot_count = 0;
-
-            // Every row starts at its own position: the identity
-            // permutation under the logical row interchanges, no interchange
-            // under the physical ones, where each column then writes its
-            // own. The pivot array is thus valid after a singular verdict
-            // too, whatever the column that gave it.
-            if constexpr (Config.unroll_loops == CodegenPolicy::Forced) {
-                TDLS_FORCE_UNROLL
-                for (int i = 0; i < N; ++i)
-                    TDLS_LUPP_PIV(i) = i;
-            } else if constexpr (Config.unroll_loops == CodegenPolicy::CompilerChoice) {
-                for (int i = 0; i < N; ++i)
-                    TDLS_LUPP_PIV(i) = i;
-            } else {
-                TDLS_NO_UNROLL
-                for (int i = 0; i < N; ++i)
-                    TDLS_LUPP_PIV(i) = i;
-            }
-
-            if constexpr (schedule == Schedule::RightLooking) {
-                for (int k = 0; k < full_tiles; ++k)
-                    if (!rl_step<tile_size, internal_piv, internal_matrix, oot_diagnostics,
-                                 fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, k, oot_count,
-                                                         y, rhs_stride))
-                        return false;
-                if constexpr (last_tile_tail > 0)
-                    if (!rl_step<last_tile_tail, internal_piv, internal_matrix, oot_diagnostics,
-                                 fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, full_tiles,
-                                                         oot_count, y, rhs_stride))
-                        return false;
-            } else {
-                for (int k = 0; k < full_tiles; ++k)
-                    if (!ll_step<tile_size, internal_piv, internal_matrix, oot_diagnostics,
-                                 fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, k, oot_count,
-                                                         y, rhs_stride))
-                        return false;
-                if constexpr (last_tile_tail > 0)
-                    if (!ll_step<last_tile_tail, internal_piv, internal_matrix, oot_diagnostics,
-                                 fuse_rhs, internal_rhs>(A, A_stride, piv, piv_stride, full_tiles,
-                                                         oot_count, y, rhs_stride))
-                        return false;
-            }
-
-            return true;
-        }
+              int& oot_count) noexcept {
+        return factorize_impl<internal_piv, internal_matrix, oot_diagnostics, false, true>(
+            A, detail::stride_or<A_static_stride>(A_stride), piv,
+            detail::stride_or<piv_static_stride>(piv_stride), oot_count, nullptr, 1);
     }
 
     /// \brief Diagnostics-free factorize overload: no out-of-tile
@@ -2105,8 +2121,92 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     factorize(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
               const int piv_stride) noexcept {
         int unused = 0;
-        return factorize<internal_piv, internal_matrix, false, false, true, A_static_stride,
-                         piv_static_stride>(A, A_stride, piv, piv_stride, unused);
+        return factorize<internal_piv, internal_matrix, false, A_static_stride, piv_static_stride>(
+            A, A_stride, piv, piv_stride, unused);
+    }
+
+    /// \brief First half of solve_inplace: factor A := P*L*U in place, the
+    /// forward substitution folded in.
+    ///
+    /// y holds the unpermuted RHS on entry. On exit it holds L^-1 P y under
+    /// the row-major layout, U^-T y under the column-major one: bitwise what
+    /// factorize then forward_inplace_multirhs with nrhs = 1 leave in it. A
+    /// and piv are those of factorize.
+    ///
+    /// The second half is backward_inplace_multirhs with nrhs = 1. The two
+    /// calls under one configuration are bitwise-identical to solve_inplace
+    /// (see the class documentation). The second half may take another
+    /// configuration, for a tile size of its own for instance. The pair
+    /// then solves the system when the two configurations have the same
+    /// format of the factors (see same_factor_format) and the same layout.
+    ///
+    /// \tparam internal_rhs residency of y
+    /// \tparam internal_piv residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \tparam oot_diagnostics compile the out-of-tile counter in or out
+    /// \tparam A_static_stride compile-time stride of A, used instead of
+    ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
+    /// \tparam piv_static_stride compile-time stride of piv, used instead of
+    ///         piv_stride; tdls::dynamic_stride (the default) reads piv_stride
+    /// \tparam rhs_static_stride compile-time stride of y, used instead of
+    ///         rhs_stride; tdls::dynamic_stride (the default) reads rhs_stride
+    /// \param[in,out] A          on entry the matrix (pre-offset by the
+    ///                caller), on exit its factorization
+    /// \param[in]     A_stride   element stride of A (external mode)
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv (external mode)
+    /// \param[in,out] y          right-hand side on entry, the column that
+    ///                the second half reads on exit
+    /// \param[in]     rhs_stride element stride of y (external mode)
+    /// \param[out]    oot_count  number of columns whose best in-tile
+    ///                pivot fell below oot_pivot_threshold
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
+    template<bool internal_rhs, bool internal_piv, bool internal_matrix,
+             bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
+             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE static constexpr bool
+    factorize_forward_inplace(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                              const int piv_stride, T* TDLS_RESTRICT y, const int rhs_stride,
+                              int& oot_count) noexcept {
+        return factorize_impl<internal_piv, internal_matrix, oot_diagnostics, true, internal_rhs>(
+            A, detail::stride_or<A_static_stride>(A_stride), piv,
+            detail::stride_or<piv_static_stride>(piv_stride), oot_count, y,
+            detail::stride_or<rhs_static_stride>(rhs_stride));
+    }
+
+    /// \brief Diagnostics-free factorize_forward_inplace overload: no
+    /// out-of-tile out-parameter at all.
+    /// \tparam internal_rhs residency of y
+    /// \tparam internal_piv residency of piv
+    /// \tparam internal_matrix residency of A
+    /// \tparam A_static_stride compile-time stride of A, used instead of
+    ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
+    /// \tparam piv_static_stride compile-time stride of piv, used instead of
+    ///         piv_stride; tdls::dynamic_stride (the default) reads piv_stride
+    /// \tparam rhs_static_stride compile-time stride of y, used instead of
+    ///         rhs_stride; tdls::dynamic_stride (the default) reads rhs_stride
+    /// \param[in,out] A          on entry the matrix (pre-offset by the
+    ///                caller), on exit its factorization
+    /// \param[in]     A_stride   element stride of A (external mode)
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv (external mode)
+    /// \param[in,out] y          right-hand side on entry, the column that
+    ///                the second half reads on exit
+    /// \param[in]     rhs_stride element stride of y (external mode)
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
+    template<bool internal_rhs, bool internal_piv, bool internal_matrix,
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
+    factorize_forward_inplace(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                              const int piv_stride, T* TDLS_RESTRICT y,
+                              const int rhs_stride) noexcept {
+        int unused = 0;
+        return factorize_forward_inplace<internal_rhs, internal_piv, internal_matrix, false,
+                                         A_static_stride, piv_static_stride, rhs_static_stride>(
+            A, A_stride, piv, piv_stride, y, rhs_stride, unused);
     }
 
     /* =====================================================================
@@ -3022,6 +3122,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// layout: x := P^T L^-T U^-T b). b and x must not alias (use
     /// substitute_inplace for the aliased single-buffer pattern).
     ///
+    /// The configuration may differ from that of the factorization, provided
+    /// that the two have the same format (see same_factor_format).
+    ///
     /// \tparam internal_rhs true: b and x are caller-local T[N], strides
     ///         ignored; false: remote, indexed with rhs_stride
     /// \tparam internal_piv residency of piv
@@ -3560,6 +3663,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// walk of each orbit). Both paths move the same values in the same
     /// order. Under the column-major layout, the sweeps run first on the
     /// unpermuted x and the inverse rotation (x = P^T w) comes last.
+    ///
+    /// The configuration may differ from that of the factorization, as in
+    /// substitute.
     /// \tparam internal_rhs residency of x
     /// \tparam internal_piv residency of piv
     /// \tparam internal_matrix residency of A
@@ -4073,7 +4179,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
 
     /// \brief Second of the two stages of substitute_inplace_multirhs, in
     /// passes of Config.pass_width columns: x := U^-1 x under the row-major
-    /// layout, x := P^T L^-T x under the column-major one.
+    /// layout, x := P^T L^-T x under the column-major one. With nrhs = 1, one
+    /// pass whatever the width, it is also the second half of solve_inplace,
+    /// after factorize_forward_inplace.
     /// \tparam nrhs            total number of right-hand-side columns
     /// \tparam internal_rhs    residency of x
     /// \tparam internal_piv    residency of piv
@@ -4337,6 +4445,11 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// kernels as substitute_inplace, and a final permutation that only
     /// moves values, hence the same bitwise identity.
     ///
+    /// The result is also bitwise-identical to that of the two halves of
+    /// the solve, factorize_forward_inplace then backward_inplace_multirhs
+    /// with nrhs = 1. Each half may take its own configuration (see
+    /// factorize_forward_inplace).
+    ///
     /// \tparam internal_rhs residency of y
     /// \tparam internal_piv residency of piv
     /// \tparam internal_matrix residency of A
@@ -4380,11 +4493,13 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
             }
-            if (!factorize<internal_piv, internal_matrix, oot_diagnostics, true, internal_rhs>(
-                    A, A_stride, piv, piv_stride, oot_count, y, rhs_stride))
+            if (!factorize_forward_inplace<internal_rhs, internal_piv, internal_matrix,
+                                           oot_diagnostics>(A, A_stride, piv, piv_stride, y,
+                                                            rhs_stride, oot_count))
                 return false;
 
-            // Backward pass only: the forward one happened inside factorize.
+            // Backward pass only: the forward one happened inside
+            // factorize_forward_inplace.
             if constexpr (transposed) {
                 // Column-major layout: L^T w = z, then x = P^T w.
                 transposed_bwd_only<1, internal_rhs, internal_piv, internal_matrix>(

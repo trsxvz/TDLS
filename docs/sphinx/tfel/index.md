@@ -48,13 +48,15 @@ shapes are rejected at compile time with an explicit message:
 convention: a configuration selecting the column-major layout is
 rejected at compile time.
 
-The six operations of the raw interface keep their names: `factorize`,
-`solve`, `solve_inplace`, `substitute`, `substitute_inplace` and
-`substitute_canonical`. The pivot is an `int` pointer or array, or a
+The operations of the raw interface keep their names: `factorize`,
+`solve`, `solve_inplace`, `substitute`, `substitute_inplace`,
+`substitute_canonical`, and the two halves of `solve_inplace` on one
+right-hand side, `factorize_forward_inplace` and
+`backward_inplace_multirhs`. The pivot is an `int` pointer or array, or a
 dense `int` object. The factorizing entry points return `false` on a
 singular matrix, as in the raw interface. The out-of-tile counter is
-available here too: `factorize`, `solve` and `solve_inplace` take an
-optional trailing `int&`.
+available here too: `factorize`, `factorize_forward_inplace`, `solve`
+and `solve_inplace` take an optional trailing `int&`.
 
 For other types the detection can be overridden by specializing
 `tdls::storage_traits`.

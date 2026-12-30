@@ -97,7 +97,7 @@ the API may change between minor versions.
   exchanged under `Physical` and reached through the permutation under
   `Logical`. Both solvers, bitwise identical to each other.
 - `TDLS_NO_ICF`, keeping GCC from folding a function with an identical
-  one of another instantiation. The entry points of
+  one of another instantiation. The functions of
   TiledLUppSolverDynamic that test the dimension against the tile size
   carry it: GCC 10 to 13.3, and 14.1, folded the single-tile code of two
   tile sizes and ran one with the loop bounds of the other (GCC bug
@@ -120,6 +120,23 @@ the API may change between minor versions.
   in registers on the target of the code, the logical ones otherwise.
   TiledLUpp and CooperativeLUpp reject it at compile time, their factors
   being able to cross from the device to the host.
+- TiledLUpp: `same_factor_format`, a `constexpr` function of two
+  configurations: whether the factors and the pivots written under one
+  are read correctly under the other. A factorization and its
+  substitutions may thus take different configurations, a tile size each
+  for instance, and the caller checks the pair with a `static_assert`.
+  `row_interchange` alone fixes the format. The tile size, the schedule,
+  the pivot thresholds, the pass width, the code generation knobs and the
+  solver leave it unchanged. A substitution under the other layout solves
+  the transposed system.
+- TiledLUpp: `factorize_forward_inplace`, the first half of
+  `solve_inplace`: the factorization with the forward substitution of one
+  right-hand side folded in. `backward_inplace_multirhs` with one column
+  is the second half. The two calls give the bits of `solve_inplace`
+  under one configuration. Each may take its own configuration, provided
+  that the two have the same format of the factors and the same layout.
+  Both solvers, bitwise identical to each other. The TFEL adaptors have
+  both halves, on a vector-like right-hand side.
 - `tdls/core/target.hpp`: the one place where TDLS identifies the
   toolchain and the compilation pass (version tests stay where they
   serve): the compiler, the language (CUDA, HIP, SYCL), the side
@@ -198,6 +215,12 @@ the API may change between minor versions.
   width on a vector. The factors do not depend on it: configurations that
   differ by it alone can share them. A negative value is rejected at
   compile time.
+- Breaking: `factorize` of the TiledLUpp solvers loses `fuse_rhs`, an
+  internal hook of `solve_inplace`, and the arguments that served it
+  only: `y` and `rhs_stride`, and in the compile-time solver the template
+  arguments `internal_rhs` and `rhs_static_stride`. The template arguments
+  `A_static_stride` and `piv_static_stride` now follow `oot_diagnostics`.
+  `factorize_forward_inplace` replaces the calls that used the hook.
 - Breaking: new members sit inside the configurations. In
   TiledLUppConfig, `row_interchange` follows `schedule` and `pass_width`
   follows `singular_floor`. In ArrowheadLUppConfig, `condensation` follows

@@ -22,8 +22,8 @@
 /// permutation under the logical ones: another writing of the same
 /// operations in the same order. The entry
 /// points are solve, solve_inplace, solve_multirhs,
-/// solve_inplace_multirhs, factorize alone and with its fused first
-/// stage, and after factorize every substitution: substitute,
+/// solve_inplace_multirhs, factorize, factorize_forward_inplace, and
+/// after factorize every substitution: substitute,
 /// substitute_inplace, substitute_multirhs, substitute_inplace_multirhs,
 /// substitute_canonical, substitute_canonical_multirhs, and
 /// forward_inplace_multirhs then backward_inplace_multirhs. The solves of
@@ -293,7 +293,7 @@ void singular_case(const std::uint64_t seed) {
             std::copy_n(batch.rhs((s + c) % count), N, b + c * N);
         for (const Entry entry :
              {Entry::solve, Entry::solve_inplace, Entry::solve_multirhs,
-              Entry::solve_inplace_multirhs, Entry::factorize_fused, Entry::substitute}) {
+              Entry::solve_inplace_multirhs, Entry::factorize_forward_inplace, Entry::substitute}) {
             const int width = columns<N>(entry);
             const auto logical =
                 run_static<T, N, Logical, internal_rhs, internal_piv, internal_matrix>(

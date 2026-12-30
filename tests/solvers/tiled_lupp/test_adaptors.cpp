@@ -16,7 +16,10 @@
 /// configuration value passed through the adaptors is bridged against
 /// the raw API configured with the same value, on both solvers and under
 /// both row interchanges. The counting overloads are bridged against the
-/// raw out-of-tile counters, on both solvers too.
+/// raw out-of-tile counters, on both solvers too. The two halves of
+/// solve_inplace are bridged against the raw ones, on both solvers, under
+/// one configuration and under two of the same format, a strided column
+/// included.
 
 #include <cstddef>
 #include <cstdint>
@@ -301,6 +304,65 @@ void explicit_config_case(const std::uint64_t seed) {
     for (int j = 0; j < n; ++j)
         exchanged += piv_raw[j] != j;
     TDLS_CHECK(!physical || exchanged > 0);
+}
+
+/// \brief The two halves of solve_inplace through the adaptors, each
+/// under its own configuration, must reproduce the raw calls bitwise on
+/// both the fixed-size and the runtime paths: the verdict, the out-of-tile
+/// count, the factors, the pivots, the column between the halves and the
+/// solution. Under one configuration the solution is that of
+/// solve_inplace.
+/// \tparam first  configuration of the first half
+/// \tparam second configuration of the second half
+/// \param[in] seed generator seed
+template<tdls::TiledLUppConfig<double> first, tdls::TiledLUppConfig<double> second>
+void two_halves_case(const std::uint64_t seed) {
+    static_assert(tdls::same_factor_format(first, second));
+    using RawFirst         = tdls::TiledLUppSolverStatic<double, N, first>;
+    using RawSecond        = tdls::TiledLUppSolverStatic<double, N, second>;
+    using RawDynamicFirst  = tdls::TiledLUppSolverDynamic<double, first>;
+    using RawDynamicSecond = tdls::TiledLUppSolverDynamic<double, second>;
+    tdls_tests::UniformGenerator gen(seed, 0.5);
+    for (int repeat = 0; repeat < 50; ++repeat) {
+        MockMatrix A, A_whole;
+        MockVector y, y_whole;
+        MockRuntimeMatrix Ad(N);
+        MockRuntimeVector yd(N);
+        double A_raw[N * N], y_raw[N], Ad_raw[N * N], yd_raw[N];
+        int piv[N], piv_whole[N], piv_raw[N], pivd[N], pivd_raw[N];
+        for (int e = 0; e < N * N; ++e)
+            A.v[e] = A_whole.v[e] = Ad.v[e] = A_raw[e] = Ad_raw[e] = gen.next();
+        for (int i = 0; i < N; ++i)
+            y.v[i] = y_whole.v[i] = yd.v[i] = y_raw[i] = yd_raw[i] = gen.next();
+
+        int oot = -1, oot_raw = -1;
+        TDLS_CHECK(tdls::factorize_forward_inplace<first>(A, piv, y, oot));
+        TDLS_CHECK((RawFirst::template factorize_forward_inplace<true, true, true>(
+            A_raw, 1, piv_raw, 1, y_raw, 1, oot_raw)));
+        TDLS_CHECK(oot == oot_raw);
+        TDLS_CHECK_BITWISE(A.v, A_raw, static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(y.v, y_raw, static_cast<std::size_t>(N));
+        tdls::backward_inplace_multirhs<second>(A, piv, y);
+        RawSecond::template backward_inplace_multirhs<1, true, true, true>(A_raw, 1, piv_raw, 1,
+                                                                           y_raw, 1, 0);
+        TDLS_CHECK_BITWISE(y.v, y_raw, static_cast<std::size_t>(N));
+        if constexpr (first.tile_size == second.tile_size) {
+            TDLS_CHECK(tdls::solve_inplace<first>(A_whole, piv_whole, y_whole));
+            TDLS_CHECK_BITWISE(y.v, y_whole.v, static_cast<std::size_t>(N));
+        }
+
+        // The runtime path, through the diagnostics-free overload.
+        TDLS_CHECK(tdls::factorize_forward_inplace<first>(Ad, pivd, yd));
+        TDLS_CHECK(
+            RawDynamicFirst::factorize_forward_inplace(N, Ad_raw, 1, pivd_raw, 1, yd_raw, 1));
+        TDLS_CHECK_BITWISE(Ad.v.data(), Ad_raw, static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(yd.v.data(), yd_raw, static_cast<std::size_t>(N));
+        tdls::backward_inplace_multirhs<second>(Ad, pivd, yd);
+        RawDynamicSecond::backward_inplace_multirhs(N, 1, Ad_raw, 1, pivd_raw, 1, yd_raw, 1, 0);
+        TDLS_CHECK_BITWISE(yd.v.data(), yd_raw, static_cast<std::size_t>(N));
+        TDLS_CHECK_BITWISE(yd.v.data(), y.v, static_cast<std::size_t>(N));
+    }
 }
 
 } // namespace
@@ -593,12 +655,17 @@ TDLS_TEST_CASE("tiledlupp/adaptors/vector-rhs-ignores-the-pass-width") {
     tdls::substitute_canonical(A_ref, piv_ref, 3, x_ref);
     TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
 
+    MockMatrix A_half;
+    MockVector x_half;
     for (int e = 0; e < N * N; ++e)
-        A.v[e] = A_ref.v[e] = gen.next();
-    x = x_ref = b;
+        A.v[e] = A_ref.v[e] = A_half.v[e] = gen.next();
+    x = x_ref = x_half = b;
     TDLS_CHECK((tdls::solve_inplace<in_passes_of_2>(A, piv, x)));
     TDLS_CHECK(tdls::solve_inplace(A_ref, piv_ref, x_ref));
     TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
+    TDLS_CHECK((tdls::factorize_forward_inplace<in_passes_of_2>(A_half, piv, x_half)));
+    tdls::backward_inplace_multirhs<in_passes_of_2>(A_half, piv, x_half);
+    TDLS_CHECK_BITWISE(x_half.v, x_ref.v, static_cast<std::size_t>(N));
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/substitution-entry-points-reproduce-raw") {
@@ -734,10 +801,10 @@ TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/physical
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/every-entry-point") {
-    // A block of right-hand sides through every entry point, against the raw
-    // solver of the same configuration. The diagonal is zero, so that rows
-    // are exchanged: the factors and the pivots are then not those of the
-    // default configuration.
+    // A block of right-hand sides through every entry point that takes one,
+    // against the raw solver of the same configuration. The diagonal is
+    // zero, so that rows are exchanged: the factors and the pivots are then
+    // not those of the default configuration.
     constexpr tdls::TiledLUppConfig<double> config{
         .row_interchange = tdls::RowInterchange::Physical, .pass_width = 2};
     using RawTuned = tdls::TiledLUppSolverStatic<double, N, config>;
@@ -809,6 +876,75 @@ TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/every-en
     RawTuned::substitute_canonical_multirhs<M, false, true, true>(A_raw, 1, piv_raw, 1, 3, X_raw, M,
                                                                   1);
     check_solutions();
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-reproduce-raw") {
+    constexpr auto tiles_of_4 = tdls::TiledLUppConfig<double>{.tile_size = 4};
+    constexpr auto tiles_of_5 =
+        tdls::TiledLUppConfig<double>{.tile_size = 5, .schedule = tdls::Schedule::LeftLooking};
+    constexpr auto physical = tdls::TiledLUppConfig<double>{
+        .tile_size = 4, .row_interchange = tdls::RowInterchange::Physical};
+    constexpr auto physical_single_tile = tdls::TiledLUppConfig<double>{
+        .tile_size = N, .row_interchange = tdls::RowInterchange::Physical};
+    two_halves_case<tiles_of_4, tiles_of_4>(211300);
+    two_halves_case<tiles_of_4, tiles_of_5>(211400);
+    two_halves_case<physical, physical>(211500);
+    two_halves_case<physical_single_tile, physical>(211600);
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-default-config-and-strided") {
+    // The default-configuration overloads, on strided views: both halves
+    // reach the external residency of the default solver. The matrix and
+    // the column have a stride each.
+    constexpr int stride = 3, y_stride = 2;
+    tdls_tests::UniformGenerator gen(211700, 5e-11);
+    double A[N * N * stride]{}, y[N * y_stride]{}, A_raw[N * N * stride]{}, y_raw[N * y_stride]{};
+    double A_free[N * N * stride]{}, y_free[N * y_stride]{};
+    int piv[N], piv_raw[N], piv_free[N];
+    for (int e = 0; e < N * N; ++e)
+        A[e * stride] = A_raw[e * stride] = A_free[e * stride] = gen.next();
+    for (int i = 0; i < N; ++i)
+        y[i * y_stride] = y_raw[i * y_stride] = y_free[i * y_stride] = gen.next();
+    MockPairMatrixView A_view{A, stride};
+    MockGetStrideVectorView y_view{y, y_stride};
+    int oot = -1, oot_raw = -1;
+    TDLS_CHECK(tdls::factorize_forward_inplace(A_view, piv, y_view, oot));
+    TDLS_CHECK((RawSolver::factorize_forward_inplace<false, true, false>(
+        A_raw, stride, piv_raw, 1, y_raw, y_stride, oot_raw)));
+    TDLS_CHECK(oot == oot_raw);
+    TDLS_CHECK(oot > 0);
+    TDLS_CHECK_BITWISE(y, y_raw, static_cast<std::size_t>(N) * y_stride);
+    MockPairMatrixView A_free_view{A_free, stride};
+    MockGetStrideVectorView y_free_view{y_free, y_stride};
+    TDLS_CHECK(tdls::factorize_forward_inplace(A_free_view, piv_free, y_free_view));
+    TDLS_CHECK_BITWISE(y_free, y_raw, static_cast<std::size_t>(N) * y_stride);
+    tdls::backward_inplace_multirhs(A_view, piv, y_view);
+    RawSolver::backward_inplace_multirhs<1, false, true, false>(A_raw, stride, piv_raw, 1, y_raw,
+                                                                y_stride, 0);
+    TDLS_CHECK_BITWISE(y, y_raw, static_cast<std::size_t>(N) * y_stride);
+    TDLS_CHECK_BITWISE(A, A_raw, static_cast<std::size_t>(N) * N * stride);
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/two-halves-runtime-matrix-and-strided-column") {
+    using RawDynamic       = tdls::TiledLUppSolverDynamic<double>;
+    constexpr int y_stride = 2;
+    tdls_tests::UniformGenerator gen(211800, 0.5);
+    MockRuntimeMatrix A(N);
+    double A_raw[N * N], y[N * y_stride]{}, y_raw[N * y_stride]{};
+    int piv[N], piv_raw[N];
+    for (int e = 0; e < N * N; ++e)
+        A.v[e] = A_raw[e] = gen.next();
+    for (int i = 0; i < N; ++i)
+        y[i * y_stride] = y_raw[i * y_stride] = gen.next();
+    MockGetStrideVectorView y_view{y, y_stride};
+    TDLS_CHECK(tdls::factorize_forward_inplace(A, piv, y_view));
+    TDLS_CHECK(RawDynamic::factorize_forward_inplace(N, A_raw, 1, piv_raw, 1, y_raw, y_stride));
+    TDLS_CHECK_BITWISE(A.v.data(), A_raw, static_cast<std::size_t>(N) * N);
+    TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
+    TDLS_CHECK_BITWISE(y, y_raw, static_cast<std::size_t>(N) * y_stride);
+    tdls::backward_inplace_multirhs(A, piv, y_view);
+    RawDynamic::backward_inplace_multirhs(N, 1, A_raw, 1, piv_raw, 1, y_raw, y_stride, 0);
+    TDLS_CHECK_BITWISE(y, y_raw, static_cast<std::size_t>(N) * y_stride);
 }
 
 TDLS_TEST_MAIN

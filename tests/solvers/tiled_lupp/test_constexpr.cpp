@@ -25,7 +25,8 @@
 /// where it is read, after a singular verdict included.
 /// runtime_indices = Indexed has its certificates against Tested, in
 /// tiles and on a single tile: an index out of an array fails the
-/// compilation.
+/// compilation. So have the two halves of solve_inplace, under one
+/// configuration and under two of the same format.
 /// The certificates are also re-run at run time, so the suite reports
 /// like any other. The default configuration certifies the
 /// unroll_loops branches; one no-unroll cell certifies the others.
@@ -696,6 +697,63 @@ constexpr bool physical_singular_certificate(const unsigned seed) {
     return true;
 }
 
+/// \brief Certificate: the two halves of solve_inplace, each under its own
+/// configuration, on both solvers. The pivot arrays start uninitialized.
+/// \tparam T      scalar type
+/// \tparam N      system dimension
+/// \tparam first  configuration of factorize_forward_inplace
+/// \tparam second configuration of backward_inplace_multirhs, of the same
+///         format and layout
+/// \param[in] seed      generator seed
+/// \param[in] tolerance backward-error bound
+/// \return true when the solution is within the tolerance, the same on both
+///         solvers, and that of solve_inplace when the two configurations
+///         have the same tile size
+template<typename T, int N, tdls::TiledLUppConfig<T> first, tdls::TiledLUppConfig<T> second>
+constexpr bool two_halves_certificate(const unsigned seed, const double tolerance) {
+    static_assert(tdls::same_factor_format(first, second) && first.layout == second.layout);
+    T A0[N * N] = {};
+    T As[N * N] = {};
+    T Ad[N * N] = {};
+    T Aw[N * N] = {};
+    T b[N]      = {};
+    T ys[N]     = {};
+    T yd[N]     = {};
+    T yw[N]     = {};
+    int ps[N];
+    int pd[N];
+    int pw[N];
+    unsigned s = seed;
+    for (int e = 0; e < N * N; ++e) {
+        As[e] = Ad[e] = Aw[e] = static_cast<T>(lcg(s));
+        // the matrix the solvers see, row-major, for the backward error
+        A0[first.layout == tdls::MatrixLayout::ColMajor ? (e % N) * N + e / N : e] = As[e];
+    }
+    for (int i = 0; i < N; ++i)
+        b[i] = ys[i] = yd[i] = yw[i] = static_cast<T>(lcg(s));
+    if (!tdls::TiledLUppSolverStatic<T, N, first>::template factorize_forward_inplace<true, true,
+                                                                                      true>(
+            As, 1, ps, 1, ys, 1))
+        return false;
+    tdls::TiledLUppSolverStatic<T, N, second>::template backward_inplace_multirhs<1, true, true,
+                                                                                  true>(
+        As, 1, ps, 1, ys, 1, 0);
+    if (!tdls::TiledLUppSolverDynamic<T, first>::factorize_forward_inplace(N, Ad, 1, pd, 1, yd, 1))
+        return false;
+    tdls::TiledLUppSolverDynamic<T, second>::backward_inplace_multirhs(N, 1, Ad, 1, pd, 1, yd, 1,
+                                                                       0);
+    if (!tdls::TiledLUppSolverStatic<T, N, first>::template solve_inplace<true, true, true>(
+            Aw, 1, pw, 1, yw, 1))
+        return false;
+    for (int e = 0; e < N * N; ++e)
+        if (As[e] != Aw[e] || Ad[e] != Aw[e]) return false;
+    for (int i = 0; i < N; ++i) {
+        if (ps[i] != pw[i] || pd[i] != pw[i] || yd[i] != ys[i]) return false;
+        if (first.tile_size == second.tile_size && ys[i] != yw[i]) return false;
+    }
+    return backward_error<T, N>(A0, ys, b) <= tolerance;
+}
+
 constexpr auto RightLooking = tdls::Schedule::RightLooking;
 constexpr auto LeftLooking  = tdls::Schedule::LeftLooking;
 
@@ -773,6 +831,20 @@ static_assert(indexed_certificate<double, 5, 2, LeftLooking, Physical>(171));
 static_assert(indexed_certificate<double, 4, 4, RightLooking, Logical>(172));
 static_assert(indexed_certificate<double, 4, 4, RightLooking, Physical>(174));
 
+// The two halves of solve_inplace, in pairs: one configuration, two tile
+// sizes, then the same under the physical row interchanges and the
+// column-major layout, a single tile written and read in tiles.
+constexpr tdls::TiledLUppConfig<double> tiles_of_3{.tile_size = 3};
+constexpr tdls::TiledLUppConfig<double> tiles_of_2{.tile_size = 2, .schedule = LeftLooking};
+constexpr tdls::TiledLUppConfig<double> physical_of_2{
+    .tile_size = 2, .row_interchange = Physical, .layout = ColMajor};
+constexpr tdls::TiledLUppConfig<double> physical_single_tile{
+    .tile_size = 8, .row_interchange = Physical, .layout = ColMajor};
+static_assert(two_halves_certificate<double, 5, tiles_of_3, tiles_of_3>(180, 1e-9));
+static_assert(two_halves_certificate<double, 5, tiles_of_3, tiles_of_2>(181, 1e-9));
+static_assert(two_halves_certificate<double, 5, physical_of_2, physical_of_2>(182, 1e-9));
+static_assert(two_halves_certificate<double, 5, physical_single_tile, physical_of_2>(183, 1e-9));
+
 } // namespace
 
 TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
@@ -821,6 +893,10 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((indexed_certificate<double, 5, 2, LeftLooking, Physical>(171)));
     TDLS_CHECK((indexed_certificate<double, 4, 4, RightLooking, Logical>(172)));
     TDLS_CHECK((indexed_certificate<double, 4, 4, RightLooking, Physical>(174)));
+    TDLS_CHECK((two_halves_certificate<double, 5, tiles_of_3, tiles_of_3>(180, 1e-9)));
+    TDLS_CHECK((two_halves_certificate<double, 5, tiles_of_3, tiles_of_2>(181, 1e-9)));
+    TDLS_CHECK((two_halves_certificate<double, 5, physical_of_2, physical_of_2>(182, 1e-9)));
+    TDLS_CHECK((two_halves_certificate<double, 5, physical_single_tile, physical_of_2>(183, 1e-9)));
 }
 
 TDLS_TEST_MAIN

@@ -30,10 +30,12 @@
 ///
 /// Every solution has a small backward error. The runtime solver
 /// reproduces the static one bitwise in both cases: factors, interchanges,
-/// the count of weak pivots, every substitution and every solve. It also
-/// runs alone on larger systems, physical against logical, across the
-/// dimension where a matrix stops being a single tile. Matrices that keep
-/// their rows, that pivot at every column, and random ones.
+/// the count of weak pivots, every substitution and every solve. The two
+/// halves of its solve_inplace reproduce it bitwise on strided storage,
+/// under both schemes. The runtime solver also runs alone on larger
+/// systems, physical against logical, across the dimension where a matrix
+/// stops being a single tile. Matrices that keep their rows, that pivot at
+/// every column, and random ones.
 
 #include <cmath>
 #include <cstdint>
@@ -96,6 +98,40 @@ std::vector<T> family_matrix(const int n, const int family, std::mt19937_64& g) 
             A[static_cast<std::size_t>(i) * n + j] = T(v);
         }
     return A;
+}
+
+/// \brief The two halves of solve_inplace of the runtime solver against
+/// solve_inplace, bitwise, on strided storage (stride 3). Both overloads
+/// of the first half.
+/// \tparam Dyn runtime solver
+/// \tparam T   scalar type
+/// \param[in] n dimension
+/// \param[in] A solvable matrix, contiguous
+/// \param[in] b right-hand side, contiguous
+template<typename Dyn, typename T>
+void strided_halves(const int n, const std::vector<T>& A, const std::vector<T>& b) {
+    std::vector<T> F(3 * A.size()), y(3 * b.size());
+    std::vector<int> piv(3 * b.size(), -1);
+    for (std::size_t e = 0; e < A.size(); ++e)
+        F[3 * e] = A[e];
+    for (std::size_t e = 0; e < b.size(); ++e)
+        y[3 * e] = b[e];
+    std::vector<T> F1 = F, F2 = F, y1 = y, y2 = y;
+    std::vector<int> piv1 = piv, piv2 = piv;
+    int weak = -1, weak1 = -1;
+    TDLS_CHECK(Dyn::solve_inplace(n, F.data(), 3, piv.data(), 3, y.data(), 3, weak));
+    TDLS_CHECK(
+        Dyn::factorize_forward_inplace(n, F1.data(), 3, piv1.data(), 3, y1.data(), 3, weak1));
+    TDLS_CHECK(Dyn::factorize_forward_inplace(n, F2.data(), 3, piv2.data(), 3, y2.data(), 3));
+    TDLS_CHECK(weak1 == weak);
+    Dyn::backward_inplace_multirhs(n, 1, F1.data(), 3, piv1.data(), 3, y1.data(), 3, 0);
+    Dyn::backward_inplace_multirhs(n, 1, F2.data(), 3, piv2.data(), 3, y2.data(), 3, 0);
+    for (const std::vector<T>* X : {&F1, &F2})
+        TDLS_CHECK_BITWISE(X->data(), F.data(), F.size());
+    for (const std::vector<int>* p : {&piv1, &piv2})
+        TDLS_CHECK_BITWISE(p->data(), piv.data(), piv.size());
+    for (const std::vector<T>* x : {&y1, &y2})
+        TDLS_CHECK_BITWISE(x->data(), y.data(), y.size());
 }
 
 /// \brief Checks one matrix, a single tile, against the logical scheme and
@@ -176,6 +212,8 @@ void physical_case(const int family, std::mt19937_64& g) {
     TDLS_CHECK_BITWISE(ys.data(), yd.data(), static_cast<std::size_t>(3 * N));
     for (int e = 0; e < N; ++e)
         TDLS_CHECK(ys[3 * e] == xp[e]);
+    strided_halves<tdls::TiledLUppSolverDynamic<T, lc>>(N, A, b);
+    strided_halves<Dyn>(N, A, b);
 
     // Three right-hand sides in passes of 2; the two stages; canonical
     // columns.
@@ -396,6 +434,8 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     for (std::size_t e = 0; e < nn; ++e)
         strided = strided && std::memcmp(&As[3 * e], &Fp[e], sizeof(T)) == 0;
     TDLS_CHECK(strided);
+    strided_halves<tdls::TiledLUppSolverDynamic<T, lc>>(N, A, b);
+    strided_halves<Dyn>(N, A, b);
 
     // Three right-hand sides in passes of 2, the two stages, two canonical
     // columns, in place and out of place.

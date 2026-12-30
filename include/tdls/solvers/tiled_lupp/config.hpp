@@ -79,9 +79,9 @@ struct TiledLUppConfig {
     /// holds the interchanges: piv[j] is the row exchanged with row j at
     /// step j. The factors agree bitwise with those of Logical, rows
     /// reordered, and so do the solutions. An interchange moves two whole
-    /// rows of the matrix, where Logical moves two integers. A
-    /// factorization keeps the scheme of its configuration, so its
-    /// substitutions share it by construction.
+    /// rows of the matrix, where Logical moves two integers. This knob is
+    /// the format of the factors: a substitution takes the value of the
+    /// factorization it reads (see same_factor_format).
     ///
     /// On GPU, a caller-local matrix is indexed at run time under both
     /// values, through the pivot array or by the rows of an interchange: it
@@ -195,10 +195,10 @@ struct TiledLUppConfig {
     /// adaptors on a matrix-like right-hand side. The entry points with one
     /// right-hand side ignore it, as the adaptors do on a vector. The
     /// factors do not depend on it: configurations that differ by this knob
-    /// alone can share them. Two widths in one program are two solvers: the
-    /// factorization is compiled for each. Distinct from
-    /// ArrowheadLUppConfig::rhs_pass_width, which can also decide how the
-    /// pivots of a block are checked.
+    /// alone can share them (see same_factor_format). Two widths in one
+    /// program are two solvers: the factorization is compiled for each.
+    /// Distinct from ArrowheadLUppConfig::rhs_pass_width, which can also
+    /// decide how the pivots of a block are checked.
     int pass_width = 0;
 
     /// Unroll policy, applied through a three-branch `if constexpr` (the
@@ -240,7 +240,7 @@ struct TiledLUppConfig {
     /// measurements. An attribute cannot depend on a template parameter,
     /// so the body of each solver is compiled once per value and the knob
     /// names the copy used (see solvers/foreach_inlining_policy.inc). A
-    /// few helpers stay inlined under every value (TDLS_FORCE_INLINE in
+    /// few functions stay inlined under every value (TDLS_FORCE_INLINE in
     /// the body). Every TDLS family names this knob inline_functions.
     CodegenPolicy inline_functions = CodegenPolicy::CompilerChoice;
 
@@ -287,13 +287,47 @@ struct TiledLUppConfig {
     /// solve_inplace. Then L^T w = z, which divides by nothing, and
     /// x = P^T w. A matrix stored column-major and its transpose stored
     /// row-major are thus the same array, factored the same way bit for
-    /// bit. The first solves A x = b, the second A^T x = b. A
-    /// factorization keeps the layout of its configuration, so its
-    /// substitutions share it by construction.
+    /// bit. The first solves A x = b, the second A^T x = b. The layout is
+    /// thus not part of the format of the factors: a substitution under the
+    /// other layout solves the transposed system (see same_factor_format).
     /// The vector operands and the pivot are one-dimensional and
     /// unaffected.
     MatrixLayout layout = MatrixLayout::RowMajor;
 };
+
+
+
+/// \brief Whether the factors and the pivots written under one
+/// configuration are read correctly under another.
+///
+/// The format of the factors is fixed by row_interchange alone. No other
+/// knob changes it, nor does the solver: TiledLUppSolverStatic and
+/// TiledLUppSolverDynamic read the factors of each other. A factorization
+/// and each of its substitutions may thus take their own configuration, a
+/// tile size each for instance. The tile size of a substitution can
+/// change the rounding of its solution. Its schedule, its pivot thresholds,
+/// its pass width and its code generation knobs do not change a bit of it,
+/// under the same contraction of multiply-adds.
+///
+/// Factors written under one layout and read under the other solve the
+/// transposed system. The function is true for such a pair. The two halves
+/// of a solve in place (factorize_forward_inplace, then
+/// backward_inplace_multirhs) also share a column, whose content depends
+/// on the layout: they need the same layout as well.
+///
+/// The entry points cannot check the pair. The caller does:
+///
+///   static_assert(tdls::same_factor_format(factorization, substitution));
+///
+/// \tparam T scalar type
+/// \param[in] a configuration of the factorization
+/// \param[in] b configuration of the substitution
+/// \return true when the two configurations have the same row interchanges
+template<typename T>
+[[nodiscard]] TDLS_HOST_DEVICE constexpr bool
+same_factor_format(const TiledLUppConfig<T>& a, const TiledLUppConfig<T>& b) noexcept {
+    return a.row_interchange == b.row_interchange;
+}
 
 
 

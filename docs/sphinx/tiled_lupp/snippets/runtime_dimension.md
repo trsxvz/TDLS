@@ -97,6 +97,32 @@ $$
 :dedent: 4
 ```
 
+## Solve in place, in two halves
+
+The solve in place, cut after its first half: `factorize_forward_inplace`
+factorizes the matrix and leaves $L^{-1} P b$ in the buffer ($U^{-T} b$
+under the column-major layout), then `backward_inplace_multirhs` with one
+column completes the solve. The two calls match `solve_inplace` bit for
+bit. Each may take its own configuration, provided that the two have the
+same format of the factors and the same layout (see {doc}`../index`).
+
+$$
+A = \left(\begin{array}{cc|cc|c}
+5 & 1 & 0 & 0 & 1 \\
+1 & 6 & 1 & 0 & 0 \\ \hline
+0 & 1 & 7 & 1 & 0 \\
+0 & 0 & 1 & 8 & 1 \\ \hline
+1 & 0 & 0 & 1 & 9
+\end{array}\right), \quad b = \begin{pmatrix} 12 \\ 16 \\ 27 \\ 40 \\ 50 \end{pmatrix}, \quad x = \begin{pmatrix} 1 \\ 2 \\ 3 \\ 4 \\ 5 \end{pmatrix}
+$$
+
+```{literalinclude} ../../../snippets/tiled_lupp/dynamic_two_halves.cpp
+:language: cpp
+:start-after: // snippet begin
+:end-before: // snippet end
+:dedent: 4
+```
+
 ## One canonical column
 
 The right-hand side is a canonical vector, generated on the fly.

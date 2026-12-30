@@ -8,7 +8,9 @@
 ///
 /// The equivalences documented by the TiledLUpp solvers are checked bitwise on
 /// identical inputs: solve() against factorize() + substitute(),
-/// solve_inplace() against factorize() + substitute_inplace(),
+/// solve_inplace() against factorize() + substitute_inplace() and against
+/// its two halves, factorize_forward_inplace() + backward_inplace_multirhs<1>(),
+/// the first of them against factorize() + forward_inplace_multirhs<1>(),
 /// substitute_canonical() against substitute_canonical_multirhs<1>(), a
 /// block of canonical columns against the same columns solved one by
 /// one, the reuse of one factorization across several right-hand sides,
@@ -95,6 +97,36 @@ void entry_points_case(const int count, const double bound, const std::uint64_t 
             Solver::template substitute_inplace<true, true, false>(A_split.data(), 1, piv_split, 1,
                                                                    x_inplace, 1);
             TDLS_CHECK_BITWISE(x_split, x_inplace, static_cast<std::size_t>(N));
+        }
+
+        // factorize_forward_inplace() must reproduce factorize + the first
+        // stage of the substitution, and backward_inplace_multirhs() must
+        // complete it into solve_inplace(), equal to the split path above.
+        {
+            T stage[N], y[N], y_free[N];
+            for (int i = 0; i < N; ++i)
+                stage[i] = y[i] = y_free[i] = b0[i];
+            Solver::template forward_inplace_multirhs<1, true, true, false>(
+                A_split.data(), 1, piv_split, 1, stage, 1, 0);
+            std::copy(A0, A0 + N * N, A_other.begin());
+            int piv[N], oot = 0;
+            const bool ok_half = Solver::template factorize_forward_inplace<true, true, false>(
+                A_other.data(), 1, piv, 1, y, 1, oot);
+            TDLS_CHECK(ok_half);
+            TDLS_CHECK_BITWISE(A_split.data(), A_other.data(), static_cast<std::size_t>(N) * N);
+            TDLS_CHECK_BITWISE(piv_split, piv, static_cast<std::size_t>(N));
+            TDLS_CHECK_BITWISE(stage, y, static_cast<std::size_t>(N));
+            TDLS_CHECK(oot_split == oot);
+            Solver::template backward_inplace_multirhs<1, true, true, false>(A_other.data(), 1, piv,
+                                                                             1, y, 1, 0);
+            TDLS_CHECK_BITWISE(x_split, y, static_cast<std::size_t>(N));
+
+            std::copy(A0, A0 + N * N, A_other.begin());
+            const bool ok_free = Solver::template factorize_forward_inplace<true, true, false>(
+                A_other.data(), 1, piv, 1, y_free, 1);
+            TDLS_CHECK(ok_free);
+            TDLS_CHECK_BITWISE(A_split.data(), A_other.data(), static_cast<std::size_t>(N) * N);
+            TDLS_CHECK_BITWISE(stage, y_free, static_cast<std::size_t>(N));
         }
 
         // substitute_canonical must alias substitute_canonical_multirhs<1>,

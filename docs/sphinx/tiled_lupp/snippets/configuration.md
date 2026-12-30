@@ -279,6 +279,44 @@ $$
 :dedent: 4
 ```
 
+## Two configurations on one factorization
+
+The factorization runs in tiles of 4, the substitution in tiles of 3.
+The two configurations have the same format of the factors: the
+`static_assert` checks it.
+
+$$
+\left(\begin{array}{cccc|cc}
+8 & 1 & 0 & 0 & 2 & 0 \\
+1 & 8 & 1 & 0 & 0 & 2 \\
+0 & 1 & 8 & 1 & 0 & 0 \\
+0 & 0 & 1 & 8 & 1 & 0 \\ \hline
+2 & 0 & 0 & 1 & 8 & 1 \\
+0 & 2 & 0 & 0 & 1 & 8
+\end{array}\right)
+\qquad
+\left(\begin{array}{ccc|ccc}
+8 & 1 & 0 & 0 & 2 & 0 \\
+1 & 8 & 1 & 0 & 0 & 2 \\
+0 & 1 & 8 & 1 & 0 & 0 \\ \hline
+0 & 0 & 1 & 8 & 1 & 0 \\
+2 & 0 & 0 & 1 & 8 & 1 \\
+0 & 2 & 0 & 0 & 1 & 8
+\end{array}\right)
+$$
+
+$$
+b = \begin{pmatrix} 20 \\ 32 \\ 30 \\ 40 \\ 52 \\ 57 \end{pmatrix}, \quad
+x = \begin{pmatrix} 1 \\ 2 \\ 3 \\ 4 \\ 5 \\ 6 \end{pmatrix}
+$$
+
+```{literalinclude} ../../../snippets/tiled_lupp/config_factor_format.cpp
+:language: cpp
+:start-after: // snippet begin
+:end-before: // snippet end
+:dedent: 4
+```
+
 ## Scalar types
 
 The same system in `float` and in `long double`.

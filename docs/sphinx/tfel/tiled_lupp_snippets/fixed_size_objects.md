@@ -88,6 +88,29 @@ $$
 :dedent: 4
 ```
 
+## Solve in place, in two halves
+
+The solve in place, cut after its first half. The column between the two
+calls is $L^{-1} P b$. Each call may take its own configuration, provided
+that the two have the same format of the factors (see
+{doc}`../../tiled_lupp/index`).
+
+$$
+A = \left(\begin{array}{ccc|c}
+4 & 1 & 0 & 2 \\
+1 & 5 & 1 & 0 \\
+0 & 1 & 6 & 1 \\ \hline
+2 & 0 & 1 & 7
+\end{array}\right), \quad b = \begin{pmatrix} 14 \\ 14 \\ 24 \\ 33 \end{pmatrix}, \quad x = \begin{pmatrix} 1 \\ 2 \\ 3 \\ 4 \end{pmatrix}
+$$
+
+```{literalinclude} ../../../snippets/tfel/fixed_two_halves.cpp
+:language: cpp
+:start-after: // snippet begin
+:end-before: // snippet end
+:dedent: 4
+```
+
 ## One canonical column
 
 The right-hand side is a canonical vector, generated on the fly.
@@ -131,11 +154,11 @@ $$
 
 ## Counting overloads
 
-`factorize`, `solve` and `solve_inplace` take a trailing `int&`:
-the number of columns whose best in-tile pivot fell below the
-threshold. In tiles of 3, the three candidates of column 0 inside the
-first tile, in red, are tiny; the search below the tile takes row 3, in
-blue.
+`factorize`, `factorize_forward_inplace`, `solve` and `solve_inplace`
+take a trailing `int&`: the number of columns whose best in-tile pivot
+fell below the threshold. In tiles of 3, the three candidates of column
+0 inside the first tile, in red, are tiny; the search below the tile
+takes row 3, in blue.
 
 $$
 A = \left(\begin{array}{ccc|c}

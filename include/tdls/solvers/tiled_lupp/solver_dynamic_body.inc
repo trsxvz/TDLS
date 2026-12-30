@@ -86,7 +86,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// eliminated in place under both row interchanges (the one_tile_
     /// routines), with the operations of the single-tile kernel of
     /// TiledLUppSolverStatic. The dispatch is warp-uniform on GPU: n is the
-    /// same for every lane. The entry points that test it carry
+    /// same for every lane. The functions that test it carry
     /// TDLS_NO_ICF: the code they run for a single tile is the same
     /// whatever the tile size.
     /// \param[in] n system dimension
@@ -1249,38 +1249,30 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /* =====================================================================
-       FACTORIZE - public entry point.
+       FACTORIZE - public entry points.
        ===================================================================== */
 
-    /// \brief Factor A := P*L*U in place.
-    ///
-    /// A becomes L\\U (unit lower L below the diagonal, U above including
-    /// it, the diagonal holding the pivot RECIPROCALS), under logical row
-    /// permutation piv (piv[i] = physical row holding logical row i). Under
-    /// physical row interchanges (Config.row_interchange), L\\U is stored in
-    /// the pivoted row order and piv[j] is the row exchanged with row j at
-    /// step j.
-    /// \tparam oot_diagnostics when false, the out-of-tile diagnostics are
-    ///         compiled out entirely; use the overload without the
-    ///         out-parameter
-    /// \tparam fuse_rhs internal hook of solve_inplace: folds the forward
-    ///         substitution of y into the factorization
-    /// \param[in]     n          system dimension (n >= 1)
-    /// \param[in,out] A          matrix, pre-offset by the caller
+    /// \brief Internal engine of factorize and of factorize_forward_inplace:
+    /// the factorization of the whole matrix, with or without the forward
+    /// stage of y folded in. Their overloads with the count are forced
+    /// inline on CPU too, as those of TiledLUppSolverStatic.
+    /// \tparam oot_diagnostics compile the out-of-tile counter in or out
+    /// \tparam fuse_rhs        fold the forward stage of y into the
+    ///         factorization
+    /// \param[in]     n          system dimension
+    /// \param[in,out] A          matrix (caller-pre-offset)
     /// \param[in]     A_stride   element stride of A
-    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[out]    piv        pivot array (see TDLS_LUPP_DYN_ROW)
     /// \param[in]     piv_stride element stride of piv
-    /// \param[out]    oot_count  number of columns whose best in-tile
-    ///                pivot fell below oot_pivot_threshold
+    /// \param[out]    oot_count  out-of-tile search counter (oot_diagnostics)
     /// \param[in,out] y          fused right-hand side (fuse_rhs only)
     /// \param[in]     rhs_stride element stride of y
     /// \return false on a singular matrix.
-    template<bool oot_diagnostics = true, bool fuse_rhs = false>
+    template<bool oot_diagnostics, bool fuse_rhs>
     [[nodiscard]] TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
-    factorize(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
-              const int piv_stride, int& oot_count, T* TDLS_RESTRICT y = nullptr,
-              const int rhs_stride = 1) noexcept {
-        n = detail::runtime_dimension(n);
+    factorize_impl(const int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                   const int piv_stride, int& oot_count, T* TDLS_RESTRICT y,
+                   const int rhs_stride) noexcept {
         if (one_tile(n)) {
             int weak      = 0;
             const bool ok = one_tile_factorize(n, A, A_stride, piv, piv_stride, weak);
@@ -1315,6 +1307,38 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         return true;
     }
 
+    /// \brief Factor A := P*L*U in place.
+    ///
+    /// A becomes L\\U (unit lower L below the diagonal, U above including
+    /// it, the diagonal holding the pivot RECIPROCALS), under logical row
+    /// permutation piv (piv[i] = physical row holding logical row i). Under
+    /// physical row interchanges (Config.row_interchange), L\\U is stored in
+    /// the pivoted row order and piv[j] is the row exchanged with row j at
+    /// step j.
+    ///
+    /// A substitution reads the factors under the configuration of the
+    /// factorization, or under any other of the same format (see
+    /// same_factor_format).
+    /// \tparam oot_diagnostics when false, the out-of-tile diagnostics are
+    ///         compiled out entirely; use the overload without the
+    ///         out-parameter
+    /// \param[in]     n          system dimension (n >= 1)
+    /// \param[in,out] A          matrix, pre-offset by the caller
+    /// \param[in]     A_stride   element stride of A
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv
+    /// \param[out]    oot_count  number of columns whose best in-tile
+    ///                pivot fell below oot_pivot_threshold
+    /// \return false on a singular matrix.
+    template<bool oot_diagnostics = true>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE static constexpr bool
+    factorize(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+              const int piv_stride, int& oot_count) noexcept {
+        n = detail::runtime_dimension(n);
+        return factorize_impl<oot_diagnostics, false>(n, A, A_stride, piv, piv_stride, oot_count,
+                                                      nullptr, 1);
+    }
+
     /// \brief Diagnostics-free factorize overload: no out-of-tile
     /// out-parameter at all.
     /// \param[in]     n          system dimension (n >= 1)
@@ -1329,6 +1353,67 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         n          = detail::runtime_dimension(n);
         int unused = 0;
         return factorize<false>(n, A, A_stride, piv, piv_stride, unused);
+    }
+
+    /// \brief First half of solve_inplace: factor A := P*L*U in place, the
+    /// forward substitution folded in.
+    ///
+    /// y holds the unpermuted RHS on entry. On exit it holds L^-1 P y under
+    /// the row-major layout, U^-T y under the column-major one: bitwise what
+    /// factorize then forward_inplace_multirhs with nrhs = 1 leave in it. A
+    /// and piv are those of factorize.
+    ///
+    /// The second half is backward_inplace_multirhs with nrhs = 1. The two
+    /// calls under one configuration are bitwise-identical to solve_inplace
+    /// (see the file documentation). The second half may take another
+    /// configuration, for a tile size of its own for instance. The pair
+    /// then solves the system when the two configurations have the same
+    /// format of the factors (see same_factor_format) and the same layout.
+    /// \tparam oot_diagnostics compile the out-of-tile counter in or out
+    /// \param[in]     n          system dimension (n >= 1)
+    /// \param[in,out] A          on entry the matrix (pre-offset by the
+    ///                caller), on exit its factorization
+    /// \param[in]     A_stride   element stride of A
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv
+    /// \param[in,out] y          right-hand side on entry, the column that
+    ///                the second half reads on exit
+    /// \param[in]     rhs_stride element stride of y
+    /// \param[out]    oot_count  number of columns whose best in-tile
+    ///                pivot fell below oot_pivot_threshold
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
+    template<bool oot_diagnostics = true>
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE static constexpr bool
+    factorize_forward_inplace(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                              const int piv_stride, T* TDLS_RESTRICT y, const int rhs_stride,
+                              int& oot_count) noexcept {
+        n = detail::runtime_dimension(n);
+        return factorize_impl<oot_diagnostics, true>(n, A, A_stride, piv, piv_stride, oot_count, y,
+                                                     rhs_stride);
+    }
+
+    /// \brief Diagnostics-free factorize_forward_inplace overload: no
+    /// out-of-tile out-parameter at all.
+    /// \param[in]     n          system dimension (n >= 1)
+    /// \param[in,out] A          on entry the matrix (pre-offset by the
+    ///                caller), on exit its factorization
+    /// \param[in]     A_stride   element stride of A
+    /// \param[out]    piv        permutation storage (always caller-provided)
+    /// \param[in]     piv_stride element stride of piv
+    /// \param[in,out] y          right-hand side on entry, the column that
+    ///                the second half reads on exit
+    /// \param[in]     rhs_stride element stride of y
+    /// \return false on a singular matrix (y then unspecified: partially
+    ///         updated or untouched, depending on the path).
+    [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
+    factorize_forward_inplace(int n, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
+                              const int piv_stride, T* TDLS_RESTRICT y,
+                              const int rhs_stride) noexcept {
+        n          = detail::runtime_dimension(n);
+        int unused = 0;
+        return factorize_forward_inplace<false>(n, A, A_stride, piv, piv_stride, y, rhs_stride,
+                                                unused);
     }
 
     /* =====================================================================
@@ -1848,6 +1933,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \brief Solve x := U^-1 L^-1 P b from a prior factorize (column-major
     /// layout: x := P^T L^-T U^-T b). b and x must not alias (use
     /// substitute_inplace for the aliased single-buffer pattern).
+    ///
+    /// The configuration may differ from that of the factorization, provided
+    /// that the two have the same format (see same_factor_format).
     /// \param[in]  n          system dimension
     /// \param[in]  A          factored matrix produced by factorize
     /// \param[in]  A_stride   element stride of A
@@ -2130,6 +2218,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// permute_inplace). Under the column-major layout, the sweeps run
     /// first on the unpermuted x and the inverse rotation (x = P^T w)
     /// comes last (see unpermute_inplace).
+    ///
+    /// The configuration may differ from that of the factorization, as in
+    /// substitute.
     /// \param[in]     n          system dimension
     /// \param[in]     A          factored matrix produced by factorize
     /// \param[in]     A_stride   element stride of A
@@ -2344,7 +2435,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
 
     /// \brief Second of the two stages of substitute_inplace_multirhs, in
     /// passes of Config.pass_width columns: x := U^-1 x under the row-major
-    /// layout, x := P^T L^-T x under the column-major one.
+    /// layout, x := P^T L^-T x under the column-major one. With nrhs = 1, one
+    /// pass whatever the width, it is also the second half of solve_inplace,
+    /// after factorize_forward_inplace.
     /// \param[in]     n           system dimension
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in]     A           factored matrix produced by factorize
@@ -2504,6 +2597,11 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// L^T w = z is followed by x = P^T w: the same sweep kernels as
     /// substitute_inplace, and a final permutation that only moves
     /// values, hence the same bitwise identity.
+    ///
+    /// The result is also bitwise-identical to that of the two halves of
+    /// the solve, factorize_forward_inplace then backward_inplace_multirhs
+    /// with nrhs = 1. Each half may take its own configuration (see
+    /// factorize_forward_inplace).
     /// \tparam oot_diagnostics compile the out-of-tile counter in or out
     /// \param[in]     n          system dimension (n >= 1)
     /// \param[in,out] A          on entry the matrix (pre-offset by the
@@ -2531,11 +2629,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
             one_tile_multirhs<0, 3>(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);
             return true;
         }
-        if (!factorize<oot_diagnostics, true>(n, A, A_stride, piv, piv_stride, oot_count, y,
-                                              rhs_stride))
+        if (!factorize_forward_inplace<oot_diagnostics>(n, A, A_stride, piv, piv_stride, y,
+                                                        rhs_stride, oot_count))
             return false;
 
-        // Backward pass only: the forward one happened inside factorize.
+        // Backward pass only: the forward one happened inside
+        // factorize_forward_inplace.
         if constexpr (transposed) {
             // Column-major layout: L^T w = z, then x = P^T w.
             transposed_bwd_only(n, 1, A, A_stride, piv, piv_stride, y, rhs_stride, 0);

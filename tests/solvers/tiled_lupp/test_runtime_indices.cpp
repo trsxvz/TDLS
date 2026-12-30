@@ -186,7 +186,7 @@ void singular_case(const std::uint64_t seed) {
             std::copy_n(batch.rhs((s + c) % count), N, b + c * N);
         for (const Entry entry :
              {Entry::solve, Entry::solve_inplace, Entry::solve_multirhs,
-              Entry::solve_inplace_multirhs, Entry::factorize_fused, Entry::substitute}) {
+              Entry::solve_inplace_multirhs, Entry::factorize_forward_inplace, Entry::substitute}) {
             const auto tested =
                 run_static<T, N, Tested, internal_rhs, internal_piv, internal_matrix>(
                     entry, batch.matrix(s), b);

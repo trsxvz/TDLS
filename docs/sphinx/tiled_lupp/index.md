@@ -78,12 +78,13 @@ layouts, and both layouts run the same factorization code.
 
 - Row-major layout (`RowMajor`), the TFEL convention and the default:
   S = A and P A = L U. The forward pass L y = P b is folded into the
-  factorization by `solve_inplace`. Then comes U x = y.
+  factorization by `solve_inplace` and by its first half,
+  `factorize_forward_inplace`. Then comes U x = y.
 - Column-major layout (`ColMajor`): S = A^T. The pivoting interchanges
   columns of A. This is partial pivoting of A^T, as stable as partial
   pivoting of A. Since A = U^T L^T P, the solve runs through the
   transposed factors. First U^T z = b, folded into the factorization by
-  `solve_inplace`. Then L^T w = z, and x = P^T w. L has a unit
+  the same two entry points. Then L^T w = z, and x = P^T w. L has a unit
   diagonal, so the backward pass divides by nothing. The right-hand
   side is not permuted before the sweeps. The solution is permuted
   once, at the end.
@@ -93,6 +94,36 @@ time, and the column-major code leaves the row-major one untouched. A
 matrix stored column-major and its transpose stored row-major are the
 same array. Both configurations factor it the same way, bit for bit.
 The first solves A x = b, the second A^T x = b.
+
+## The format of the factors
+
+A factorization and its substitutions may take different
+configurations, a tile size each for instance. The pair is right when the
+two configurations have the same format of the factors. The entry points
+cannot check it. The caller does:
+
+```cpp
+static_assert(tdls::same_factor_format(factorization, substitution));
+```
+
+`row_interchange` alone fixes the format. No other knob changes it, nor
+does the solver: `TiledLUppSolverStatic` and `TiledLUppSolverDynamic`
+read the factors of each other. Factors read under the other format can
+give a wrong solution, or a call that never returns.
+
+The tile size of the substitution can change the rounding of the
+solution. Its schedule, its pivot thresholds, its pass width and its code
+generation knobs do not change a bit of it, under the same contraction
+of multiply-adds. A substitution under the other layout solves the
+transposed system.
+
+`solve_inplace` splits in two halves. `factorize_forward_inplace`
+factorizes the matrix and leaves in the right-hand side the column
+L^-1 P b (U^-T b under the column-major layout). Then
+`backward_inplace_multirhs` with one column gives the solution. Under one
+configuration the two calls give the bits of `solve_inplace`. Two
+configurations need the same format and the same layout, since the column
+between the two halves depends on the layout.
 
 ## Compile-time and runtime dimension
 

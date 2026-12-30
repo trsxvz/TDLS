@@ -49,6 +49,10 @@
 /// TiledLUppConfig::pass_width cuts the substitution into passes. A
 /// vector-like right-hand side ignores it.
 ///
+/// factorize_forward_inplace and backward_inplace_multirhs, the two halves
+/// of solve_inplace, take a vector-like right-hand side only. They ignore
+/// TiledLUppConfig::pass_width.
+///
 /// Two families are rejected at compile time with an explicit message:
 /// row-strided matrix views (sub-matrix views, whose stride between rows
 /// is unrelated to the column count) cannot be expressed by the TiledLUpp solvers'
@@ -68,9 +72,10 @@
 /// argument. Only the TiledLUpp family exists today; a configuration
 /// value of another family can select it when one lands.
 ///
-/// factorize, solve and solve_inplace also come in counting overloads
-/// taking a trailing int& out-parameter: the out-of-tile search counter
-/// of the raw API. Without it the diagnostic is compiled out.
+/// factorize, factorize_forward_inplace, solve and solve_inplace also come
+/// in counting overloads taking a trailing int& out-parameter: the
+/// out-of-tile search counter of the raw API. Without it the diagnostic is
+/// compiled out.
 
 
 
@@ -790,6 +795,45 @@ solve_inplace_dispatch(MatrixType& A, PivotType& piv, VectorType& y, int& oot_co
     }
 }
 
+/// \brief Shared engine of the factorize_forward_inplace entry points:
+/// first half of solve_inplace on dense objects, with or without the
+/// out-of-tile counter.
+/// \tparam UserConfig configuration value, validated by checked_config
+/// \tparam oot_diagnostics   compile the out-of-tile counter in or out
+/// \param[in,out] A         matrix-like object (factored in place)
+/// \param[in,out] piv       pivot storage
+/// \param[in,out] y         right-hand side on entry, the column that the
+///                second half reads on exit
+/// \param[out]    oot_count out-of-tile search counter (oot_diagnostics)
+/// \return false on a singular matrix.
+template<auto UserConfig, bool oot_diagnostics, typename MatrixType, typename PivotType,
+         typename VectorType>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+factorize_forward_inplace_dispatch(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
+    using ctx = adaptor_context<MatrixType, checked_config<MatrixType, UserConfig>()>;
+    using mt  = typename ctx::mtraits;
+    using pa  = pivot_access<PivotType, ctx::N>;
+    using yt  = storage_traits<std::remove_cv_t<VectorType>>;
+    static_assert(mt::is_mutable, "tdls adaptors: factorize_forward_inplace factors A in place");
+    static_assert(yt::is_mutable, "tdls adaptors: factorize_forward_inplace writes into y");
+    static_assert(!std::is_const_v<MatrixType> && !std::is_const_v<VectorType>,
+                  "tdls adaptors: A and y must not be const here "
+                  "(factorize_forward_inplace writes them)");
+    static_assert(pa::is_mutable, "tdls adaptors: the pivot must be mutable here "
+                                  "(factorize_forward_inplace writes it)");
+    check_vector<VectorType, typename ctx::scalar, ctx::N>();
+    if constexpr (ctx::runtime_sized) {
+        return ctx::dynamic_solver::template factorize_forward_inplace<oot_diagnostics>(
+            mt::runtime_extent0(A), mt::pointer(A), mt::stride(A), pa::pointer(piv),
+            pa::stride(piv), yt::pointer(y), yt::stride(y), oot_count);
+    } else {
+        return ctx::solver::template factorize_forward_inplace<yt::is_internal, pa::is_internal,
+                                                               mt::is_internal, oot_diagnostics>(
+            mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv), yt::pointer(y),
+            yt::stride(y), oot_count);
+    }
+}
+
 } // namespace detail
 
 
@@ -987,6 +1031,80 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
                                                                                oot_count);
 }
 
+/// \brief First half of solve_inplace on dense objects: the
+/// factorization with the forward substitution folded in.
+///
+/// The second half is backward_inplace_multirhs. The two calls under one
+/// configuration give the bits of solve_inplace. The second half may take
+/// another configuration of the same format (see same_factor_format). Both
+/// have one right-hand side and ignore TiledLUppConfig::pass_width.
+/// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
+///         value of the matrix scalar type
+/// \param[in,out] A   matrix-like object (factored in place)
+/// \param[in,out] piv pivot storage: int pointer/array or dense int object
+/// \param[in,out] y   vector-like: right-hand side on entry, L^-1 P y on
+///                exit, the column that the second half reads
+/// \return false on a singular matrix (y is then unspecified, partially
+///         updated or untouched depending on the path).
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename VectorType>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
+    int unused = 0;
+    return detail::factorize_forward_inplace_dispatch<UserConfig, false>(A, piv, y, unused);
+}
+
+/// \brief Default-configuration overload of factorize_forward_inplace.
+/// \param[in,out] A   matrix-like object (factored in place)
+/// \param[in,out] piv pivot storage: int pointer/array or dense int object
+/// \param[in,out] y   vector-like: right-hand side on entry, L^-1 P y on
+///                exit, the column that the second half reads
+/// \return false on a singular matrix (y is then unspecified, partially
+///         updated or untouched depending on the path).
+template<typename MatrixType, typename PivotType, typename VectorType>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
+    return factorize_forward_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv,
+                                                                                           y);
+}
+
+/// \brief Counting overload of factorize_forward_inplace: also reports the
+/// number of columns whose best in-tile pivot fell below
+/// oot_pivot_threshold.
+/// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
+///         value of the matrix scalar type
+/// \param[in,out] A         matrix-like object (factored in place)
+/// \param[in,out] piv       pivot storage: int pointer/array or dense int object
+/// \param[in,out] y         vector-like: right-hand side on entry, L^-1 P y
+///                on exit, the column that the second half reads
+/// \param[out]    oot_count number of columns whose best in-tile
+///                pivot fell below oot_pivot_threshold
+/// \return false on a singular matrix (y is then unspecified, partially
+///         updated or untouched depending on the path).
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename VectorType>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
+    return detail::factorize_forward_inplace_dispatch<UserConfig, true>(A, piv, y, oot_count);
+}
+
+/// \brief Default-configuration counting overload of
+/// factorize_forward_inplace.
+/// \param[in,out] A         matrix-like object (factored in place)
+/// \param[in,out] piv       pivot storage: int pointer/array or dense int object
+/// \param[in,out] y         vector-like: right-hand side on entry, L^-1 P y
+///                on exit, the column that the second half reads
+/// \param[out]    oot_count number of columns whose best in-tile
+///                pivot fell below oot_pivot_threshold
+/// \return false on a singular matrix (y is then unspecified, partially
+///         updated or untouched depending on the path).
+template<typename MatrixType, typename PivotType, typename VectorType>
+[[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
+factorize_forward_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
+    return factorize_forward_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(
+        A, piv, y, oot_count);
+}
+
 /// \brief Solve x := U^-1 L^-1 P b on dense objects, from a prior
 /// factorize. b and x must not alias.
 ///
@@ -1094,6 +1212,54 @@ template<typename MatrixType, typename PivotType, typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
     substitute_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, x);
+}
+
+/// \brief Second half of solve_inplace on dense objects, after
+/// factorize_forward_inplace: x := U^-1 x.
+///
+/// The backward_inplace_multirhs of the raw API with one column, solved in
+/// one pass: TiledLUppConfig::pass_width is ignored.
+/// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
+///         value of the matrix scalar type, of the format of the
+///         factorization (see same_factor_format)
+/// \param[in]     A   factored matrix-like object
+/// \param[in]     piv pivot storage produced by the first half
+/// \param[in,out] x   vector-like: the column left by the first half on
+///                entry, the solution on exit
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename SolutionType>
+TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
+backward_inplace_multirhs(const MatrixType& A, const PivotType& piv, SolutionType& x) {
+    using ctx =
+        detail::adaptor_context<MatrixType, detail::checked_config<MatrixType, UserConfig>()>;
+    using mt = typename ctx::mtraits;
+    using pa = detail::pivot_access<PivotType, ctx::N>;
+    using xt = storage_traits<std::remove_cv_t<SolutionType>>;
+    static_assert(xt::is_mutable, "tdls adaptors: backward_inplace_multirhs writes into x");
+    static_assert(!std::is_const_v<SolutionType>,
+                  "tdls adaptors: x must not be const here (backward_inplace_multirhs writes it)");
+    detail::check_vector<SolutionType, typename ctx::scalar, ctx::N>();
+    if constexpr (ctx::runtime_sized) {
+        ctx::dynamic_solver::backward_inplace_multirhs(
+            mt::runtime_extent0(A), 1, mt::pointer(A), mt::stride(A), pa::pointer(piv),
+            pa::stride(piv), xt::pointer(x), xt::stride(x), 0);
+    } else {
+        ctx::solver::template backward_inplace_multirhs<1, xt::is_internal, pa::is_internal,
+                                                        mt::is_internal>(
+            mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv), xt::pointer(x),
+            xt::stride(x), 0);
+    }
+}
+
+/// \brief Default-configuration overload of backward_inplace_multirhs.
+/// \param[in]     A   factored matrix-like object
+/// \param[in]     piv pivot storage produced by the first half
+/// \param[in,out] x   vector-like: the column left by the first half on
+///                entry, the solution on exit
+template<typename MatrixType, typename PivotType, typename SolutionType>
+TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
+backward_inplace_multirhs(const MatrixType& A, const PivotType& piv, SolutionType& x) {
+    backward_inplace_multirhs<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, x);
 }
 
 /// \brief Solve A x = e_col on dense objects, from a prior factorize:

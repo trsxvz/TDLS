@@ -18,8 +18,8 @@
 /// interchanges and both schedules, with several tiles, a partial last
 /// tile and a single tile. The NaN is planted again under the other knobs
 /// that steer the pivot choice (layout, threshold of LAPACK, scan to the
-/// best candidate), in single and double precision, through factorize()
-/// and solve_inplace().
+/// best candidate), in single and double precision, through factorize(),
+/// factorize_forward_inplace() and solve_inplace().
 
 #include <algorithm>
 #include <cstdint>
@@ -101,11 +101,12 @@ void check_verdicts(const double* A0, const double* b0, const bool solvable) {
 }
 
 /// \brief A NaN at every position of a matrix under one configuration of
-/// the knobs that steer the pivot choice: factorize() and solve_inplace()
-/// of both solvers must refuse the matrix, with operands in memory and
-/// with caller-local ones. They must accept the matrix without the NaN:
-/// a refusal for another reason would hide a NaN that is accepted. Only
-/// the verdicts are read: after a refusal the operands are unspecified.
+/// the knobs that steer the pivot choice: factorize(),
+/// factorize_forward_inplace() and solve_inplace() of both solvers must
+/// refuse the matrix, with operands in memory and with caller-local ones.
+/// They must accept the matrix without the NaN: a refusal for another
+/// reason would hide a NaN that is accepted. Only the verdicts are read:
+/// after a refusal the operands are unspecified.
 /// \tparam T           scalar type
 /// \tparam interchange row interchanges
 /// \tparam tile        tile size
@@ -156,6 +157,12 @@ void check_nan_knobs(const std::uint64_t seed) {
             A.data(), 1, piv.data(), 1, y.data(), 1);
         TDLS_CHECK(solved_static == solvable);
 
+        std::copy(A0, A0 + n * n, A.begin());
+        std::copy(batch.rhs(0), batch.rhs(0) + n, y.begin());
+        const bool half_static = Static::template factorize_forward_inplace<false, false, false>(
+            A.data(), 1, piv.data(), 1, y.data(), 1);
+        TDLS_CHECK(half_static == solvable);
+
         T A_local[n * n], y_local[n];
         int piv_local[n];
         std::copy(A0, A0 + n * n, A_local);
@@ -173,6 +180,12 @@ void check_nan_knobs(const std::uint64_t seed) {
         const bool solved_dynamic =
             Dynamic::solve_inplace(n, A.data(), 1, piv.data(), 1, y.data(), 1);
         TDLS_CHECK(solved_dynamic == solvable);
+
+        std::copy(A0, A0 + n * n, A.begin());
+        std::copy(batch.rhs(0), batch.rhs(0) + n, y.begin());
+        const bool half_dynamic =
+            Dynamic::factorize_forward_inplace(n, A.data(), 1, piv.data(), 1, y.data(), 1);
+        TDLS_CHECK(half_dynamic == solvable);
 
         if (!solvable) A0[e] = kept;
     }

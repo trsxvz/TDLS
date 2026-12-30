@@ -17,10 +17,10 @@
 /// function arguments of 1, which the solver must ignore. The two give the
 /// same buffers, bit for bit, the free lanes included, and the same
 /// verdicts and out-of-tile counts. Every overload is covered, the
-/// counting and diagnostics-free ones, the forward substitution folded in
-/// factorize, a single stride given at compile time (the others at run
-/// time), both schedules, a tile tail, the physical row interchanges (in
-/// tiles and over a single tile) and the column-major layout.
+/// counting and diagnostics-free ones, a single stride given at compile
+/// time (the others at run time), both schedules, a tile tail, the physical
+/// row interchanges (in tiles and over a single tile) and the column-major
+/// layout.
 
 #include <cstdint>
 #include <limits>
@@ -130,11 +130,11 @@ void strides_case(const std::uint64_t seed) {
     const Buffers<T> u       = fill(batch, N);
     int solved               = 0;
 
-    // factorize, both overloads, and the forward substitution folded in
+    // factorize and factorize_forward_inplace, both overloads
     same(run(u, [](T* A, int* p, T*, T*, int& ok,
                    int& oot) { ok = S::template factorize<false, false>(A, WA, p, WP, oot); }),
          run(u, [](T* A, int* p, T*, T*, int& ok, int& oot) {
-             ok = S::template factorize<false, false, true, false, true, WA, WP>(A, 1, p, 1, oot);
+             ok = S::template factorize<false, false, true, WA, WP>(A, 1, p, 1, oot);
          }));
     same(run(u, [](T* A, int* p, T*, T*, int& ok,
                    int&) { ok = S::template factorize<false, false>(A, WA, p, WP); }),
@@ -143,12 +143,21 @@ void strides_case(const std::uint64_t seed) {
          }));
     same(run(u,
              [](T* A, int* p, T*, T* x, int& ok, int& oot) {
-                 ok = S::template factorize<false, false, true, true, false>(A, WA, p, WP, oot, x,
-                                                                             WY);
+                 ok = S::template factorize_forward_inplace<false, false, false>(A, WA, p, WP, x,
+                                                                                 WY, oot);
              }),
          run(u, [](T* A, int* p, T*, T* x, int& ok, int& oot) {
-             ok = S::template factorize<false, false, true, true, false, WA, WP, WY>(A, 1, p, 1,
-                                                                                     oot, x, 1);
+             ok = S::template factorize_forward_inplace<false, false, false, true, WA, WP, WY>(
+                 A, 1, p, 1, x, 1, oot);
+         }));
+    same(run(u,
+             [](T* A, int* p, T*, T* x, int& ok, int&) {
+                 ok = S::template factorize_forward_inplace<false, false, false>(A, WA, p, WP, x,
+                                                                                 WY);
+             }),
+         run(u, [](T* A, int* p, T*, T* x, int& ok, int&) {
+             ok = S::template factorize_forward_inplace<false, false, false, WA, WP, WY>(A, 1, p, 1,
+                                                                                         x, 1);
          }));
 
     // solve, solve_inplace and their multi right-hand-side forms

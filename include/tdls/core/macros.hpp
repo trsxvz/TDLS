@@ -89,8 +89,9 @@
 /// `inline_functions = CodegenPolicy::Forced` (see
 /// solvers/foreach_inlining_policy.inc). Under every value of that knob, it
 /// also marks the few helpers whose body was factored out of a solver
-/// routine: inlined, they leave its generated code as it was, while a call
-/// the CPU inliner may decline costs time (see
+/// routine, and the entry points that only forward to an internal engine:
+/// inlined, they leave its generated code as it was, while a call the CPU
+/// inliner may decline costs time (see
 /// TiledLUppSolverStatic::permute_cycles).
 
 #ifndef TDLS_FORCE_INLINE
@@ -164,7 +165,7 @@
 /// function of its own, which keeps the loop bounds deduced from the test,
 /// then fold the copies of two instantiations into the one of the first:
 /// the other then runs with the bounds of the first (GCC bug 115277). Seen
-/// on TiledLUppSolverDynamic, whose entry points test the dimension
+/// on TiledLUppSolverDynamic, whose functions test the dimension
 /// against the tile size, with every release tried from GCC 10.5 to 13.3
 /// and with GCC 14.1. The attribute costs nothing at run time.
 ///

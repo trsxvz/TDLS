@@ -138,7 +138,8 @@ namespace tdls {
 /// b, addressed exactly as TDLS_LUPP_DYN_XW (b and x share both strides).
 #define TDLS_LUPP_DYN_BW(w, i) b[TDLS_STRIDED(i, rhs_stride) + TDLS_STRIDED_WIDE(w, xcol_stride)]
 /// \def TDLS_LUPP_DYN_Y
-/// \brief Strided entry i of the fused right-hand side of solve_inplace.
+/// \brief Strided entry i of the right-hand side fused into the
+/// factorization.
 #define TDLS_LUPP_DYN_Y(i) y[TDLS_STRIDED(i, rhs_stride)]
 
 
@@ -186,6 +187,8 @@ namespace tdls {
 ///   - substitute_inplace:    idem with b == x (cycle-decomposition permute)
 ///   - solve:                 factorize + substitute
 ///   - solve_inplace:         factorize with the forward pass folded in
+///   - factorize_forward_inplace: the first half of solve_inplace, its
+///     second half being backward_inplace_multirhs with nrhs = 1
 ///
 /// These are the row-major formulas. Under the column-major layout every
 /// substitution computes x := P^T L^-T U^-T b instead (see the layout
@@ -205,7 +208,8 @@ namespace tdls {
 ///
 /// The factored diagonal holds the RECIPROCALS of the U pivots, exactly as
 /// in TiledLUppSolverStatic: a factorization produced here must be consumed by the
-/// substitution routines of this family.
+/// substitution routines of this family, under a configuration of the same
+/// format (see same_factor_format).
 ///
 /// \tparam T      scalar type (float, double or long double)
 /// \tparam Config compile-time knobs, passed as a constexpr value: tile

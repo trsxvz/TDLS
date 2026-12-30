@@ -22,9 +22,10 @@
 /// logical one (solutions, count of out-of-tile searches, factors with
 /// their rows in the pivoted order, interchanges once composed), the
 /// runtime solver against the compile-time one, the device memory against
-/// the thread-local one. Tiles smaller than the matrix under both
-/// schedules, and a single tile, both layouts. Built with the GPU example
-/// toolchain; returns 77 without a device.
+/// the thread-local one, the two halves of the solve in place, the second
+/// under another tile size, against the whole solve. Tiles smaller than the
+/// matrix under both schedules, and a single tile, both layouts. Built with
+/// the GPU example toolchain; returns 77 without a device.
 
 #include <cmath>
 #include <cstdio>
@@ -82,11 +83,21 @@ TDLS_HOST_DEVICE double rhs(const int i, const int w) {
 
 /// \brief Number of results of a variant: the factors, the pivots, the four
 /// single columns, the three blocks of nrhs columns, two canonical
-/// columns, the count of out-of-tile searches and the mark of a complete
-/// run.
+/// columns, the column of the two halves, the count of out-of-tile
+/// searches and the mark of a complete run.
 /// \tparam n dimension
 template<int n>
-constexpr int results = n * n + n + 4 * n + 3 * nrhs * n + 2 * n + 2;
+constexpr int results = n * n + n + 4 * n + 3 * nrhs * n + 2 * n + n + 2;
+
+/// \brief First result of the fused solve_inplace.
+/// \tparam n dimension
+template<int n>
+constexpr int whole_solve = n * n + n + 3 * n;
+
+/// \brief First result of the two halves of the solve in place.
+/// \tparam n dimension
+template<int n>
+constexpr int two_halves = results<n> - 2 - n;
 
 /// \brief Loads the first columns of the right-hand sides into a block.
 /// \param[out] b    the block
@@ -230,6 +241,56 @@ TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
     out[results<n> - 1] = 1.0;
 }
 
+/// \brief The two halves of the solve in place of one variant, the second
+/// under another tile size, written to out from two_halves on. They run in
+/// a kernel of their own: that of solve_case is large already.
+/// \tparam R       row interchanges
+/// \tparam S       schedule
+/// \tparam L       layout of the matrix
+/// \tparam n       dimension
+/// \tparam tile    tile size of the first half
+/// \tparam runtime runtime solver (true) or compile-time solver
+/// \tparam remote  operands in work and iwork with a stride of 2 (true) or
+///                 in thread-local arrays
+/// \param[out] out   results<n> results
+/// \param[out] work  2 * n * n + 2 * n entries, used when remote
+/// \param[out] iwork 2 * n entries, used when remote
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
+         bool runtime, bool remote>
+TDLS_HOST_DEVICE void halves_case(double* out, [[maybe_unused]] double* work,
+                                  [[maybe_unused]] int* iwork) {
+    constexpr int other = tile == 2 ? 3 : 2;
+    constexpr bool own  = !remote;
+    constexpr int st    = remote ? 2 : 1;
+    [[maybe_unused]] double own_A[n * n], own_y[n];
+    [[maybe_unused]] int own_piv[n];
+    double *A = own_A, *y = own_y;
+    int* piv = own_piv;
+    if constexpr (remote) {
+        A   = work;
+        y   = work + st * n * n;
+        piv = iwork;
+    }
+    // This zero stays after a refusal: no entry of the solution is zero.
+    out[two_halves<n>] = 0.0;
+    for (int e = 0; e < n * n; ++e)
+        A[e * st] = entry(e, n);
+    load(y, n, 1, st);
+    if constexpr (runtime) {
+        using First  = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, tile>()>;
+        using Second = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, other>()>;
+        if (!First::factorize_forward_inplace(n, A, st, piv, st, y, st)) return;
+        Second::backward_inplace_multirhs(n, 1, A, st, piv, st, y, st, 0);
+    } else {
+        using First  = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, tile>()>;
+        using Second = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, other>()>;
+        if (!First::template factorize_forward_inplace<own, own, own>(A, st, piv, st, y, st))
+            return;
+        Second::template backward_inplace_multirhs<1, own, own, own>(A, st, piv, st, y, st, 0);
+    }
+    store(out + two_halves<n>, y, n, 1, st);
+}
+
 /// \brief One thread runs one variant on the device.
 /// \tparam R       row interchanges
 /// \tparam S       schedule
@@ -245,6 +306,23 @@ template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, 
          bool runtime, bool remote>
 __global__ void device_case(double* out, double* work, int* iwork) {
     solve_case<R, S, L, n, tile, runtime, remote>(out, work, iwork);
+}
+
+/// \brief One thread runs the two halves of one variant on the device.
+/// \tparam R       row interchanges
+/// \tparam S       schedule
+/// \tparam L       layout of the matrix
+/// \tparam n       dimension
+/// \tparam tile    tile size of the first half
+/// \tparam runtime runtime solver or compile-time solver
+/// \tparam remote  operands in device memory or in thread-local arrays
+/// \param[out] out   the results
+/// \param[out] work  device memory of the operands
+/// \param[out] iwork device memory of the pivots
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int n, int tile,
+         bool runtime, bool remote>
+__global__ void device_halves_case(double* out, double* work, int* iwork) {
+    halves_case<R, S, L, n, tile, runtime, remote>(out, work, iwork);
 }
 
 /// \brief The results of one variant, on the device and on the host.
@@ -277,6 +355,9 @@ void run_variant(Results<n>& r) {
     device_case<R, S, L, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
     GPU_CHECK(gpuGetLastError());
     GPU_CHECK(gpuDeviceSynchronize());
+    device_halves_case<R, S, L, n, tile, runtime, remote><<<1, 1>>>(d_out, d_work, d_iwork);
+    GPU_CHECK(gpuGetLastError());
+    GPU_CHECK(gpuDeviceSynchronize());
     GPU_CHECK(gpuMemcpy(r.device, d_out, sizeof r.device, gpuMemcpyDeviceToHost));
     GPU_CHECK(gpuFree(d_out));
     GPU_CHECK(gpuFree(d_work));
@@ -284,6 +365,7 @@ void run_variant(Results<n>& r) {
     double work[work_size];
     int iwork[iwork_size];
     solve_case<R, S, L, n, tile, runtime, remote>(r.host, work, iwork);
+    halves_case<R, S, L, n, tile, runtime, remote>(r.host, work, iwork);
 }
 
 /// \brief Number of entries of a that are off those of b by more than
@@ -381,6 +463,11 @@ int run_case() {
         // memory against the thread-local one
         if (v & 2) wrong += mismatches(r[v].device, r[v - 2].device, 0, results<n>);
         if (v & 1) wrong += mismatches(r[v].device, r[v - 1].device, 0, results<n>);
+        // the two halves of the solve in place against the whole solve
+        const double* const halves = r[v].device + two_halves<n>;
+        const double* const whole  = r[v].device + whole_solve<n>;
+        for (int i = 0; i < n; ++i)
+            if (!(std::fabs(halves[i] - whole[i]) <= 1e-12)) ++wrong;
     }
     for (int v = 4; v < 8; ++v) {
         int rows = 0;
@@ -410,7 +497,7 @@ int main() {
     constexpr auto RowMajor     = tdls::MatrixLayout::RowMajor;
     constexpr auto ColMajor     = tdls::MatrixLayout::ColMajor;
     // Two tiles of 3 and a row, three tiles of 2, two tiles of 4, then a
-    // single tile. The matrices stay small: every entry point sits in one
+    // single tile. The matrices stay small: the other entry points sit in one
     // kernel, and the compiler of ROCm 5.3 fails to allocate the registers
     // of that kernel from a matrix of 10.
     const int wrong =

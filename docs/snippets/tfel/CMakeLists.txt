@@ -8,6 +8,7 @@ foreach(snippet
         fixed_substitute_inplace
         fixed_solve
         fixed_solve_inplace
+        fixed_two_halves
         fixed_canonical
         fixed_config
         fixed_counting

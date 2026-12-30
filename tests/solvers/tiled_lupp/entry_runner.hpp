@@ -66,14 +66,15 @@ constexpr tdls::TiledLUppConfig<T> in_passes(tdls::TiledLUppConfig<T> config,
     return config;
 }
 
-/// \brief Entry points. The first five factor the matrix; the others run
+/// \brief Entry points. The first six factor the matrix; the others run
 /// after factorize, on its factors.
 enum class Entry {
     solve,
     solve_inplace,
     solve_multirhs,
     solve_inplace_multirhs,
-    factorize_fused, ///< factorize with the first stage of the substitution
+    factorize_forward_inplace,
+    two_halves, ///< factorize_forward_inplace then backward_inplace_multirhs
     substitute,
     substitute_inplace,
     substitute_multirhs,
@@ -88,7 +89,8 @@ inline constexpr Entry entries[] = {Entry::solve,
                                     Entry::solve_inplace,
                                     Entry::solve_multirhs,
                                     Entry::solve_inplace_multirhs,
-                                    Entry::factorize_fused,
+                                    Entry::factorize_forward_inplace,
+                                    Entry::two_halves,
                                     Entry::substitute,
                                     Entry::substitute_inplace,
                                     Entry::substitute_multirhs,
@@ -103,8 +105,9 @@ inline constexpr Entry entries[] = {Entry::solve,
 /// \return true for the entry points that solve in place
 constexpr bool in_place(const Entry entry) {
     return entry == Entry::solve_inplace || entry == Entry::solve_inplace_multirhs ||
-           entry == Entry::factorize_fused || entry == Entry::substitute_inplace ||
-           entry == Entry::substitute_inplace_multirhs || entry == Entry::two_stages;
+           entry == Entry::factorize_forward_inplace || entry == Entry::two_halves ||
+           entry == Entry::substitute_inplace || entry == Entry::substitute_inplace_multirhs ||
+           entry == Entry::two_stages;
 }
 
 /// \brief Columns that an entry point writes.
@@ -197,10 +200,11 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
             Solver::template solve_inplace_multirhs<W, internal_rhs, internal_piv, internal_matrix>(
                 A, sa, piv, sp, x, sr, sc, out.oot);
         break;
-    case Entry::factorize_fused:
+    case Entry::factorize_forward_inplace:
+    case Entry::two_halves:
         out.ok =
-            Solver::template factorize<internal_piv, internal_matrix, true, true, internal_rhs>(
-                A, sa, piv, sp, out.oot, x, sr);
+            Solver::template factorize_forward_inplace<internal_rhs, internal_piv, internal_matrix>(
+                A, sa, piv, sp, x, sr, out.oot);
         break;
     default:
         out.ok = Solver::template factorize<internal_piv, internal_matrix>(A, sa, piv, sp, out.oot);
@@ -208,6 +212,10 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
     }
     if (out.ok || despite_refusal) {
         switch (entry) {
+        case Entry::two_halves:
+            Solver::template backward_inplace_multirhs<1, internal_rhs, internal_piv,
+                                                       internal_matrix>(A, sa, piv, sp, x, sr, sc);
+            break;
         case Entry::substitute:
             Solver::template substitute<internal_rhs, internal_piv, internal_matrix>(A, sa, piv, sp,
                                                                                      b, x, sr);
@@ -289,8 +297,9 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
     case Entry::solve_inplace_multirhs:
         out.ok = Solver::solve_inplace_multirhs(N, W, A, 1, p, 1, x, 1, N, out.oot);
         break;
-    case Entry::factorize_fused:
-        out.ok = Solver::template factorize<true, true>(N, A, 1, p, 1, out.oot, x, 1);
+    case Entry::factorize_forward_inplace:
+    case Entry::two_halves:
+        out.ok = Solver::factorize_forward_inplace(N, A, 1, p, 1, x, 1, out.oot);
         break;
     default:
         out.ok = Solver::factorize(N, A, 1, p, 1, out.oot);
@@ -298,6 +307,9 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
     }
     if (out.ok) {
         switch (entry) {
+        case Entry::two_halves:
+            Solver::backward_inplace_multirhs(N, 1, A, 1, p, 1, x, 1, N);
+            break;
         case Entry::substitute:
             Solver::substitute(N, A, 1, p, 1, b, x, 1);
             break;
