@@ -23,8 +23,9 @@ int main() {
     tfel::math::tmatrix<4, 5, double> X;
     tfel::math::fsarray<4, int> piv;
 
-    // five columns in passes of two: the pass width is the template argument
-    const bool ok = tdls::solve<2>(A, piv, B, X);
+    // five columns in passes of two, then the remaining one
+    constexpr auto config = tdls::TiledLUppConfig<double>{.pass_width = 2};
+    const bool ok         = tdls::solve<config>(A, piv, B, X);
     // snippet end
 
     return ok ? snippets::check(X.data(), expected, 20) : 1;

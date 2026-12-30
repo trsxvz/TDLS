@@ -44,6 +44,7 @@
 
 #include <tdls/tdls.hpp>
 
+#include "entry_runner.hpp"
 #include "harness.hpp"
 
 namespace {
@@ -110,9 +111,14 @@ void physical_case(const int family, std::mt19937_64& g) {
     constexpr tdls::TiledLUppConfig<T> lc{.tile_size = N, .layout = L};
     constexpr tdls::TiledLUppConfig<T> pc{
         .tile_size = N, .row_interchange = tdls::RowInterchange::Physical, .layout = L};
-    using Log              = tdls::TiledLUppSolverStatic<T, N, lc>;
-    using Phy              = tdls::TiledLUppSolverStatic<T, N, pc>;
-    using Dyn              = tdls::TiledLUppSolverDynamic<T, pc>;
+    using Log = tdls::TiledLUppSolverStatic<T, N, lc>;
+    using Phy = tdls::TiledLUppSolverStatic<T, N, pc>;
+    using Dyn = tdls::TiledLUppSolverDynamic<T, pc>;
+
+    // The physical solvers, the substitutions in passes of 2 columns.
+    using PhyCut = tdls::TiledLUppSolverStatic<T, N, tdls_tests::in_passes(pc, 2)>;
+    using DynCut = tdls::TiledLUppSolverDynamic<T, tdls_tests::in_passes(pc, 2)>;
+
     const double tol       = std::is_same_v<T, float> ? 1e-5 : 1e-13;
     const std::vector<T> A = family_matrix<T>(N, family, g);
     std::uniform_real_distribution<double> u(-0.5, 0.5);
@@ -174,9 +180,9 @@ void physical_case(const int family, std::mt19937_64& g) {
     // Three right-hand sides in passes of 2; the two stages; canonical
     // columns.
     std::vector<T> Xp = B3, Xd = B3, Yp = B3;
-    Phy::template substitute_inplace_multirhs<3, true, true, true, 2>(Fp.data(), 1, pp, 1,
+    PhyCut::template substitute_inplace_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1,
                                                                       Xp.data(), 1, N);
-    Dyn::template substitute_inplace_multirhs<2>(N, 3, Fd.data(), 1, pd, 1, Xd.data(), 1, N);
+    DynCut::substitute_inplace_multirhs(N, 3, Fd.data(), 1, pd, 1, Xd.data(), 1, N);
     TDLS_CHECK_BITWISE(Xp.data(), Xd.data(), static_cast<std::size_t>(3 * N));
     Phy::template forward_inplace_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1, Yp.data(), 1,
                                                                 N);
@@ -207,9 +213,9 @@ void physical_case(const int family, std::mt19937_64& g) {
     Dyn::forward_inplace_multirhs(N, 3, Fd.data(), 1, pd, 1, Yd.data(), 1, N);
     Dyn::backward_inplace_multirhs(N, 3, Fd.data(), 1, pd, 1, Yd.data(), 1, N);
     TDLS_CHECK_BITWISE(Yd.data(), Xp.data(), static_cast<std::size_t>(3 * N));
-    Phy::template substitute_multirhs<3, true, true, true, 2>(Fp.data(), 1, pp, 1, B3.data(),
+    PhyCut::template substitute_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1, B3.data(),
                                                               Mp.data(), 1, N);
-    Dyn::template substitute_multirhs<2>(N, 3, Fd.data(), 1, pd, 1, B3.data(), Md.data(), 1, N);
+    DynCut::substitute_multirhs(N, 3, Fd.data(), 1, pd, 1, B3.data(), Md.data(), 1, N);
     TDLS_CHECK_BITWISE(Mp.data(), Xp.data(), static_cast<std::size_t>(3 * N));
     TDLS_CHECK_BITWISE(Md.data(), Xp.data(), static_cast<std::size_t>(3 * N));
 
@@ -220,13 +226,12 @@ void physical_case(const int family, std::mt19937_64& g) {
     TDLS_CHECK(
         (Phy::template solve<true, true, true>(F1.data(), 1, q1, 1, b.data(), s1.data(), 1)));
     TDLS_CHECK(Dyn::solve(N, F2.data(), 1, q2, 1, b.data(), s2.data(), 1));
-    TDLS_CHECK((Phy::template solve_multirhs<3, true, true, true, 2>(F3.data(), 1, q3, 1, B3.data(),
+    TDLS_CHECK((PhyCut::template solve_multirhs<3, true, true, true>(F3.data(), 1, q3, 1, B3.data(),
                                                                      S3.data(), 1, N)));
-    TDLS_CHECK(
-        Dyn::template solve_multirhs<2>(N, 3, F4.data(), 1, q4, 1, B3.data(), S4.data(), 1, N));
-    TDLS_CHECK((Phy::template solve_inplace_multirhs<3, true, true, true, 2>(F5.data(), 1, q5, 1,
+    TDLS_CHECK(DynCut::solve_multirhs(N, 3, F4.data(), 1, q4, 1, B3.data(), S4.data(), 1, N));
+    TDLS_CHECK((PhyCut::template solve_inplace_multirhs<3, true, true, true>(F5.data(), 1, q5, 1,
                                                                              S5.data(), 1, N)));
-    TDLS_CHECK(Dyn::template solve_inplace_multirhs<2>(N, 3, F6.data(), 1, q6, 1, S6.data(), 1, N));
+    TDLS_CHECK(DynCut::solve_inplace_multirhs(N, 3, F6.data(), 1, q6, 1, S6.data(), 1, N));
     TDLS_CHECK_BITWISE(s1.data(), xp.data(), static_cast<std::size_t>(N));
     TDLS_CHECK_BITWISE(s2.data(), xp.data(), static_cast<std::size_t>(N));
     for (const std::vector<T>* X : {&S3, &S4, &S5, &S6})
@@ -311,6 +316,12 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     using Log                             = tdls::TiledLUppSolverStatic<T, N, lc>;
     using Phy                             = tdls::TiledLUppSolverStatic<T, N, pc>;
     using Dyn                             = tdls::TiledLUppSolverDynamic<T, pc>;
+
+    // The same solvers, the substitutions in passes of 2 columns.
+    using LogCut = tdls::TiledLUppSolverStatic<T, N, tdls_tests::in_passes(lc, 2)>;
+    using PhyCut = tdls::TiledLUppSolverStatic<T, N, tdls_tests::in_passes(pc, 2)>;
+    using DynCut = tdls::TiledLUppSolverDynamic<T, tdls_tests::in_passes(pc, 2)>;
+
     constexpr std::size_t n1 = N, n2 = 2 * N, n3 = 3 * N, nn = N * N;
     const double tol       = std::is_same_v<T, float> ? 1e-4 : 1e-12;
     const std::vector<T> A = family_matrix<T>(N, family, g);
@@ -390,11 +401,11 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     // columns, in place and out of place.
     std::vector<T> Xl = B3, Xp = B3, Xd = B3, Yp = B3, Yd = B3, Ml(n3), Mp(n3), Md(n3);
     std::vector<T> Cl(n2), Cp(n2), Cd(n2);
-    Log::template substitute_inplace_multirhs<3, true, true, true, 2>(Fl.data(), 1, pl, 1,
+    LogCut::template substitute_inplace_multirhs<3, true, true, true>(Fl.data(), 1, pl, 1,
                                                                       Xl.data(), 1, N);
-    Phy::template substitute_inplace_multirhs<3, true, true, true, 2>(Fp.data(), 1, pp, 1,
+    PhyCut::template substitute_inplace_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1,
                                                                       Xp.data(), 1, N);
-    Dyn::template substitute_inplace_multirhs<2>(N, 3, Fd.data(), 1, pd, 1, Xd.data(), 1, N);
+    DynCut::substitute_inplace_multirhs(N, 3, Fd.data(), 1, pd, 1, Xd.data(), 1, N);
     TDLS_CHECK_BITWISE(Xp.data(), Xl.data(), n3);
     TDLS_CHECK_BITWISE(Xd.data(), Xl.data(), n3);
     for (int c = 0; c < 3; ++c)
@@ -407,11 +418,11 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     Dyn::backward_inplace_multirhs(N, 3, Fd.data(), 1, pd, 1, Yd.data(), 1, N);
     TDLS_CHECK_BITWISE(Yp.data(), Xl.data(), n3);
     TDLS_CHECK_BITWISE(Yd.data(), Xl.data(), n3);
-    Log::template substitute_multirhs<3, true, true, true, 2>(Fl.data(), 1, pl, 1, B3.data(),
+    LogCut::template substitute_multirhs<3, true, true, true>(Fl.data(), 1, pl, 1, B3.data(),
                                                               Ml.data(), 1, N);
-    Phy::template substitute_multirhs<3, true, true, true, 2>(Fp.data(), 1, pp, 1, B3.data(),
+    PhyCut::template substitute_multirhs<3, true, true, true>(Fp.data(), 1, pp, 1, B3.data(),
                                                               Mp.data(), 1, N);
-    Dyn::template substitute_multirhs<2>(N, 3, Fd.data(), 1, pd, 1, B3.data(), Md.data(), 1, N);
+    DynCut::substitute_multirhs(N, 3, Fd.data(), 1, pd, 1, B3.data(), Md.data(), 1, N);
     TDLS_CHECK_BITWISE(Mp.data(), Ml.data(), n3);
     TDLS_CHECK_BITWISE(Md.data(), Ml.data(), n3);
     Log::template substitute_canonical_multirhs<2, true, true, true>(Fl.data(), 1, pl, 1, 0,
@@ -427,9 +438,9 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     // two stages and the fused solve on caller-local ones.
     std::vector<T> Xr = B3, Mr(n3), Cr(n2), er(N), Yi = B3, Fi = A, yi = b;
     int qi[N];
-    Phy::template substitute_inplace_multirhs<3, false, false, false, 2>(Fp.data(), 1, pp, 1,
+    PhyCut::template substitute_inplace_multirhs<3, false, false, false>(Fp.data(), 1, pp, 1,
                                                                          Xr.data(), 1, N);
-    Phy::template substitute_multirhs<3, false, false, false, 2>(Fp.data(), 1, pp, 1, B3.data(),
+    PhyCut::template substitute_multirhs<3, false, false, false>(Fp.data(), 1, pp, 1, B3.data(),
                                                                  Mr.data(), 1, N);
     Phy::template substitute_canonical_multirhs<2, false, false, false>(Fp.data(), 1, pp, 1, 0,
                                                                         Cr.data(), 1, N);
@@ -455,13 +466,12 @@ void tiled_case(const int family, std::mt19937_64& g, Tally& tally) {
     TDLS_CHECK(
         (Phy::template solve<true, true, true>(F1.data(), 1, q1, 1, b.data(), s1.data(), 1)));
     TDLS_CHECK(Dyn::solve(N, F2.data(), 1, q2, 1, b.data(), s2.data(), 1));
-    TDLS_CHECK((Phy::template solve_multirhs<3, true, true, true, 2>(F3.data(), 1, q3, 1, B3.data(),
+    TDLS_CHECK((PhyCut::template solve_multirhs<3, true, true, true>(F3.data(), 1, q3, 1, B3.data(),
                                                                      S3.data(), 1, N)));
-    TDLS_CHECK(
-        Dyn::template solve_multirhs<2>(N, 3, F4.data(), 1, q4, 1, B3.data(), S4.data(), 1, N));
-    TDLS_CHECK((Phy::template solve_inplace_multirhs<3, true, true, true, 2>(F5.data(), 1, q5, 1,
+    TDLS_CHECK(DynCut::solve_multirhs(N, 3, F4.data(), 1, q4, 1, B3.data(), S4.data(), 1, N));
+    TDLS_CHECK((PhyCut::template solve_inplace_multirhs<3, true, true, true>(F5.data(), 1, q5, 1,
                                                                              S5.data(), 1, N)));
-    TDLS_CHECK(Dyn::template solve_inplace_multirhs<2>(N, 3, F6.data(), 1, q6, 1, S6.data(), 1, N));
+    TDLS_CHECK(DynCut::solve_inplace_multirhs(N, 3, F6.data(), 1, q6, 1, S6.data(), 1, N));
     TDLS_CHECK_BITWISE(s1.data(), xl.data(), n1);
     TDLS_CHECK_BITWISE(s2.data(), xl.data(), n1);
     for (const std::vector<T>* X : {&S3, &S4, &S5, &S6})

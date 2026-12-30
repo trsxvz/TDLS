@@ -16,7 +16,7 @@ int main() {
     const double expected[5 * 4] = {1, 2, 3, 4, 1, 1, 1, 1, 2, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0};
 
     // snippet begin
-    constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size = 2};
+    constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size = 2, .pass_width = 2};
     using Solver          = tdls::TiledLUppSolverStatic<double, 4, config>;
 
     int piv[4];
@@ -25,7 +25,7 @@ int main() {
 
     // five columns in passes of two, then the remaining one
     double X[5 * 4];
-    Solver::substitute_multirhs<5, true, true, true, 2>(A, 1, piv, 1, B, X, 1, 0);
+    Solver::substitute_multirhs<5, true, true, true>(A, 1, piv, 1, B, X, 1, 0);
     // snippet end
 
     return snippets::check(X, expected, 20);

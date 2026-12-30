@@ -113,8 +113,8 @@ $$
 
 ## Pass cutting
 
-A wide block cut into passes of two columns, through the template
-argument of the entry point.
+A wide block cut into passes of two columns by the `pass_width` of the
+configuration.
 
 $$
 A X = B, \quad

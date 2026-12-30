@@ -32,6 +32,7 @@ int main() {
     static_assert(Solver::oot_pivot_threshold == 1e-10);
     static_assert(Solver::relative_pivot_threshold == 0.1);
     static_assert(Solver::singular_floor == std::numeric_limits<double>::min());
+    static_assert(Solver::pass_width == 0);
 
     int piv[6];
 

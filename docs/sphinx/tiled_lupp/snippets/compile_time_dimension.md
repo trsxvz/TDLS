@@ -250,8 +250,9 @@ $$
 
 ## Pass cutting
 
-A wide block cut into passes of two columns: a working-set knob, with
-the last pass taking the remainder.
+A wide block cut into passes of two columns by the `pass_width` of the
+configuration: a working-set knob, with the last pass taking the
+remainder.
 
 $$
 A X = B, \quad

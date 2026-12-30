@@ -232,6 +232,18 @@ static_assert(tdls::storage_traits<MockRuntimeVector>::has_runtime_extents);
 // the default configuration, that of the adaptors without a configuration argument
 using RawSolver = tdls::TiledLUppSolverStatic<double, N, tdls::TiledLUppConfig<double>{}>;
 
+// the default configuration, the blocks of right-hand sides solved in passes
+constexpr tdls::TiledLUppConfig<double> in_passes_of_2{.pass_width = 2};
+constexpr tdls::TiledLUppConfig<double> in_passes_of_3{.pass_width = 3};
+
+// The results are the same under every width: the solvers that the adaptors
+// resolve show the value that they receive.
+using ContextInPasses =
+    tdls::detail::adaptor_context<MockMatrix,
+                                  tdls::detail::checked_config<MockMatrix, in_passes_of_2>()>;
+static_assert(ContextInPasses::solver::pass_width == 2);
+static_assert(ContextInPasses::dynamic_solver::pass_width == 2);
+
 /// \brief An explicit configuration value passed to the adaptors must
 /// resolve the same solver as the raw API configured with the same value,
 /// on both the fixed-size and the runtime paths. Under the physical row
@@ -428,7 +440,7 @@ TDLS_TEST_CASE("tiledlupp/adaptors/matrix-rhs-routes-to-the-multirhs-entry-point
     // against one factorization, through the _multirhs raw entry points in
     // external addressing (row stride M, column stride 1 for the
     // row-major mocks). Every call must reproduce the raw block API
-    // bitwise, whatever the W cutting.
+    // bitwise, whatever the pass width.
     tdls_tests::UniformGenerator gen(210600, 0.5);
     MockMatrix A;
     MockRhsMatrix B, X;
@@ -447,10 +459,10 @@ TDLS_TEST_CASE("tiledlupp/adaptors/matrix-rhs-routes-to-the-multirhs-entry-point
     TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
     TDLS_CHECK_BITWISE(X.v, X_raw, static_cast<std::size_t>(N) * M);
 
-    // W cutting: passes of 2 columns plus a remainder of 1 must land on
-    // the same solutions bitwise (per-column arithmetic is identical).
-    MockRhsMatrix Xw;
-    tdls::substitute<2>(A, piv, B, Xw);
+    // Passes of 2 columns plus a remainder of 1 must land on the same
+    // solutions bitwise (per-column arithmetic is identical).
+    MockRhsMatrix Xw{};
+    tdls::substitute<in_passes_of_2>(A, piv, B, Xw);
     TDLS_CHECK_BITWISE(Xw.v, X_raw, static_cast<std::size_t>(N) * M);
 
     // In-place block on the factored matrix.
@@ -462,16 +474,17 @@ TDLS_TEST_CASE("tiledlupp/adaptors/matrix-rhs-routes-to-the-multirhs-entry-point
     RawSolver::substitute_inplace_multirhs<M, false, true, true>(A_raw, 1, piv_raw, 1, Y_raw, M, 1);
     TDLS_CHECK_BITWISE(Y.v, Y_raw, static_cast<std::size_t>(N) * M);
 
-    // One-call in-place solve on a fresh system, with a W cutting.
+    // One-call in-place solve on a fresh system, in passes of 3.
     MockMatrix A2;
     double A2_raw[N * N];
     for (int e = 0; e < N * N; ++e)
         A2.v[e] = A2_raw[e] = A.v[e] * 0.5 + 0.25;
     for (int e = 0; e < N * M; ++e)
         Y.v[e] = Y_raw[e] = B.v[e];
-    TDLS_CHECK((tdls::solve_inplace<3>(A2, piv, Y)));
-    TDLS_CHECK((RawSolver::solve_inplace_multirhs<M, false, true, true, 3>(A2_raw, 1, piv_raw, 1,
-                                                                           Y_raw, M, 1)));
+    using RawInPasses = tdls::TiledLUppSolverStatic<double, N, in_passes_of_3>;
+    TDLS_CHECK((tdls::solve_inplace<in_passes_of_3>(A2, piv, Y)));
+    TDLS_CHECK((RawInPasses::solve_inplace_multirhs<M, false, true, true>(A2_raw, 1, piv_raw, 1,
+                                                                          Y_raw, M, 1)));
     TDLS_CHECK_BITWISE(Y.v, Y_raw, static_cast<std::size_t>(N) * M);
 
     // Canonical block on the factored matrix: M consecutive canonical
@@ -484,8 +497,8 @@ TDLS_TEST_CASE("tiledlupp/adaptors/matrix-rhs-routes-to-the-multirhs-entry-point
     TDLS_CHECK_BITWISE(Xc.v, Xc_raw, static_cast<std::size_t>(N) * M);
 
     // A pass cutting on the canonical block lands on the same values.
-    MockRhsMatrix Xcc;
-    tdls::substitute_canonical<2>(A, piv, 3, Xcc);
+    MockRhsMatrix Xcc{};
+    tdls::substitute_canonical<in_passes_of_2>(A, piv, 3, Xcc);
     TDLS_CHECK_BITWISE(Xcc.v, Xc_raw, static_cast<std::size_t>(N) * M);
 }
 
@@ -513,9 +526,9 @@ TDLS_TEST_CASE("tiledlupp/adaptors/runtime-matrix-rhs-routes-to-the-dynamic-mult
     TDLS_CHECK_BITWISE(piv.data(), piv_raw.data(), static_cast<std::size_t>(n));
     TDLS_CHECK_BITWISE(X.v.data(), X_raw.data(), static_cast<std::size_t>(n) * m);
 
-    // W cutting on the runtime path.
+    // Passes of 2 columns on the runtime path.
     MockRuntimeMatrix Xw(n, m);
-    tdls::substitute<2>(A, piv_p, B, Xw);
+    tdls::substitute<in_passes_of_2>(A, piv_p, B, Xw);
     TDLS_CHECK_BITWISE(Xw.v.data(), X_raw.data(), static_cast<std::size_t>(n) * m);
 
     // In-place block on the factored matrix.
@@ -547,8 +560,45 @@ TDLS_TEST_CASE("tiledlupp/adaptors/runtime-matrix-rhs-routes-to-the-dynamic-mult
     // A pass cutting on the runtime canonical block lands on the same
     // values.
     MockRuntimeMatrix Xcc(n, m);
-    tdls::substitute_canonical<2>(A, piv_p, 4, Xcc);
+    tdls::substitute_canonical<in_passes_of_2>(A, piv_p, 4, Xcc);
     TDLS_CHECK_BITWISE(Xcc.v.data(), Xc_raw.data(), static_cast<std::size_t>(n) * m);
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/vector-rhs-ignores-the-pass-width") {
+    // On a vector, every entry point must leave the bits of the default
+    // configuration under a pass width.
+    tdls_tests::UniformGenerator gen(211100, 0.5);
+    MockMatrix A, A_ref;
+    MockVector b, x, x_ref;
+    int piv[N], piv_ref[N];
+    for (int e = 0; e < N * N; ++e)
+        A.v[e] = A_ref.v[e] = gen.next();
+    for (int i = 0; i < N; ++i)
+        b.v[i] = gen.next();
+
+    TDLS_CHECK((tdls::solve<in_passes_of_2>(A, piv, b, x)));
+    TDLS_CHECK(tdls::solve(A_ref, piv_ref, b, x_ref));
+    TDLS_CHECK_BITWISE(A.v, A_ref.v, static_cast<std::size_t>(N) * N);
+    TDLS_CHECK_BITWISE(piv, piv_ref, static_cast<std::size_t>(N));
+    TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
+
+    x = b;
+    tdls::substitute<in_passes_of_2>(A, piv, b, x);
+    TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
+    x = b;
+    tdls::substitute_inplace<in_passes_of_2>(A, piv, x);
+    TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
+
+    tdls::substitute_canonical<in_passes_of_2>(A, piv, 3, x);
+    tdls::substitute_canonical(A_ref, piv_ref, 3, x_ref);
+    TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
+
+    for (int e = 0; e < N * N; ++e)
+        A.v[e] = A_ref.v[e] = gen.next();
+    x = x_ref = b;
+    TDLS_CHECK((tdls::solve_inplace<in_passes_of_2>(A, piv, x)));
+    TDLS_CHECK(tdls::solve_inplace(A_ref, piv_ref, x_ref));
+    TDLS_CHECK_BITWISE(x.v, x_ref.v, static_cast<std::size_t>(N));
 }
 
 TDLS_TEST_CASE("tiledlupp/adaptors/substitution-entry-points-reproduce-raw") {
@@ -681,6 +731,84 @@ TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/physical
         .tile_size = 4, .row_interchange = tdls::RowInterchange::Physical}>(210900);
     explicit_config_case<tdls::TiledLUppConfig<double>{
         .tile_size = 12, .row_interchange = tdls::RowInterchange::Physical}>(211000);
+}
+
+TDLS_TEST_CASE("tiledlupp/adaptors/explicit-config-value-reproduces-raw/every-entry-point") {
+    // A block of right-hand sides through every entry point, against the raw
+    // solver of the same configuration. The diagonal is zero, so that rows
+    // are exchanged: the factors and the pivots are then not those of the
+    // default configuration.
+    constexpr tdls::TiledLUppConfig<double> config{
+        .row_interchange = tdls::RowInterchange::Physical, .pass_width = 2};
+    using RawTuned = tdls::TiledLUppSolverStatic<double, N, config>;
+    tdls_tests::UniformGenerator gen(211200, 0.5);
+    MockMatrix A0;
+    MockRhsMatrix B;
+    double A_raw[N * N], X_raw[N * M];
+    int piv_raw[N], oot_raw = 0;
+    for (int e = 0; e < N * N; ++e)
+        A0.v[e] = A_raw[e] = e % (N + 1) == 0 ? 0.0 : gen.next();
+    for (int e = 0; e < N * M; ++e)
+        B.v[e] = gen.next();
+    TDLS_CHECK((RawTuned::solve_multirhs<M, false, true, true>(A_raw, 1, piv_raw, 1, B.v, X_raw, M,
+                                                               1, oot_raw)));
+    int exchanged = 0;
+    for (int j = 0; j < N; ++j)
+        exchanged += piv_raw[j] != j;
+    TDLS_CHECK(exchanged > 0);
+
+    MockMatrix A;
+    MockRhsMatrix X;
+    int piv[N], oot = 0;
+    const auto check_factors = [&] {
+        TDLS_CHECK_BITWISE(A.v, A_raw, static_cast<std::size_t>(N) * N);
+        TDLS_CHECK_BITWISE(piv, piv_raw, static_cast<std::size_t>(N));
+    };
+    const auto check_solutions = [&] {
+        TDLS_CHECK_BITWISE(X.v, X_raw, static_cast<std::size_t>(N) * M);
+    };
+
+    // The solves, without the count of out-of-tile searches then with it.
+    A = A0;
+    X = B;
+    TDLS_CHECK((tdls::solve<config>(A, piv, B, X)));
+    check_factors();
+    check_solutions();
+    A = A0;
+    X = B;
+    TDLS_CHECK((tdls::solve<config>(A, piv, B, X, oot)));
+    check_factors();
+    check_solutions();
+    TDLS_CHECK(oot == oot_raw);
+    A = A0;
+    X = B;
+    TDLS_CHECK((tdls::solve_inplace<config>(A, piv, X)));
+    check_factors();
+    check_solutions();
+    A = A0;
+    X = B;
+    TDLS_CHECK((tdls::solve_inplace<config>(A, piv, X, oot)));
+    check_factors();
+    check_solutions();
+
+    // The factorizations, then the substitutions on the factors.
+    A = A0;
+    TDLS_CHECK((tdls::factorize<config>(A, piv, oot)));
+    check_factors();
+    A = A0;
+    TDLS_CHECK((tdls::factorize<config>(A, piv)));
+    check_factors();
+    X = B;
+    tdls::substitute<config>(A, piv, B, X);
+    check_solutions();
+    X = B;
+    tdls::substitute_inplace<config>(A, piv, X);
+    check_solutions();
+    X = B;
+    tdls::substitute_canonical<config>(A, piv, 3, X);
+    RawTuned::substitute_canonical_multirhs<M, false, true, true>(A_raw, 1, piv_raw, 1, 3, X_raw, M,
+                                                                  1);
+    check_solutions();
 }
 
 TDLS_TEST_MAIN

@@ -58,6 +58,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// unrolled index where the index is known at run time only, and by
     /// that index otherwise (see TiledLUppConfig::runtime_indices).
     static constexpr bool tested = Config.runtime_indices == CodegenPolicy::Tested;
+    /// \brief Columns solved together in one pass of a substitution, 0 for
+    /// all of them (see TiledLUppConfig::pass_width).
+    static constexpr int pass_width = Config.pass_width;
+    /// \brief Columns of one pass of a substitution of nrhs columns.
+    /// \tparam nrhs number of columns
+    template<int nrhs>
+    static constexpr int pass_width_for =
+        (pass_width == 0 || pass_width >= nrhs) ? nrhs : pass_width;
 
     static_assert(N >= 1, "TiledLUppSolverStatic: N must be >= 1");
     static_assert(detail::is_transformation_policy(Config.unroll_loops),
@@ -82,6 +90,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                   "TiledLUppSolverStatic: singular_floor must not exceed oot_pivot_threshold (the "
                   "floor applies to the out-of-tile recovery path)");
     static_assert(tile_size >= 1, "TiledLUppSolverStatic: tile size must be >= 1");
+    static_assert(pass_width >= 0, "TiledLUppSolverStatic: pass_width must not be negative");
 
     static constexpr int full_tiles = N / tile_size; ///< full tiles per dimension
     /// \brief Extent of the last, partial tile: 0 when N is a multiple of tile_size.
@@ -1663,11 +1672,10 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Substitution of nrhs columns on a single tile, in passes of
-    /// pass_width columns (one_tile_pass). The loop over the passes is
+    /// Config.pass_width columns (one_tile_pass). The loop over the passes is
     /// unrolled as the others: each pass then starts at a column known at
     /// compile time.
     /// \tparam nrhs         number of columns
-    /// \tparam pass_width   columns per pass (0: one pass)
     /// \tparam stages       1 the first stage, 2 the second, 3 both
     /// \tparam source       what the columns hold on entry (one_tile_pass)
     /// \tparam internal_rhs residency of b and x
@@ -1679,15 +1687,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of b and x (external mode)
     /// \param[in]     xcol_stride element stride between columns of b and x
     /// \param[in]     col0        canonical index of column 0 (source 2)
-    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs>
+    template<int nrhs, int stages, int source, bool internal_rhs>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     one_tile_multirhs(const T* TDLS_RESTRICT A, const int* TDLS_RESTRICT interchange,
                       const int* TDLS_RESTRICT rows, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
                       const int rhs_stride, const std::size_t xcol_stride,
                       const int col0) noexcept {
         static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-        constexpr int cpp    = (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+        constexpr int cpp    = pass_width_for<nrhs>;
         constexpr int passes = nrhs / cpp;
         constexpr int tail   = nrhs % cpp;
         TDLS_LUPP_FOR(p, 0, passes,
@@ -1881,7 +1888,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// permutation is built right after the elimination: columns in memory
     /// go through it (one_tile_pass).
     /// \tparam nrhs            number of columns of x
-    /// \tparam pass_width      columns per substitution pass (0: one pass)
     /// \tparam stages          substitution: 0 none, 1 its first stage, 3
     ///         both stages
     /// \tparam source          what the columns hold on entry: 0 the
@@ -1900,7 +1906,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of b and x (external mode)
     /// \param[in]     xcol_stride element stride between columns of b and x
     /// \return false on a singular matrix; x then keeps its values
-    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs, bool internal_piv,
+    template<int nrhs, int stages, int source, bool internal_rhs, bool internal_piv,
              bool internal_matrix>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     one_tile_solve(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
@@ -1921,8 +1927,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         if constexpr (!physical) one_tile_rows(interchange, row);
         if constexpr (stages != 0) {
             if (ok)
-                one_tile_multirhs<nrhs, pass_width, stages, source, internal_rhs>(
-                    tile, interchange, row, b, x, rhs_stride, xcol_stride, 0);
+                one_tile_multirhs<nrhs, stages, source, internal_rhs>(tile, interchange, row, b, x,
+                                                                      rhs_stride, xcol_stride, 0);
         }
         one_tile_store<internal_piv, internal_matrix>(tile, interchange, row, A, A_stride, piv,
                                                       piv_stride);
@@ -1934,7 +1940,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// are loaded as the kernel reads them (one_tile_load), then the
     /// columns are substituted pass by pass (one_tile_multirhs).
     /// \tparam nrhs            number of columns
-    /// \tparam pass_width      columns per pass (0: one pass)
     /// \tparam stages          1 the first stage, 2 the second, 3 both
     /// \tparam source          what the columns hold on entry (one_tile_pass)
     /// \tparam internal_rhs    residency of b and x
@@ -1949,7 +1954,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of b and x (external mode)
     /// \param[in]     xcol_stride element stride between columns of b and x
     /// \param[in]     col0        canonical index of column 0 (source 2)
-    template<int nrhs, int pass_width, int stages, int source, bool internal_rhs, bool internal_piv,
+    template<int nrhs, int stages, int source, bool internal_rhs, bool internal_piv,
              bool internal_matrix>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     one_tile_substitute(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
@@ -1966,8 +1971,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             A, A_stride, piv, piv_stride, tile_copy, interchange_copy, row);
         const T* const tile          = physical && internal_matrix ? A : tile_copy;
         const int* const interchange = physical && internal_piv ? piv : interchange_copy;
-        one_tile_multirhs<nrhs, pass_width, stages, source, internal_rhs>(
-            tile, interchange, row, b, x, rhs_stride, xcol_stride, col0);
+        one_tile_multirhs<nrhs, stages, source, internal_rhs>(tile, interchange, row, b, x,
+                                                              rhs_stride, xcol_stride, col0);
     }
 
     /* =====================================================================
@@ -2026,9 +2031,9 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         } else {
             if constexpr (one_tile) {
                 int weak      = 0;
-                const bool ok = one_tile_solve<1, 0, fuse_rhs ? 1 : 0, 0, internal_rhs,
-                                               internal_piv, internal_matrix>(
-                    A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, 0);
+                const bool ok = one_tile_solve<1, fuse_rhs ? 1 : 0, 0, internal_rhs, internal_piv,
+                                               internal_matrix>(A, A_stride, piv, piv_stride, weak,
+                                                                nullptr, y, rhs_stride, 0);
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
             }
@@ -3049,7 +3054,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<1, 0, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                one_tile_substitute<1, 3, 1, internal_rhs, internal_piv, internal_matrix>(
                     A, A_stride, piv, piv_stride, b, x, rhs_stride, 0, 0);
                 return;
             }
@@ -3170,7 +3175,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<1, 0, 3, 2, internal_rhs, internal_piv, internal_matrix>(
+                one_tile_substitute<1, 3, 2, internal_rhs, internal_piv, internal_matrix>(
                     A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, 0, col);
                 return;
             }
@@ -3274,7 +3279,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// tangent operator needs.
     ///
     /// Column w lives at x + w*N (internal) or x + w*xcol_stride
-    /// (remote). The columns are solved in passes of pass_width
+    /// (remote). The columns are solved in passes of Config.pass_width
     /// columns; within a pass, every L/U tile is loaded once for all the
     /// columns of the pass. Per-column arithmetic is identical whatever
     /// the cutting, and identical to nrhs separate substitute_canonical
@@ -3285,9 +3290,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -3304,8 +3306,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]  xcol_stride element stride between columns of x
     ///             (external mode)
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_canonical_multirhs(const T* TDLS_RESTRICT A, const int A_stride,
                                   const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -3313,22 +3315,18 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                                   const std::size_t xcol_stride) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return substitute_canonical_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                                 pass_width>(
+            return substitute_canonical_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), col0, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<nrhs, pass_width, 3, 2, internal_rhs, internal_piv,
-                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
-                                                     rhs_stride, xcol_stride, col0);
+                one_tile_substitute<nrhs, 3, 2, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, xcol_stride, col0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-            static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-            constexpr int columns_per_pass =
-                (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+            constexpr int columns_per_pass = pass_width_for<nrhs>;
             for (int c0 = 0; c0 + columns_per_pass <= nrhs; c0 += columns_per_pass) {
                 const std::size_t off =
                     internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -3486,7 +3484,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///
     /// Column w lives at b/x + w*N (internal) or b/x + w*xcol_stride
     /// (remote); b and x share both strides, as they share rhs_stride in
-    /// substitute. The columns are solved in passes of pass_width
+    /// substitute. The columns are solved in passes of Config.pass_width
     /// columns; within a pass, every L/U tile is loaded once for all the
     /// columns of the pass. Per-column arithmetic is identical whatever
     /// the cutting, and identical to nrhs separate substitute calls:
@@ -3497,9 +3495,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of b and x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -3517,30 +3512,26 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]  xcol_stride element stride between columns of b and x
     ///             (external mode)
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_multirhs(const T* TDLS_RESTRICT A, const int A_stride, const int* TDLS_RESTRICT piv,
                         const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
                         const int rhs_stride, const std::size_t xcol_stride) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return substitute_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                       pass_width>(
+            return substitute_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<nrhs, pass_width, 3, 1, internal_rhs, internal_piv,
-                                    internal_matrix>(A, A_stride, piv, piv_stride, b, x, rhs_stride,
-                                                     xcol_stride, 0);
+                one_tile_substitute<nrhs, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, b, x, rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-            static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-            constexpr int columns_per_pass =
-                (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+            constexpr int columns_per_pass = pass_width_for<nrhs>;
             for (int c0 = 0; c0 + columns_per_pass <= nrhs; c0 += columns_per_pass) {
                 const std::size_t off =
                     internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -3598,7 +3589,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                 detail::stride_or<rhs_static_stride>(rhs_stride));
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<1, 0, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                one_tile_substitute<1, 3, 0, internal_rhs, internal_piv, internal_matrix>(
                     A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, 0, 0);
                 return;
             }
@@ -3951,7 +3942,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///
     /// The permutation is applied by the same cycle decomposition as
     /// substitute_inplace. The columns are solved in passes of
-    /// pass_width columns; within a pass, every L/U tile is loaded once
+    /// Config.pass_width columns; within a pass, every L/U tile is loaded once
     /// for all the columns of the pass. Per-column values are identical
     /// whatever the cutting, and match nrhs separate substitute_inplace
     /// calls bitwise when the compiler contracts multiply-adds alike in
@@ -3961,9 +3952,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -3980,8 +3968,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     xcol_stride element stride between columns of x
     ///                (external mode)
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_inplace_multirhs(const T* TDLS_RESTRICT A, const int A_stride,
                                 const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -3989,22 +3977,18 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                                 const std::size_t xcol_stride) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return substitute_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                               pass_width>(
+            return substitute_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<nrhs, pass_width, 3, 0, internal_rhs, internal_piv,
-                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
-                                                     rhs_stride, xcol_stride, 0);
+                one_tile_substitute<nrhs, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-            static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-            constexpr int columns_per_pass =
-                (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+            constexpr int columns_per_pass = pass_width_for<nrhs>;
             for (int c0 = 0; c0 + columns_per_pass <= nrhs; c0 += columns_per_pass) {
                 const std::size_t off =
                     internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -4024,7 +4008,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief First of the two stages of substitute_inplace_multirhs, in
-    /// passes of pass_width columns: x := L^-1 P x under the row-major
+    /// passes of Config.pass_width columns: x := L^-1 P x under the row-major
     /// layout, x := U^-T x under the column-major one. The caller may read
     /// or update the intermediate columns, then backward_inplace_multirhs
     /// completes the solve; the two stages in a row match
@@ -4033,7 +4017,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns per pass, as in substitute_inplace_multirhs
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -4050,30 +4033,26 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     xcol_stride element stride between columns of x
     ///                (external mode)
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     forward_inplace_multirhs(const T* TDLS_RESTRICT A, const int A_stride,
                              const int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT x,
                              const int rhs_stride, const std::size_t xcol_stride) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return forward_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                            pass_width>(
+            return forward_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<nrhs, pass_width, 1, 0, internal_rhs, internal_piv,
-                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
-                                                     rhs_stride, xcol_stride, 0);
+                one_tile_substitute<nrhs, 1, 0, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-            static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-            constexpr int columns_per_pass =
-                (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+            constexpr int columns_per_pass = pass_width_for<nrhs>;
             for (int c0 = 0; c0 + columns_per_pass <= nrhs; c0 += columns_per_pass) {
                 const std::size_t off =
                     internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -4093,13 +4072,12 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Second of the two stages of substitute_inplace_multirhs, in
-    /// passes of pass_width columns: x := U^-1 x under the row-major
+    /// passes of Config.pass_width columns: x := U^-1 x under the row-major
     /// layout, x := P^T L^-T x under the column-major one.
     /// \tparam nrhs            total number of right-hand-side columns
     /// \tparam internal_rhs    residency of x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns per pass, as in substitute_inplace_multirhs
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -4116,8 +4094,8 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     xcol_stride element stride between columns of x
     ///                (external mode)
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     backward_inplace_multirhs(const T* TDLS_RESTRICT A, const int A_stride,
                               const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -4125,22 +4103,18 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                               const std::size_t xcol_stride) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return backward_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                             pass_width>(
+            return backward_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride);
         } else {
             if constexpr (one_tile) {
-                one_tile_substitute<nrhs, pass_width, 2, 0, internal_rhs, internal_piv,
-                                    internal_matrix>(A, A_stride, piv, piv_stride, nullptr, x,
-                                                     rhs_stride, xcol_stride, 0);
+                one_tile_substitute<nrhs, 2, 0, internal_rhs, internal_piv, internal_matrix>(
+                    A, A_stride, piv, piv_stride, nullptr, x, rhs_stride, xcol_stride, 0);
                 return;
             }
             static_assert(nrhs >= 1, "tdls: nrhs must be at least 1");
-            static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
-            constexpr int columns_per_pass =
-                (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+            constexpr int columns_per_pass = pass_width_for<nrhs>;
             for (int c0 = 0; c0 + columns_per_pass <= nrhs; c0 += columns_per_pass) {
                 const std::size_t off =
                     internal_rhs ? unsigned(c0) * unsigned(N) : TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -4203,7 +4177,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             if constexpr (one_tile) {
                 int weak = 0;
                 const bool ok =
-                    one_tile_solve<1, 0, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                    one_tile_solve<1, 3, 1, internal_rhs, internal_piv, internal_matrix>(
                         A, A_stride, piv, piv_stride, weak, b, x, rhs_stride, 0);
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
@@ -4254,9 +4228,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of b and x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam oot_diagnostics     compile the out-of-tile counter in or out
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
@@ -4281,7 +4252,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                pivot fell below oot_pivot_threshold
     /// \return false on a singular matrix.
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
+             bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
              int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_multirhs(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
@@ -4289,24 +4260,24 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
                    const int rhs_stride, const std::size_t xcol_stride, int& oot_count) noexcept {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
-            return solve_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, pass_width,
+            return solve_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
                                   oot_diagnostics>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), b, x,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride, oot_count);
         } else {
             if constexpr (one_tile) {
-                int weak      = 0;
-                const bool ok = one_tile_solve<nrhs, pass_width, 3, 1, internal_rhs, internal_piv,
-                                               internal_matrix>(A, A_stride, piv, piv_stride, weak,
-                                                                b, x, rhs_stride, xcol_stride);
+                int weak = 0;
+                const bool ok =
+                    one_tile_solve<nrhs, 3, 1, internal_rhs, internal_piv, internal_matrix>(
+                        A, A_stride, piv, piv_stride, weak, b, x, rhs_stride, xcol_stride);
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
             }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics>(A, A_stride, piv,
                                                                            piv_stride, oot_count))
                 return false;
-            substitute_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, pass_width>(
+            substitute_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
                 A, A_stride, piv, piv_stride, b, x, rhs_stride, xcol_stride);
             return true;
         }
@@ -4318,9 +4289,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of b and x
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -4341,14 +4309,14 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                x (external mode)
     /// \return false on a singular matrix.
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_multirhs(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                    const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
                    const int rhs_stride, const std::size_t xcol_stride) noexcept {
         int unused = 0;
-        return solve_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, pass_width, false,
+        return solve_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, false,
                               A_static_stride, piv_static_stride, rhs_static_stride>(
             A, A_stride, piv, piv_stride, b, x, rhs_stride, xcol_stride, unused);
     }
@@ -4407,7 +4375,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
             if constexpr (one_tile) {
                 int weak = 0;
                 const bool ok =
-                    one_tile_solve<1, 0, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                    one_tile_solve<1, 3, 0, internal_rhs, internal_piv, internal_matrix>(
                         A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, 0);
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
@@ -4473,9 +4441,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of y
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam oot_diagnostics     compile the out-of-tile counter in or out
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
@@ -4498,7 +4463,7 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                pivot fell below oot_pivot_threshold
     /// \return false on a singular matrix (y left untouched).
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
+             bool oot_diagnostics = true, int A_static_stride = dynamic_stride,
              int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace_multirhs(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
@@ -4507,25 +4472,24 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
         if constexpr (detail::any_static_stride<A_static_stride, piv_static_stride,
                                                 rhs_static_stride>) {
             return solve_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                          pass_width, oot_diagnostics>(
+                                          oot_diagnostics>(
                 A, detail::stride_or<A_static_stride>(A_stride), piv,
                 detail::stride_or<piv_static_stride>(piv_stride), y,
                 detail::stride_or<rhs_static_stride>(rhs_stride), xcol_stride, oot_count);
         } else {
             if constexpr (one_tile) {
-                int weak      = 0;
-                const bool ok = one_tile_solve<nrhs, pass_width, 3, 0, internal_rhs, internal_piv,
-                                               internal_matrix>(
-                    A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, xcol_stride);
+                int weak = 0;
+                const bool ok =
+                    one_tile_solve<nrhs, 3, 0, internal_rhs, internal_piv, internal_matrix>(
+                        A, A_stride, piv, piv_stride, weak, nullptr, y, rhs_stride, xcol_stride);
                 if constexpr (oot_diagnostics) oot_count = weak;
                 return ok;
             }
             if (!factorize<internal_piv, internal_matrix, oot_diagnostics>(A, A_stride, piv,
                                                                            piv_stride, oot_count))
                 return false;
-            substitute_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix,
-                                        pass_width>(A, A_stride, piv, piv_stride, y, rhs_stride,
-                                                    xcol_stride);
+            substitute_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix>(
+                A, A_stride, piv, piv_stride, y, rhs_stride, xcol_stride);
             return true;
         }
     }
@@ -4536,9 +4500,6 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \tparam internal_rhs    residency of y
     /// \tparam internal_piv    residency of piv
     /// \tparam internal_matrix residency of A
-    /// \tparam pass_width      columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam A_static_stride compile-time stride of A, used instead of
     ///         A_stride; tdls::dynamic_stride (the default) reads A_stride
     /// \tparam piv_static_stride compile-time stride of piv, used instead of
@@ -4558,15 +4519,15 @@ struct TiledLUppSolverStaticImpl<T, N, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                (external mode)
     /// \return false on a singular matrix (y left untouched).
     template<int nrhs, bool internal_rhs, bool internal_piv, bool internal_matrix,
-             int pass_width = 0, int A_static_stride = dynamic_stride,
-             int piv_static_stride = dynamic_stride, int rhs_static_stride = dynamic_stride>
+             int A_static_stride = dynamic_stride, int piv_static_stride = dynamic_stride,
+             int rhs_static_stride = dynamic_stride>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace_multirhs(T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                            const int piv_stride, T* TDLS_RESTRICT y, const int rhs_stride,
                            const std::size_t xcol_stride) noexcept {
         int unused = 0;
-        return solve_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, pass_width,
-                                      false, A_static_stride, piv_static_stride, rhs_static_stride>(
+        return solve_inplace_multirhs<nrhs, internal_rhs, internal_piv, internal_matrix, false,
+                                      A_static_stride, piv_static_stride, rhs_static_stride>(
             A, A_stride, piv, piv_stride, y, rhs_stride, xcol_stride, unused);
     }
 

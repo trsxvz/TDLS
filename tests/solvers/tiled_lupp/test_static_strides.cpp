@@ -185,7 +185,7 @@ void strides_case(const std::uint64_t seed) {
                                                                             xc, oot);
              }),
          run(u, [](T* A, int* p, T* b, T* x, int& ok, int& oot) {
-             ok = S::template solve_multirhs<nrhs, false, false, false, 0, true, WA, WP, WY>(
+             ok = S::template solve_multirhs<nrhs, false, false, false, true, WA, WP, WY>(
                  A, 1, p, 1, b, x, 1, xc, oot);
          }));
     same(run(u,
@@ -194,8 +194,8 @@ void strides_case(const std::uint64_t seed) {
                                                                             xc);
              }),
          run(u, [](T* A, int* p, T* b, T* x, int& ok, int&) {
-             ok = S::template solve_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(A, 1, p, 1,
-                                                                                       b, x, 1, xc);
+             ok = S::template solve_multirhs<nrhs, false, false, false, WA, WP, WY>(A, 1, p, 1, b,
+                                                                                    x, 1, xc);
          }));
     same(run(u,
              [](T* A, int* p, T*, T* x, int& ok, int& oot) {
@@ -203,9 +203,8 @@ void strides_case(const std::uint64_t seed) {
                                                                                     WY, xc, oot);
              }),
          run(u, [](T* A, int* p, T*, T* x, int& ok, int& oot) {
-             ok =
-                 S::template solve_inplace_multirhs<nrhs, false, false, false, 0, true, WA, WP, WY>(
-                     A, 1, p, 1, x, 1, xc, oot);
+             ok = S::template solve_inplace_multirhs<nrhs, false, false, false, true, WA, WP, WY>(
+                 A, 1, p, 1, x, 1, xc, oot);
          }));
     same(run(u,
              [](T* A, int* p, T*, T* x, int& ok, int&) {
@@ -213,7 +212,7 @@ void strides_case(const std::uint64_t seed) {
                                                                                     WY, xc);
              }),
          run(u, [](T* A, int* p, T*, T* x, int& ok, int&) {
-             ok = S::template solve_inplace_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(
+             ok = S::template solve_inplace_multirhs<nrhs, false, false, false, WA, WP, WY>(
                  A, 1, p, 1, x, 1, xc);
          }));
     // a single stride at compile time, the others at run time
@@ -259,7 +258,7 @@ void strides_case(const std::uint64_t seed) {
                                                                                       1, x, WY, xc);
              }),
          run(f, [](T* A, int* p, T*, T* x, int&, int&) {
-             S::template substitute_canonical_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(
+             S::template substitute_canonical_multirhs<nrhs, false, false, false, WA, WP, WY>(
                  A, 1, p, 1, 1, x, 1, xc);
          }));
     same(run(f,
@@ -268,8 +267,8 @@ void strides_case(const std::uint64_t seed) {
                                                                             xc);
              }),
          run(f, [](T* A, int* p, T* b, T* x, int&, int&) {
-             S::template substitute_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(A, 1, p, 1,
-                                                                                       b, x, 1, xc);
+             S::template substitute_multirhs<nrhs, false, false, false, WA, WP, WY>(A, 1, p, 1, b,
+                                                                                    x, 1, xc);
          }));
     same(run(f,
              [](T* A, int* p, T*, T* x, int&, int&) {
@@ -277,7 +276,7 @@ void strides_case(const std::uint64_t seed) {
                                                                                     WY, xc);
              }),
          run(f, [](T* A, int* p, T*, T* x, int&, int&) {
-             S::template substitute_inplace_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(
+             S::template substitute_inplace_multirhs<nrhs, false, false, false, WA, WP, WY>(
                  A, 1, p, 1, x, 1, xc);
          }));
     same(run(f,
@@ -288,9 +287,9 @@ void strides_case(const std::uint64_t seed) {
                                                                                   WY, xc);
              }),
          run(f, [](T* A, int* p, T*, T* x, int&, int&) {
-             S::template forward_inplace_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(
-                 A, 1, p, 1, x, 1, xc);
-             S::template backward_inplace_multirhs<nrhs, false, false, false, 0, WA, WP, WY>(
+             S::template forward_inplace_multirhs<nrhs, false, false, false, WA, WP, WY>(A, 1, p, 1,
+                                                                                         x, 1, xc);
+             S::template backward_inplace_multirhs<nrhs, false, false, false, WA, WP, WY>(
                  A, 1, p, 1, x, 1, xc);
          }));
     // Floor: the batch is invertible.

@@ -22,17 +22,17 @@ int main() {
                                           0, 1, 0, 1, 0, 1, 0, 2, 0, 0, 0, 0};
 
     // snippet begin
-    constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size = 2};
+    constexpr auto config = tdls::TiledLUppConfig<double>{.tile_size = 2, .pass_width = 2};
     using Solver          = tdls::TiledLUppSolverDynamic<double, config>;
 
     std::vector<int> piv(n);
 
     if (!Solver::factorize(n, A.data(), 1, piv.data(), 1)) return 1;
 
-    // passes of two: nrhs at run time, the pass width as template argument
+    // five columns in passes of two, then the remaining one
     const int nrhs = 5;
     std::vector<double> X(nrhs * n);
-    Solver::substitute_multirhs<2>(n, nrhs, A.data(), 1, piv.data(), 1, B.data(), X.data(), 1, n);
+    Solver::substitute_multirhs(n, nrhs, A.data(), 1, piv.data(), 1, B.data(), X.data(), 1, n);
     // snippet end
 
     return snippets::check(X.data(), expected.data(), nrhs * n);

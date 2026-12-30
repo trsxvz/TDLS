@@ -76,6 +76,7 @@ using tdls_tests::canonical_columns;
 using tdls_tests::columns;
 using tdls_tests::entries;
 using tdls_tests::Entry;
+using tdls_tests::in_passes;
 using tdls_tests::Outcome;
 using tdls_tests::run_dynamic;
 using tdls_tests::run_static;
@@ -159,13 +160,11 @@ bool agree(const Outcome<T, N>& logical, const Outcome<T, N>& physical, const in
 /// \tparam internal_rhs    residency of the right-hand sides
 /// \tparam internal_piv    residency of the pivots
 /// \tparam internal_matrix residency of the matrix
-/// \tparam pass_width      columns per pass of the solves with several
-///         right-hand sides
 /// \param[in]  batch  systems
 /// \param[out] moved  number of systems with a row out of its place
 /// \return number of systems solved by every entry point
 template<typename T, int N, tdls::TiledLUppConfig<T> Config, bool internal_rhs, bool internal_piv,
-         bool internal_matrix, int pass_width>
+         bool internal_matrix>
 int compare(const tdls_tests::SystemBatch<T>& batch, int& moved) {
     static_assert(Config.row_interchange == tdls::RowInterchange::Logical && Config.tile_size >= N,
                   "the suite is about a single tile");
@@ -181,21 +180,22 @@ int compare(const tdls_tests::SystemBatch<T>& batch, int& moved) {
         for (const Entry entry : entries) {
             const int width = columns<N>(entry);
             const auto logical =
-                run_static<T, N, Config, internal_rhs, internal_piv, internal_matrix, pass_width>(
-                    entry, A0, b);
+                run_static<T, N, Config, internal_rhs, internal_piv, internal_matrix>(entry, A0, b);
             const auto swapped =
-                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, pass_width>(
-                    entry, A0, b);
-            const auto runtime_logical  = run_dynamic<T, N, Config, pass_width>(entry, A0, b);
-            const auto runtime_physical = run_dynamic<T, N, Physical, pass_width>(entry, A0, b);
+                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix>(entry, A0,
+                                                                                        b);
+            const auto runtime_logical  = run_dynamic<T, N, Config>(entry, A0, b);
+            const auto runtime_physical = run_dynamic<T, N, Physical>(entry, A0, b);
             const bool ok_logical       = same(logical, runtime_logical, width);
             const bool ok_physical      = same(swapped, runtime_physical, width);
-            (void)same(run_static<T, N, indexed(Config), internal_rhs, internal_piv,
-                                  internal_matrix, pass_width>(entry, A0, b),
-                       runtime_logical, width);
-            (void)same(run_static<T, N, indexed(Physical), internal_rhs, internal_piv,
-                                  internal_matrix, pass_width>(entry, A0, b),
-                       runtime_physical, width);
+            (void)same(
+                run_static<T, N, indexed(Config), internal_rhs, internal_piv, internal_matrix>(
+                    entry, A0, b),
+                runtime_logical, width);
+            (void)same(
+                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix>(
+                    entry, A0, b),
+                runtime_physical, width);
             TDLS_CHECK(ok_logical == ok_physical);
             solved = solved && ok_logical && ok_physical;
             if (ok_logical && ok_physical) row_moved = agree(logical, swapped, width) || row_moved;
@@ -214,11 +214,9 @@ int compare(const tdls_tests::SystemBatch<T>& batch, int& moved) {
 /// \tparam internal_rhs    residency of the right-hand sides
 /// \tparam internal_piv    residency of the pivots
 /// \tparam internal_matrix residency of the matrix
-/// \tparam pass_width      columns per pass of the solves with several
-///         right-hand sides
 /// \param[in] seed generator seed
 template<typename T, int N, tdls::TiledLUppConfig<T> Config, bool internal_rhs, bool internal_piv,
-         bool internal_matrix, int pass_width = 0>
+         bool internal_matrix>
 void single_tile_case(const std::uint64_t seed) {
     constexpr int count = 40;
     const auto plain    = tdls_tests::make_batch<T>(N, count, seed, 0.5);
@@ -232,11 +230,11 @@ void single_tile_case(const std::uint64_t seed) {
     // the plain batch, or in the weak one under a relative pivot threshold,
     // which keeps most pivots of plain entries in place (a matrix of one
     // unknown has no row to move); they stay there in the dominant one.
-    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix, pass_width>(
+    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix>(
                    plain, moved_plain)) == count);
-    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix, pass_width>(
+    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix>(
                    weak, moved_weak)) == count);
-    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix, pass_width>(
+    TDLS_CHECK((compare<T, N, Config, internal_rhs, internal_piv, internal_matrix>(
                    dominant, moved_dominant)) == count);
     TDLS_CHECK(N == 1 || moved_plain + moved_weak >= count / 4);
     TDLS_CHECK(moved_dominant == 0);
@@ -276,7 +274,8 @@ template<typename T, int N, tdls::TiledLUppConfig<T> Config, bool internal_rhs, 
          bool internal_matrix>
 void singular_case(const std::uint64_t seed) {
     constexpr int count     = 60;
-    constexpr auto Physical = physical(Config);
+    constexpr auto Logical  = in_passes(Config, 2);
+    constexpr auto Physical = physical(Logical);
     auto batch              = tdls_tests::make_batch<T>(N, count, seed, 0.5);
     for (int s = 0; s < count; ++s) {
         T* const A = batch.matrix(s);
@@ -297,21 +296,21 @@ void singular_case(const std::uint64_t seed) {
               Entry::solve_inplace_multirhs, Entry::factorize_fused, Entry::substitute}) {
             const int width = columns<N>(entry);
             const auto logical =
-                run_static<T, N, Config, internal_rhs, internal_piv, internal_matrix, 2>(
+                run_static<T, N, Logical, internal_rhs, internal_piv, internal_matrix>(
                     entry, batch.matrix(s), b);
             const auto swapped =
-                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, 2>(
+                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix>(
                     entry, batch.matrix(s), b);
-            const auto runtime_logical  = run_dynamic<T, N, Config, 2>(entry, batch.matrix(s), b);
-            const auto runtime_physical = run_dynamic<T, N, Physical, 2>(entry, batch.matrix(s), b);
+            const auto runtime_logical  = run_dynamic<T, N, Logical>(entry, batch.matrix(s), b);
+            const auto runtime_physical = run_dynamic<T, N, Physical>(entry, batch.matrix(s), b);
             (void)same(logical, runtime_logical, width);
             (void)same(swapped, runtime_physical, width);
             (void)same(
-                run_static<T, N, indexed(Config), internal_rhs, internal_piv, internal_matrix, 2>(
+                run_static<T, N, indexed(Logical), internal_rhs, internal_piv, internal_matrix>(
                     entry, batch.matrix(s), b),
                 runtime_logical, width);
             (void)same(
-                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix, 2>(
+                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix>(
                     entry, batch.matrix(s), b),
                 runtime_physical, width);
             TDLS_CHECK(logical.ok == swapped.ok);
@@ -326,15 +325,15 @@ void singular_case(const std::uint64_t seed) {
               Entry::substitute_inplace_multirhs, Entry::substitute_canonical, Entry::two_stages}) {
             const int width = columns<N>(entry);
             same_values(
-                run_static<T, N, Config, internal_rhs, internal_piv, internal_matrix, 2, true>(
+                run_static<T, N, Logical, internal_rhs, internal_piv, internal_matrix, true>(
                     entry, batch.matrix(s), b),
-                run_static<T, N, indexed(Config), internal_rhs, internal_piv, internal_matrix, 2,
+                run_static<T, N, indexed(Logical), internal_rhs, internal_piv, internal_matrix,
                            true>(entry, batch.matrix(s), b),
                 width);
             same_values(
-                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, 2, true>(
+                run_static<T, N, Physical, internal_rhs, internal_piv, internal_matrix, true>(
                     entry, batch.matrix(s), b),
-                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix, 2,
+                run_static<T, N, indexed(Physical), internal_rhs, internal_piv, internal_matrix,
                            true>(entry, batch.matrix(s), b),
                 width);
         }
@@ -361,7 +360,7 @@ bool as_leading_tile(const T* const A0, const T* const b0) {
     using Tiled     = tdls::TiledLUppSolverStatic<T, M, Config>;
     T columns_b[W * N]{};
     std::copy_n(b0, N, columns_b);
-    const auto kernel = run_static<T, N, Config, true, true, true, 0>(Entry::solve, A0, columns_b);
+    const auto kernel = run_static<T, N, Config, true, true, true>(Entry::solve, A0, columns_b);
     T A[M * M]{};
     T b[M]{};
     T x[M]{};
@@ -555,41 +554,41 @@ TDLS_TEST_CASE("tiledlupp/single_tile/double/N=4,tile_size=4,LL,col-major") {
 TDLS_TEST_CASE("tiledlupp/single_tile/double/N=5,tile_size=5,passes") {
     constexpr auto rows = one_tile<double>(5, Schedule::RightLooking, MatrixLayout::RowMajor);
     constexpr auto cols = one_tile<double>(5, Schedule::RightLooking, MatrixLayout::ColMajor);
-    single_tile_case<double, 5, rows, true, true, true, 1>(170300);
-    single_tile_case<double, 5, rows, false, false, false, 1>(170310);
-    single_tile_case<double, 5, rows, true, true, true, 2>(170320);
-    single_tile_case<double, 5, rows, false, false, false, 2>(170330);
-    single_tile_case<double, 5, cols, true, false, true, 1>(170340);
-    single_tile_case<double, 5, cols, false, true, false, 2>(170350);
+    single_tile_case<double, 5, in_passes(rows, 1), true, true, true>(170300);
+    single_tile_case<double, 5, in_passes(rows, 1), false, false, false>(170310);
+    single_tile_case<double, 5, in_passes(rows, 2), true, true, true>(170320);
+    single_tile_case<double, 5, in_passes(rows, 2), false, false, false>(170330);
+    single_tile_case<double, 5, in_passes(cols, 1), true, false, true>(170340);
+    single_tile_case<double, 5, in_passes(cols, 2), false, true, false>(170350);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/double/N=6,tile_size=6,RL,col-major,relative") {
     constexpr auto config =
         one_tile<double>(6, Schedule::RightLooking, MatrixLayout::ColMajor, 0.01);
     single_tile_case<double, 6, config, true, true, true>(170400);
     single_tile_case<double, 6, config, false, false, false>(170410);
-    single_tile_case<double, 6, config, false, true, true, 2>(170420);
+    single_tile_case<double, 6, in_passes(config, 2), false, true, true>(170420);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/double/N=3,tile_size=6,LL,row-major,relative") {
     constexpr auto config =
         one_tile<double>(6, Schedule::LeftLooking, MatrixLayout::RowMajor, 0.01);
     single_tile_case<double, 3, config, true, true, true>(170500);
     single_tile_case<double, 3, config, false, false, false>(170510);
-    single_tile_case<double, 3, config, true, false, false, 1>(170520);
+    single_tile_case<double, 3, in_passes(config, 1), true, false, false>(170520);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/double/N=8,tile_size=8,RL,row-major") {
     constexpr auto config = one_tile<double>(8, Schedule::RightLooking, MatrixLayout::RowMajor);
     single_tile_case<double, 8, config, true, true, true>(170600);
-    single_tile_case<double, 8, config, false, false, false, 2>(170610);
+    single_tile_case<double, 8, in_passes(config, 2), false, false, false>(170610);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/float/N=5,tile_size=8,RL,row-major") {
     constexpr auto config = one_tile<float>(8, Schedule::RightLooking, MatrixLayout::RowMajor);
     single_tile_case<float, 5, config, true, true, true>(170700);
-    single_tile_case<float, 5, config, false, false, false, 2>(170710);
+    single_tile_case<float, 5, in_passes(config, 2), false, false, false>(170710);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/float/N=2,tile_size=2,LL,col-major") {
     constexpr auto config = one_tile<float>(2, Schedule::LeftLooking, MatrixLayout::ColMajor);
     single_tile_case<float, 2, config, true, true, true>(170800);
-    single_tile_case<float, 2, config, false, false, false, 1>(170810);
+    single_tile_case<float, 2, in_passes(config, 1), false, false, false>(170810);
 }
 TDLS_TEST_CASE("tiledlupp/single_tile/double/N=1,tile_size=1") {
     constexpr auto config = one_tile<double>(1, Schedule::RightLooking, MatrixLayout::RowMajor);

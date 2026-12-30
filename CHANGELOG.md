@@ -180,9 +180,27 @@ the API may change between minor versions.
 - Breaking: the pragma macro `TDLS_UNROLL_FORCE` is renamed
   `TDLS_FORCE_UNROLL`. `TDLS_NO_UNROLL` is its pair, the pragma of the
   `Forbidden` value. A build that defines the former must follow.
+- Breaking: the pass width of the TiledLUpp substitutions over several
+  right-hand sides is a knob of the configuration,
+  `TiledLUppConfig::pass_width`, no longer a template argument of the
+  calls, in both solvers and in the TFEL adaptors. The meaning and the
+  default (0, one pass) do not change: a call with a width of 3 loses
+  that argument, and its configuration sets `.pass_width = 3`. With one
+  width in a program, the generated code does not change. Two widths in
+  one program are two solvers: the factorization is compiled for each. A
+  call left as it was may still compile, with another meaning. In the
+  compile-time solver, the former width is read as the compile-time
+  stride of the matrix. In the solves that count, of both solvers, a
+  former width of 0 or 1 is read as `oot_diagnostics`. In the
+  compile-time solver, the argument that followed it is then read as the
+  stride. These calls must be searched for. An entry point with one
+  right-hand side ignores the knob, and the adaptors no longer reject a
+  width on a vector. The factors do not depend on it: configurations that
+  differ by it alone can share them. A negative value is rejected at
+  compile time.
 - Breaking: new members sit inside the configurations. In
-  TiledLUppConfig, `row_interchange` follows `schedule`. In
-  ArrowheadLUppConfig, `condensation` follows
+  TiledLUppConfig, `row_interchange` follows `schedule` and `pass_width`
+  follows `singular_floor`. In ArrowheadLUppConfig, `condensation` follows
   `condensation_pivot_threshold` and `block_row_interchange` follows
   `block_tile_size`. A configuration built without designated
   initializers must place them.

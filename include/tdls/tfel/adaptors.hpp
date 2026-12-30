@@ -45,10 +45,9 @@
 /// A X = B, every column solved against the one factorization through
 /// the _multirhs entry points of the raw API. substitute_canonical
 /// accepts a matrix-like x the same way: its columns receive the
-/// consecutive canonical columns e_col .. e_{col+M-1}. On all five, the
-/// template parameter pass_width cuts the substitution into passes (0,
-/// the default, means all columns in one pass; the last pass takes the
-/// remainder).
+/// consecutive canonical columns e_col .. e_{col+M-1}. On all five,
+/// TiledLUppConfig::pass_width cuts the substitution into passes. A
+/// vector-like right-hand side ignores it.
 ///
 /// Two families are rejected at compile time with an explicit message:
 /// row-strided matrix views (sub-matrix views, whose stride between rows
@@ -415,10 +414,9 @@ struct is_solver_config<TiledLUppConfig<Scalar>> : std::true_type {};
 
 /// \brief Concept gating the explicit-configuration entry points.
 ///
-/// The constraint is load-bearing: it removes those overloads when the
-/// first explicit template argument is not a configuration value, so a
-/// lone pass_width argument reaches the default-configuration overloads
-/// instead. remove_cvref_t absorbs the reference-flavoured type some
+/// The constraint removes those overloads when the first explicit
+/// template argument is a value of another type: such a call matches no
+/// overload. remove_cvref_t absorbs the reference-flavoured type some
 /// compilers (nvcc) report for class-type non-type template parameters.
 /// \tparam ConfigType candidate configuration type
 template<typename ConfigType>
@@ -621,18 +619,17 @@ struct pivot_access {
 /// Matrix right-hand sides are always routed through the external
 /// addressing of the raw API: the register convention of its internal
 /// mode is not the row-major layout of dense matrix objects.
-/// \tparam Ctx        adaptor context of the entry point
-/// \tparam pass_width columns per substitution pass (0 = all at once)
-/// \tparam inplace    false: read B, write X; true: overwrite X in
-///                    place (b is then ignored and may alias x)
+/// \tparam Ctx     adaptor context of the entry point
+/// \tparam inplace false: read B, write X; true: overwrite X in place (b
+///                 is then ignored and may alias x)
 /// \param[in]     A   factored matrix-like object
 /// \param[in]     piv pivot storage produced by factorize
 /// \param[in]     b   matrix-like right-hand-side block, one right-hand
 ///                side per column (ignored when inplace)
 /// \param[in,out] x   matrix-like solution block, of the same shape as b
 ///                (the right-hand sides on entry when inplace)
-template<typename Ctx, int pass_width, bool inplace, typename MatrixType, typename PivotType,
-         typename RhsType, typename SolutionType>
+template<typename Ctx, bool inplace, typename MatrixType, typename PivotType, typename RhsType,
+         typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_multirhs_dispatch(const MatrixType& A, const PivotType& piv, const RhsType& b,
                              SolutionType& x) {
@@ -640,20 +637,19 @@ substitute_multirhs_dispatch(const MatrixType& A, const PivotType& piv, const Rh
     using pa = pivot_access<PivotType, Ctx::N>;
     using bt = storage_traits<std::remove_cv_t<RhsType>>;
     using xt = storage_traits<std::remove_cv_t<SolutionType>>;
-    static_assert(pass_width >= 0, "tdls adaptors: pass_width must not be negative");
     if constexpr (Ctx::runtime_sized) {
         const int n            = mt::runtime_extent0(A);
         const int m            = bt::columns(b);
         const int rs           = xt::row_stride(x);
         const std::size_t xcol = xt::col_stride(x);
         if constexpr (inplace) {
-            Ctx::dynamic_solver::template substitute_inplace_multirhs<pass_width>(
-                n, m, mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv),
-                xt::pointer(x), rs, xcol);
+            Ctx::dynamic_solver::substitute_inplace_multirhs(n, m, mt::pointer(A), mt::stride(A),
+                                                             pa::pointer(piv), pa::stride(piv),
+                                                             xt::pointer(x), rs, xcol);
         } else {
-            Ctx::dynamic_solver::template substitute_multirhs<pass_width>(
-                n, m, mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv),
-                bt::pointer(b), xt::pointer(x), rs, xcol);
+            Ctx::dynamic_solver::substitute_multirhs(n, m, mt::pointer(A), mt::stride(A),
+                                                     pa::pointer(piv), pa::stride(piv),
+                                                     bt::pointer(b), xt::pointer(x), rs, xcol);
         }
     } else {
         constexpr int M = bt::extent1;
@@ -662,12 +658,11 @@ substitute_multirhs_dispatch(const MatrixType& A, const PivotType& piv, const Rh
         const std::size_t xcol = xt::col_stride(x);
         if constexpr (inplace) {
             Ctx::solver::template substitute_inplace_multirhs<M, false, pa::is_internal,
-                                                              mt::is_internal, pass_width>(
+                                                              mt::is_internal>(
                 mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv), xt::pointer(x),
                 rs, xcol);
         } else {
-            Ctx::solver::template substitute_multirhs<M, false, pa::is_internal, mt::is_internal,
-                                                      pass_width>(
+            Ctx::solver::template substitute_multirhs<M, false, pa::is_internal, mt::is_internal>(
                 mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv), bt::pointer(b),
                 xt::pointer(x), rs, xcol);
         }
@@ -707,7 +702,6 @@ factorize_dispatch(MatrixType& A, PivotType& piv, int& oot_count) {
 /// \brief Shared engine of the solve entry points: factorize +
 /// substitute on dense objects, with or without the out-of-tile counter.
 /// \tparam UserConfig configuration value, validated by checked_config
-/// \tparam pass_width columns per substitution pass for a matrix-like b
 /// \tparam oot_diagnostics   compile the out-of-tile counter in or out
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage
@@ -715,8 +709,8 @@ factorize_dispatch(MatrixType& A, PivotType& piv, int& oot_count) {
 /// \param[out]    x         solution
 /// \param[out]    oot_count out-of-tile search counter (oot_diagnostics)
 /// \return false on a singular matrix.
-template<auto UserConfig, int pass_width, bool oot_diagnostics, typename MatrixType,
-         typename PivotType, typename RhsType, typename SolutionType>
+template<auto UserConfig, bool oot_diagnostics, typename MatrixType, typename PivotType,
+         typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_dispatch(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot_count) {
     using ctx = adaptor_context<MatrixType, checked_config<MatrixType, UserConfig>()>;
@@ -733,11 +727,9 @@ solve_dispatch(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x,
     if constexpr (bt::arity == 2) {
         check_multirhs_pair<RhsType, SolutionType, typename ctx::scalar, ctx::N>();
         if (!factorize_dispatch<UserConfig, oot_diagnostics>(A, piv, oot_count)) return false;
-        substitute_multirhs_dispatch<ctx, pass_width, false>(A, piv, b, x);
+        substitute_multirhs_dispatch<ctx, false>(A, piv, b, x);
         return true;
     } else {
-        static_assert(pass_width == 0,
-                      "tdls adaptors: pass_width only applies to matrix-like right-hand sides");
         check_vector<RhsType, typename ctx::scalar, ctx::N>();
         check_vector<SolutionType, typename ctx::scalar, ctx::N>();
         check_rhs_pair<RhsType, SolutionType>();
@@ -758,15 +750,14 @@ solve_dispatch(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x,
 /// factorization on dense objects, with or without the out-of-tile
 /// counter.
 /// \tparam UserConfig configuration value, validated by checked_config
-/// \tparam pass_width columns per substitution pass for a matrix-like y
 /// \tparam oot_diagnostics   compile the out-of-tile counter in or out
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage
 /// \param[in,out] y         right-hand side on entry, solution on exit
 /// \param[out]    oot_count out-of-tile search counter (oot_diagnostics)
 /// \return false on a singular matrix.
-template<auto UserConfig, int pass_width, bool oot_diagnostics, typename MatrixType,
-         typename PivotType, typename VectorType>
+template<auto UserConfig, bool oot_diagnostics, typename MatrixType, typename PivotType,
+         typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace_dispatch(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
     using ctx = adaptor_context<MatrixType, checked_config<MatrixType, UserConfig>()>;
@@ -782,11 +773,9 @@ solve_inplace_dispatch(MatrixType& A, PivotType& piv, VectorType& y, int& oot_co
     if constexpr (yt::arity == 2) {
         check_multirhs_pair<VectorType, VectorType, typename ctx::scalar, ctx::N>();
         if (!factorize_dispatch<UserConfig, oot_diagnostics>(A, piv, oot_count)) return false;
-        substitute_multirhs_dispatch<ctx, pass_width, true>(A, piv, y, y);
+        substitute_multirhs_dispatch<ctx, true>(A, piv, y, y);
         return true;
     } else {
-        static_assert(pass_width == 0,
-                      "tdls adaptors: pass_width only applies to matrix-like right-hand sides");
         check_vector<VectorType, typename ctx::scalar, ctx::N>();
         if constexpr (ctx::runtime_sized) {
             return ctx::dynamic_solver::template solve_inplace<oot_diagnostics>(
@@ -858,50 +847,42 @@ factorize(MatrixType& A, PivotType& piv, int& oot_count) {
 /// \brief Solve A x = b on dense objects: factorize + substitute.
 ///
 /// With a matrix-like b (and x), all its columns are solved against the
-/// one factorization: A X = B. pass_width then cuts the substitution
-/// into passes (0 = all columns in one pass; the last pass takes the
-/// remainder). The forward pass is not folded into the factorization on
-/// that path (see the raw solve_multirhs).
+/// one factorization: A X = B. TiledLUppConfig::pass_width then cuts the
+/// substitution into passes. The forward pass is not folded into the
+/// factorization on that path (see the raw solve_multirhs).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in,out] A   matrix-like object (factored in place)
 /// \param[in,out] piv pivot storage: int pointer/array or dense int object
 /// \param[in]     b   right-hand side, in original order: vector-like, or
 ///                matrix-like holding one right-hand side per column
 /// \param[out]    x   solution, of the same shape as b
 /// \return false on a singular matrix.
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename RhsType, typename SolutionType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x) {
     int unused = 0;
-    return detail::solve_dispatch<UserConfig, pass_width, false>(A, piv, b, x, unused);
+    return detail::solve_dispatch<UserConfig, false>(A, piv, b, x, unused);
 }
 
 /// \brief Default-configuration overload of solve.
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in,out] A   matrix-like object (factored in place)
 /// \param[in,out] piv pivot storage: int pointer/array or dense int object
 /// \param[in]     b   right-hand side, in original order: vector-like, or
 ///                matrix-like holding one right-hand side per column
 /// \param[out]    x   solution, of the same shape as b
 /// \return false on a singular matrix.
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename RhsType,
-         typename SolutionType>
+template<typename MatrixType, typename PivotType, typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x) {
-    return solve<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv, b, x);
+    return solve<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, b, x);
 }
 
 /// \brief Counting overload of solve: also reports the number of
 /// columns whose best in-tile pivot fell below oot_pivot_threshold.
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in]     b         right-hand side, in original order
@@ -909,16 +890,14 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x) {
 /// \param[out]    oot_count number of columns whose best in-tile
 ///                pivot fell below oot_pivot_threshold
 /// \return false on a singular matrix.
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename RhsType, typename SolutionType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot_count) {
-    return detail::solve_dispatch<UserConfig, pass_width, true>(A, piv, b, x, oot_count);
+    return detail::solve_dispatch<UserConfig, true>(A, piv, b, x, oot_count);
 }
 
 /// \brief Default-configuration counting overload of solve.
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in]     b         right-hand side, in original order
@@ -926,26 +905,22 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot
 /// \param[out]    oot_count number of columns whose best in-tile
 ///                pivot fell below oot_pivot_threshold
 /// \return false on a singular matrix.
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename RhsType,
-         typename SolutionType>
+template<typename MatrixType, typename PivotType, typename RhsType, typename SolutionType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot_count) {
-    return solve<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv, b, x,
-                                                                                   oot_count);
+    return solve<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, b, x, oot_count);
 }
 
 /// \brief Solve A y = y on dense objects with the fused factorization
 /// (forward substitution folded into factorize, backward pass after).
 ///
 /// With a matrix-like y, all its columns are overwritten by the
-/// solutions against the one factorization. pass_width then cuts the
-/// substitution into passes (0 = all columns in one pass; the last pass
-/// takes the remainder). The forward pass is not folded into the
-/// factorization on that path (see the raw solve_inplace_multirhs).
+/// solutions against the one factorization. TiledLUppConfig::pass_width
+/// then cuts the substitution into passes. The forward pass is not folded
+/// into the factorization on that path (see the raw
+/// solve_inplace_multirhs).
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like y
-///         (0 = all at once; must be 0 for a vector-like y)
 /// \param[in,out] A   matrix-like object (factored in place)
 /// \param[in,out] piv pivot storage: int pointer/array or dense int object
 /// \param[in,out] y   right-hand side on entry, solution on exit:
@@ -954,17 +929,15 @@ solve(MatrixType& A, PivotType& piv, const RhsType& b, SolutionType& x, int& oot
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename VectorType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
     int unused = 0;
-    return detail::solve_inplace_dispatch<UserConfig, pass_width, false>(A, piv, y, unused);
+    return detail::solve_inplace_dispatch<UserConfig, false>(A, piv, y, unused);
 }
 
 /// \brief Default-configuration overload of solve_inplace.
-/// \tparam pass_width columns per substitution pass for a matrix-like y
-///         (0 = all at once; must be 0 for a vector-like y)
 /// \param[in,out] A   matrix-like object (factored in place)
 /// \param[in,out] piv pivot storage: int pointer/array or dense int object
 /// \param[in,out] y   right-hand side on entry, solution on exit:
@@ -973,19 +946,16 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename VectorType>
+template<typename MatrixType, typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
-    return solve_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv,
-                                                                                           y);
+    return solve_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, y);
 }
 
 /// \brief Counting overload of solve_inplace: also reports the number
 /// of columns whose best in-tile pivot fell below oot_pivot_threshold.
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like y
-///         (0 = all at once; must be 0 for a vector-like y)
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         right-hand side on entry, solution on exit
@@ -994,16 +964,14 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y) {
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename VectorType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
-    return detail::solve_inplace_dispatch<UserConfig, pass_width, true>(A, piv, y, oot_count);
+    return detail::solve_inplace_dispatch<UserConfig, true>(A, piv, y, oot_count);
 }
 
 /// \brief Default-configuration counting overload of solve_inplace.
-/// \tparam pass_width columns per substitution pass for a matrix-like y
-///         (0 = all at once; must be 0 for a vector-like y)
 /// \param[in,out] A         matrix-like object (factored in place)
 /// \param[in,out] piv       pivot storage: int pointer/array or dense int object
 /// \param[in,out] y         right-hand side on entry, solution on exit
@@ -1012,31 +980,28 @@ solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
 /// \return false on a singular matrix (a vector-like y is then
 ///         unspecified, partially updated or untouched depending on the
 ///         path; a matrix-like y is untouched).
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename VectorType>
+template<typename MatrixType, typename PivotType, typename VectorType>
 [[nodiscard]] TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr bool
 solve_inplace(MatrixType& A, PivotType& piv, VectorType& y, int& oot_count) {
-    return solve_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(
-        A, piv, y, oot_count);
+    return solve_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, y,
+                                                                               oot_count);
 }
 
 /// \brief Solve x := U^-1 L^-1 P b on dense objects, from a prior
 /// factorize. b and x must not alias.
 ///
 /// With a matrix-like b (and x), every column of b is solved into the
-/// matching column of x. pass_width then cuts the substitution into
-/// passes (0 = all columns in one pass; the last pass takes the
-/// remainder).
+/// matching column of x. TiledLUppConfig::pass_width then cuts the
+/// substitution into passes.
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in]  A   factored matrix-like object
 /// \param[in]  piv pivot storage produced by factorize
 /// \param[in]  b   right-hand side, in original order: vector-like, or
 ///             matrix-like holding one right-hand side per column
 /// \param[out] x   solution, of the same shape as b
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename RhsType, typename SolutionType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename RhsType, typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute(const MatrixType& A, const PivotType& piv, const RhsType& b, SolutionType& x) {
     using ctx =
@@ -1050,10 +1015,8 @@ substitute(const MatrixType& A, const PivotType& piv, const RhsType& b, Solution
                   "tdls adaptors: x must not be const here (substitute writes it)");
     if constexpr (bt::arity == 2) {
         detail::check_multirhs_pair<RhsType, SolutionType, typename ctx::scalar, ctx::N>();
-        detail::substitute_multirhs_dispatch<ctx, pass_width, false>(A, piv, b, x);
+        detail::substitute_multirhs_dispatch<ctx, false>(A, piv, b, x);
     } else {
-        static_assert(pass_width == 0,
-                      "tdls adaptors: pass_width only applies to matrix-like right-hand sides");
         detail::check_vector<RhsType, typename ctx::scalar, ctx::N>();
         detail::check_vector<SolutionType, typename ctx::scalar, ctx::N>();
         detail::check_rhs_pair<RhsType, SolutionType>();
@@ -1070,36 +1033,30 @@ substitute(const MatrixType& A, const PivotType& piv, const RhsType& b, Solution
 }
 
 /// \brief Default-configuration overload of substitute.
-/// \tparam pass_width columns per substitution pass for a matrix-like b
-///         (0 = all at once; must be 0 for a vector-like b)
 /// \param[in]  A   factored matrix-like object
 /// \param[in]  piv pivot storage produced by factorize
 /// \param[in]  b   right-hand side, in original order: vector-like, or
 ///             matrix-like holding one right-hand side per column
 /// \param[out] x   solution, of the same shape as b
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename RhsType,
-         typename SolutionType>
+template<typename MatrixType, typename PivotType, typename RhsType, typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute(const MatrixType& A, const PivotType& piv, const RhsType& b, SolutionType& x) {
-    substitute<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv, b, x);
+    substitute<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, b, x);
 }
 
 /// \brief Solve in place on dense objects: x holds the unpermuted
 /// right-hand side on entry and the solution on exit.
 ///
 /// With a matrix-like x, every column is overwritten by its solution.
-/// pass_width then cuts the substitution into passes (0 = all columns
-/// in one pass; the last pass takes the remainder).
+/// TiledLUppConfig::pass_width then cuts the substitution into passes.
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like x
-///         (0 = all at once; must be 0 for a vector-like x)
 /// \param[in]     A   factored matrix-like object
 /// \param[in]     piv pivot storage produced by factorize
 /// \param[in,out] x   right-hand side, then solution: vector-like, or
 ///                matrix-like holding one right-hand side per column
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename SolutionType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
     using ctx =
@@ -1112,10 +1069,8 @@ substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
                   "tdls adaptors: x must not be const here (substitute_inplace writes it)");
     if constexpr (xt::arity == 2) {
         detail::check_multirhs_pair<SolutionType, SolutionType, typename ctx::scalar, ctx::N>();
-        detail::substitute_multirhs_dispatch<ctx, pass_width, true>(A, piv, x, x);
+        detail::substitute_multirhs_dispatch<ctx, true>(A, piv, x, x);
     } else {
-        static_assert(pass_width == 0,
-                      "tdls adaptors: pass_width only applies to matrix-like right-hand sides");
         detail::check_vector<SolutionType, typename ctx::scalar, ctx::N>();
         if constexpr (ctx::runtime_sized) {
             ctx::dynamic_solver::substitute_inplace(mt::runtime_extent0(A), mt::pointer(A),
@@ -1131,16 +1086,14 @@ substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
 }
 
 /// \brief Default-configuration overload of substitute_inplace.
-/// \tparam pass_width columns per substitution pass for a matrix-like x
-///         (0 = all at once; must be 0 for a vector-like x)
 /// \param[in]     A   factored matrix-like object
 /// \param[in]     piv pivot storage produced by factorize
 /// \param[in,out] x   right-hand side, then solution: vector-like, or
 ///                matrix-like holding one right-hand side per column
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename SolutionType>
+template<typename MatrixType, typename PivotType, typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
-    substitute_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv, x);
+    substitute_inplace<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, x);
 }
 
 /// \brief Solve A x = e_col on dense objects, from a prior factorize:
@@ -1151,21 +1104,18 @@ substitute_inplace(const MatrixType& A, const PivotType& piv, SolutionType& x) {
 /// column count of x, every L/U tile loaded once for the block. M is
 /// read from x: at compile time on the fixed-size path, at run time
 /// for a runtime-sized x, which the runtime-sized matrix path accepts
-/// exactly as substitute does for its right-hand-side block. pass_width
-/// then cuts the substitution into passes (0 = all columns in one pass;
-/// the last pass takes the remainder).
+/// exactly as substitute does for its right-hand-side block.
+/// TiledLUppConfig::pass_width then cuts the substitution into passes.
 /// \tparam UserConfig compile-time knobs, a constexpr TiledLUppConfig
 ///         value of the matrix scalar type
-/// \tparam pass_width columns per substitution pass for a matrix-like x
-///         (0 = all at once; must be 0 for a vector-like x)
 /// \param[in]  A   factored matrix-like object
 /// \param[in]  piv pivot storage produced by factorize
 /// \param[in]  col index of the canonical column e_col (the first one
 ///             with a matrix-like x)
 /// \param[out] x   vector-like solution, or matrix-like holding one
 ///             solution per canonical column
-template<detail::solver_config auto UserConfig, int pass_width = 0, typename MatrixType,
-         typename PivotType, typename SolutionType>
+template<detail::solver_config auto UserConfig, typename MatrixType, typename PivotType,
+         typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_canonical(const MatrixType& A, const PivotType& piv, const int col, SolutionType& x) {
     using ctx =
@@ -1178,9 +1128,8 @@ substitute_canonical(const MatrixType& A, const PivotType& piv, const int col, S
                   "tdls adaptors: x must not be const here (substitute_canonical writes it)");
     if constexpr (xt::arity == 2) {
         detail::check_multirhs_pair<SolutionType, SolutionType, typename ctx::scalar, ctx::N>();
-        static_assert(pass_width >= 0, "tdls adaptors: pass_width must not be negative");
         if constexpr (ctx::runtime_sized) {
-            ctx::dynamic_solver::template substitute_canonical_multirhs<pass_width>(
+            ctx::dynamic_solver::substitute_canonical_multirhs(
                 mt::runtime_extent0(A), xt::columns(x), mt::pointer(A), mt::stride(A),
                 pa::pointer(piv), pa::stride(piv), col, xt::pointer(x), xt::row_stride(x),
                 xt::col_stride(x));
@@ -1188,13 +1137,11 @@ substitute_canonical(const MatrixType& A, const PivotType& piv, const int col, S
             constexpr int M = xt::extent1;
             static_assert(M >= 1, "tdls adaptors: x must have at least one column");
             ctx::solver::template substitute_canonical_multirhs<M, false, pa::is_internal,
-                                                                mt::is_internal, pass_width>(
+                                                                mt::is_internal>(
                 mt::pointer(A), mt::stride(A), pa::pointer(piv), pa::stride(piv), col,
                 xt::pointer(x), xt::row_stride(x), xt::col_stride(x));
         }
     } else {
-        static_assert(pass_width == 0,
-                      "tdls adaptors: pass_width only applies to matrix-like right-hand sides");
         detail::check_vector<SolutionType, typename ctx::scalar, ctx::N>();
         if constexpr (ctx::runtime_sized) {
             ctx::dynamic_solver::substitute_canonical(
@@ -1210,19 +1157,16 @@ substitute_canonical(const MatrixType& A, const PivotType& piv, const int col, S
 }
 
 /// \brief Default-configuration overload of substitute_canonical.
-/// \tparam pass_width columns per substitution pass for a matrix-like x
-///         (0 = all at once; must be 0 for a vector-like x)
 /// \param[in]  A   factored matrix-like object
 /// \param[in]  piv pivot storage produced by factorize
 /// \param[in]  col index of the canonical column e_col (the first one
 ///             with a matrix-like x)
 /// \param[out] x   vector-like solution, or matrix-like holding one
 ///             solution per canonical column
-template<int pass_width = 0, typename MatrixType, typename PivotType, typename SolutionType>
+template<typename MatrixType, typename PivotType, typename SolutionType>
 TDLS_HOST_DEVICE TDLS_FORCE_INLINE_GPU constexpr void
 substitute_canonical(const MatrixType& A, const PivotType& piv, const int col, SolutionType& x) {
-    substitute_canonical<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}, pass_width>(A, piv,
-                                                                                           col, x);
+    substitute_canonical<TiledLUppConfig<detail::matrix_scalar<MatrixType>>{}>(A, piv, col, x);
 }
 
 

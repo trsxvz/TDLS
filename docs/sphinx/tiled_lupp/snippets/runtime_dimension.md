@@ -260,7 +260,7 @@ $$
 ## Pass cutting
 
 A wide block cut into passes of two columns. The column count stays a
-runtime argument, the pass width is a template argument.
+runtime argument, the pass width is a knob of the configuration.
 
 $$
 A X = B, \quad

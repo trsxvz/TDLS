@@ -271,7 +271,9 @@ struct ArrowheadLUppConfig {
     /// solutions then differ by rounding errors. A width of 2 or more can
     /// also give one pass to an entry point and several to another, whose
     /// right-hand sides add columns; with 0, every entry point runs one
-    /// pass and the same check.
+    /// pass and the same check. Distinct from TiledLUppConfig::pass_width,
+    /// which the TiledLUpp solvers of the blocks and of the border keep at
+    /// its default.
     int rhs_pass_width = -1;
 
     /// Permutes the right-hand sides of a block by its pivots through a

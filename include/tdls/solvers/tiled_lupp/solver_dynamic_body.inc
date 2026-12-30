@@ -46,6 +46,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \brief Whether the rows are interchanged physically, in the stored
     /// matrix (see TiledLUppConfig::row_interchange).
     static constexpr bool physical = Config.row_interchange == RowInterchange::Physical;
+    /// \brief Columns solved together in one pass of a substitution, 0 for
+    /// all of them (see TiledLUppConfig::pass_width).
+    static constexpr int pass_width = Config.pass_width;
 
     static_assert(detail::is_transformation_policy(Config.unroll_loops),
                   "TiledLUppSolverDynamic: unroll_loops must be Forced, CompilerChoice or "
@@ -69,6 +72,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                   "TiledLUppSolverDynamic: singular_floor must not exceed oot_pivot_threshold (the "
                   "floor applies to the out-of-tile recovery path)");
     static_assert(tile_size >= 1, "TiledLUppSolverDynamic: tile size must be >= 1");
+    static_assert(pass_width >= 0, "TiledLUppSolverDynamic: pass_width must not be negative");
 
     /// \brief Number of tiles per dimension (last one possibly partial).
     /// \param[in] n system dimension
@@ -1216,9 +1220,9 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Substitution of nrhs columns on a single tile, in passes of
-    /// pass_width columns: the first stage, the second, or both.
-    /// \tparam pass_width columns per pass (0: one pass)
-    /// \tparam stages     1 the first stage, 2 the second, 3 both
+    /// width columns: the first stage, the second, or both.
+    /// \tparam width  columns per pass (0: one pass)
+    /// \tparam stages 1 the first stage, 2 the second, 3 both
     /// \param[in]     n           system dimension
     /// \param[in]     nrhs        number of columns
     /// \param[in]     A           factors of one_tile_factorize
@@ -1228,12 +1232,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in,out] x           the columns
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
-    template<int pass_width, int stages>
+    template<int width, int stages>
     TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     one_tile_multirhs(const int n, const int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                       const int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT x,
                       const int rhs_stride, const std::size_t xcol_stride) noexcept {
-        const int cpp = (pass_width <= 0 || pass_width >= nrhs) ? nrhs : pass_width;
+        const int cpp = (width == 0 || width >= nrhs) ? nrhs : width;
         for (int c0 = 0; c0 < nrhs; c0 += cpp) {
             const int w         = nrhs - c0 < cpp ? nrhs - c0 : cpp;
             T* TDLS_RESTRICT xp = x + TDLS_STRIDED_WIDE(c0, xcol_stride);
@@ -1969,15 +1973,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// tangent operator needs.
     ///
     /// Column w lives at x + w*xcol_stride. The columns are solved in
-    /// passes of pass_width columns; within a pass, every L/U tile is
+    /// passes of Config.pass_width columns; within a pass, every L/U tile is
     /// loaded once for all the columns of the pass. Per-column
     /// arithmetic is identical whatever the cutting, and identical to
     /// nrhs separate substitute_canonical calls: results match them
     /// bitwise under the same contraction of multiply-adds (see the file
     /// documentation; nrhs = 1 collapses to substitute_canonical exactly).
-    /// \tparam pass_width columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \param[in]  n           system dimension
     /// \param[in]  nrhs        number of consecutive canonical columns
     /// \param[in]  A           factored matrix produced by factorize
@@ -1988,7 +1989,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[out] x           nrhs solution columns
     /// \param[in]  rhs_stride  element stride of x
     /// \param[in]  xcol_stride element stride between columns of x
-    template<int pass_width = 0>
     TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_canonical_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                                   const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -2004,7 +2004,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                                              xcol_stride);
             return;
         }
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
             substitute_canonical_multirhs_pass(n, nrhs, A, A_stride, piv, piv_stride, col0, x,
                                                rhs_stride, xcol_stride);
@@ -2077,15 +2076,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///
     /// Column w lives at b/x + w*xcol_stride; b and x share both strides,
     /// as they share rhs_stride in substitute. The columns are solved in
-    /// passes of pass_width columns; within a pass, every L/U tile is
+    /// passes of Config.pass_width columns; within a pass, every L/U tile is
     /// loaded once for all the columns of the pass. Per-column
     /// arithmetic is identical whatever the cutting, and identical to
     /// nrhs separate substitute calls: results match them bitwise under
     /// the same contraction of multiply-adds (see the file documentation;
     /// nrhs = 1 collapses to substitute exactly).
-    /// \tparam pass_width columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \param[in]  n           system dimension
     /// \param[in]  nrhs        total number of right-hand-side columns
     /// \param[in]  A           factored matrix produced by factorize
@@ -2097,7 +2093,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[out] x           nrhs solution columns
     /// \param[in]  rhs_stride  element stride of b and x
     /// \param[in]  xcol_stride element stride between columns of b and x
-    template<int pass_width = 0>
     TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                         const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -2113,7 +2108,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                                              xcol_stride);
             return;
         }
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
             substitute_multirhs_pass(n, nrhs, A, A_stride, piv, piv_stride, b, x, rhs_stride,
                                      xcol_stride);
@@ -2265,15 +2259,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// The permutation is applied to each column by the cycle
     /// decomposition of permute_inplace (under the column-major layout,
     /// after the sweeps, by that of unpermute_inplace). The columns are solved in
-    /// passes of pass_width columns; within a pass, every L/U tile is
+    /// passes of Config.pass_width columns; within a pass, every L/U tile is
     /// loaded once for all the columns of the pass. Per-column values
     /// are identical whatever the cutting, and match nrhs separate
     /// substitute_inplace calls bitwise under the same contraction of
     /// multiply-adds (see the file documentation; nrhs = 1 collapses to
     /// substitute_inplace exactly).
-    /// \tparam pass_width columns solved together per pass; the default
-    ///         0, or any value >= nrhs, means one single pass of nrhs
-    ///         columns
     /// \param[in]     n           system dimension
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in]     A           factored matrix produced by factorize
@@ -2284,7 +2275,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                nrhs solution columns on exit
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
-    template<int pass_width = 0>
     TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     substitute_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                                 const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -2297,7 +2287,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                                              xcol_stride);
             return;
         }
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
             substitute_inplace_multirhs_pass(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
                                              xcol_stride);
@@ -2314,12 +2303,11 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief First of the two stages of substitute_inplace_multirhs, in
-    /// passes of pass_width columns: x := L^-1 P x under the row-major
+    /// passes of Config.pass_width columns: x := L^-1 P x under the row-major
     /// layout, x := U^-T x under the column-major one. The caller may read
     /// or update the intermediate columns, then backward_inplace_multirhs
     /// completes the solve; the two stages in a row match
     /// substitute_inplace_multirhs bitwise.
-    /// \tparam pass_width columns per pass, as in substitute_inplace_multirhs
     /// \param[in]     n           system dimension
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in]     A           factored matrix produced by factorize
@@ -2330,7 +2318,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                the intermediate columns on exit
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
-    template<int pass_width = 0>
     TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     forward_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                              const int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT x,
@@ -2342,7 +2329,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                                              xcol_stride);
             return;
         }
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
             forward_inplace_multirhs_pass(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
                                           xcol_stride);
@@ -2357,9 +2343,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief Second of the two stages of substitute_inplace_multirhs, in
-    /// passes of pass_width columns: x := U^-1 x under the row-major
+    /// passes of Config.pass_width columns: x := U^-1 x under the row-major
     /// layout, x := P^T L^-T x under the column-major one.
-    /// \tparam pass_width columns per pass, as in substitute_inplace_multirhs
     /// \param[in]     n           system dimension
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in]     A           factored matrix produced by factorize
@@ -2370,7 +2355,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     ///                nrhs solutions on exit
     /// \param[in]     rhs_stride  element stride of x
     /// \param[in]     xcol_stride element stride between columns of x
-    template<int pass_width = 0>
     TDLS_NO_ICF TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr void
     backward_inplace_multirhs(int n, int nrhs, const T* TDLS_RESTRICT A, const int A_stride,
                               const int* TDLS_RESTRICT piv, const int piv_stride,
@@ -2383,7 +2367,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
                                              xcol_stride);
             return;
         }
-        static_assert(pass_width >= 0, "tdls: pass_width must not be negative");
         if constexpr (pass_width == 0) {
             backward_inplace_multirhs_pass(n, nrhs, A, A_stride, piv, piv_stride, x, rhs_stride,
                                            xcol_stride);
@@ -2449,9 +2432,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     }
 
     /// \brief factorize + substitute_multirhs in one call.
-    /// \tparam pass_width columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam oot_diagnostics compile the out-of-tile counter in or out
     /// \param[in]     n           system dimension (n >= 1)
     /// \param[in]     nrhs        total number of right-hand-side columns
@@ -2470,7 +2450,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[out]    oot_count   number of columns whose best in-tile
     ///                pivot fell below oot_pivot_threshold
     /// \return false on a singular matrix.
-    template<int pass_width = 0, bool oot_diagnostics = true>
+    template<bool oot_diagnostics = true>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_multirhs(int n, int nrhs, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                    const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
@@ -2478,16 +2458,12 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if (!factorize<oot_diagnostics>(n, A, A_stride, piv, piv_stride, oot_count)) return false;
-        substitute_multirhs<pass_width>(n, nrhs, A, A_stride, piv, piv_stride, b, x, rhs_stride,
-                                        xcol_stride);
+        substitute_multirhs(n, nrhs, A, A_stride, piv, piv_stride, b, x, rhs_stride, xcol_stride);
         return true;
     }
 
     /// \brief Diagnostics-free solve_multirhs overload: no out-of-tile
     /// out-parameter at all.
-    /// \tparam pass_width columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \param[in]     n           system dimension (n >= 1)
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in,out] A           on entry the matrix (pre-offset by the
@@ -2502,7 +2478,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of b and x
     /// \param[in]     xcol_stride element stride between columns of b and x
     /// \return false on a singular matrix.
-    template<int pass_width = 0>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_multirhs(int n, int nrhs, T* TDLS_RESTRICT A, const int A_stride, int* TDLS_RESTRICT piv,
                    const int piv_stride, const T* TDLS_RESTRICT b, T* TDLS_RESTRICT x,
@@ -2510,8 +2485,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         n          = detail::runtime_dimension(n);
         nrhs       = detail::runtime_dimension(nrhs);
         int unused = 0;
-        return solve_multirhs<pass_width, false>(n, nrhs, A, A_stride, piv, piv_stride, b, x,
-                                                 rhs_stride, xcol_stride, unused);
+        return solve_multirhs<false>(n, nrhs, A, A_stride, piv, piv_stride, b, x, rhs_stride,
+                                     xcol_stride, unused);
     }
 
     /// \brief Factorization with the forward substitution folded in.
@@ -2598,9 +2573,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// Unlike solve_inplace, the forward pass is not folded into the
     /// factorization: a pass amortizes the forward tile loads across its
     /// columns, which removes most of what the folding saves.
-    /// \tparam pass_width columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \tparam oot_diagnostics compile the out-of-tile counter in or out
     /// \param[in]     n           system dimension (n >= 1)
     /// \param[in]     nrhs        total number of right-hand-side columns
@@ -2617,7 +2589,7 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[out]    oot_count   number of columns whose best in-tile
     ///                pivot fell below oot_pivot_threshold
     /// \return false on a singular matrix (y left untouched).
-    template<int pass_width = 0, bool oot_diagnostics = true>
+    template<bool oot_diagnostics = true>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace_multirhs(int n, int nrhs, T* TDLS_RESTRICT A, const int A_stride,
                            int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT y,
@@ -2626,16 +2598,13 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         n    = detail::runtime_dimension(n);
         nrhs = detail::runtime_dimension(nrhs);
         if (!factorize<oot_diagnostics>(n, A, A_stride, piv, piv_stride, oot_count)) return false;
-        substitute_inplace_multirhs<pass_width>(n, nrhs, A, A_stride, piv, piv_stride, y,
-                                                rhs_stride, xcol_stride);
+        substitute_inplace_multirhs(n, nrhs, A, A_stride, piv, piv_stride, y, rhs_stride,
+                                    xcol_stride);
         return true;
     }
 
     /// \brief Diagnostics-free solve_inplace_multirhs overload: no
     /// out-of-tile out-parameter at all.
-    /// \tparam pass_width columns solved together per substitution pass;
-    ///         the default 0, or any value >= nrhs, means one single
-    ///         pass
     /// \param[in]     n           system dimension (n >= 1)
     /// \param[in]     nrhs        total number of right-hand-side columns
     /// \param[in,out] A           on entry the matrix (pre-offset by the
@@ -2649,7 +2618,6 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
     /// \param[in]     rhs_stride  element stride of y
     /// \param[in]     xcol_stride element stride between columns of y
     /// \return false on a singular matrix (y left untouched).
-    template<int pass_width = 0>
     [[nodiscard]] TDLS_HOST_DEVICE TDLS_DETAIL_INLINING_POLICY static constexpr bool
     solve_inplace_multirhs(int n, int nrhs, T* TDLS_RESTRICT A, const int A_stride,
                            int* TDLS_RESTRICT piv, const int piv_stride, T* TDLS_RESTRICT y,
@@ -2657,8 +2625,8 @@ struct TiledLUppSolverDynamicImpl<T, Config, TDLS_DETAIL_INLINING_VALUE> {
         n          = detail::runtime_dimension(n);
         nrhs       = detail::runtime_dimension(nrhs);
         int unused = 0;
-        return solve_inplace_multirhs<pass_width, false>(n, nrhs, A, A_stride, piv, piv_stride, y,
-                                                         rhs_stride, xcol_stride, unused);
+        return solve_inplace_multirhs<false>(n, nrhs, A, A_stride, piv, piv_stride, y, rhs_stride,
+                                             xcol_stride, unused);
     }
 };
 

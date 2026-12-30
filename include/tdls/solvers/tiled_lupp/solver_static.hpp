@@ -283,7 +283,7 @@ namespace tdls {
 /// nrhs right-hand-side columns per call (substitute_multirhs,
 /// substitute_canonical_multirhs, substitute_inplace_multirhs,
 /// solve_multirhs, solve_inplace_multirhs).
-/// The columns are solved in passes of pass_width columns (0 = one
+/// The columns are solved in passes of Config.pass_width columns (0 = one
 /// single pass); every L/U tile is loaded once per pass, and per-column
 /// results match nrhs single-column calls bitwise whatever the cutting.
 /// A compiler that fuses multiplications and additions differently in
@@ -292,11 +292,8 @@ namespace tdls {
 /// The same holds for every bitwise identity between two code paths
 /// stated below.
 /// nrhs is a template parameter here and a runtime argument of the
-/// runtime solver, as the dimension itself; pass_width, a scheduling
-/// knob rather than a dimension, is a template parameter in both. It
-/// trails with a default of 0 here, so the common case needs no
-/// cutting argument at all. nrhs = 1 makes each twin collapse to its
-/// single-column form.
+/// runtime solver, as the dimension itself. nrhs = 1 makes each twin
+/// collapse to its single-column form.
 ///
 /// factorize/substitute stay separate so a factorization can be reused
 /// across several right-hand sides. Substitution is schedule-independent:
@@ -311,8 +308,8 @@ namespace tdls {
 /// \tparam T      scalar type (float, double or long double)
 /// \tparam N      system dimension (N >= 1)
 /// \tparam Config compile-time knobs, passed as a constexpr value: tile
-///         size, schedule, pivoting thresholds, unroll policy; see
-///         TiledLUppConfig
+///         size, schedule, pivoting thresholds, pass width, unroll policy;
+///         see TiledLUppConfig
 ///
 /// The constants and the functions come from the base class, the copy of the body
 /// that `Config.inline_functions` names (see solvers/foreach_inlining_policy.inc).

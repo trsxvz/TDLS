@@ -152,6 +152,8 @@ tdls_add_reject_cases(
         reject_adaptors_pivot_extent_mismatch
         reject_config_auto_row_interchange
         reject_static_stride
+        reject_config_pass_width
+        reject_config_pass_width_dynamic
         reject_config_unroll_loops_value
         reject_config_unroll_loops_value_dynamic
         reject_config_inline_functions_value
@@ -173,6 +175,8 @@ tdls_add_reject_cases(
         "the pivot must be vector-like"
         "TiledLUppSolverStatic: row_interchange must be Logical or Physical"
         "a compile-time stride must be tdls::dynamic_stride or positive"
+        "TiledLUppSolverStatic: pass_width must not be negative"
+        "TiledLUppSolverDynamic: pass_width must not be negative"
         "TiledLUppSolverStatic: unroll_loops must be"
         "TiledLUppSolverDynamic: unroll_loops must be"
         "TiledLUppSolverStatic: inline_functions must be"

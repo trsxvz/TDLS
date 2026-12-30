@@ -53,6 +53,19 @@ inline constexpr int rhs_stride    = 3;
 template<int N>
 inline constexpr std::size_t column_stride = static_cast<std::size_t>(rhs_stride) * N + 2;
 
+/// \brief The same configuration under another pass width.
+/// \tparam T scalar type
+/// \param[in] config     configuration
+/// \param[in] pass_width columns per pass of the solves with several
+///            right-hand sides
+/// \return the configuration under this width
+template<typename T>
+constexpr tdls::TiledLUppConfig<T> in_passes(tdls::TiledLUppConfig<T> config,
+                                             const int pass_width) {
+    config.pass_width = pass_width;
+    return config;
+}
+
 /// \brief Entry points. The first five factor the matrix; the others run
 /// after factorize, on its factors.
 enum class Entry {
@@ -136,8 +149,6 @@ struct Outcome {
 /// \tparam internal_rhs    residency of the right-hand sides
 /// \tparam internal_piv    residency of the pivots
 /// \tparam internal_matrix residency of the matrix
-/// \tparam pass_width      columns per pass of the solves with several
-///         right-hand sides
 /// \tparam despite_refusal whether the substitutions also run on the
 ///         factors of a refused matrix, as ArrowheadLUpp runs them
 /// \param[in] entry entry point
@@ -145,7 +156,7 @@ struct Outcome {
 /// \param[in] b0    W right-hand sides, column after column
 /// \return what the call leaves
 template<typename T, int N, tdls::TiledLUppConfig<T> Config, bool internal_rhs, bool internal_piv,
-         bool internal_matrix, int pass_width, bool despite_refusal = false>
+         bool internal_matrix, bool despite_refusal = false>
 Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0) {
     using Solver             = tdls::TiledLUppSolverStatic<T, N, Config>;
     constexpr int sa         = internal_matrix ? 1 : matrix_stride;
@@ -178,13 +189,13 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
             A, sa, piv, sp, x, sr, out.oot);
         break;
     case Entry::solve_multirhs:
-        out.ok = Solver::template solve_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                 pass_width>(A, sa, piv, sp, b, x, sr, sc, out.oot);
+        out.ok = Solver::template solve_multirhs<W, internal_rhs, internal_piv, internal_matrix>(
+            A, sa, piv, sp, b, x, sr, sc, out.oot);
         break;
     case Entry::solve_inplace_multirhs:
         out.ok =
-            Solver::template solve_inplace_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                    pass_width>(A, sa, piv, sp, x, sr, sc, out.oot);
+            Solver::template solve_inplace_multirhs<W, internal_rhs, internal_piv, internal_matrix>(
+                A, sa, piv, sp, x, sr, sc, out.oot);
         break;
     case Entry::factorize_fused:
         out.ok =
@@ -206,13 +217,13 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
                 A, sa, piv, sp, x, sr);
             break;
         case Entry::substitute_multirhs:
-            Solver::template substitute_multirhs<W, internal_rhs, internal_piv, internal_matrix,
-                                                 pass_width>(A, sa, piv, sp, b, x, sr, sc);
+            Solver::template substitute_multirhs<W, internal_rhs, internal_piv, internal_matrix>(
+                A, sa, piv, sp, b, x, sr, sc);
             break;
         case Entry::substitute_inplace_multirhs:
             Solver::template substitute_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                         internal_matrix, pass_width>(
-                A, sa, piv, sp, x, sr, sc);
+                                                         internal_matrix>(A, sa, piv, sp, x, sr,
+                                                                          sc);
             break;
         case Entry::substitute_canonical:
             Solver::template substitute_canonical<internal_rhs, internal_piv, internal_matrix>(
@@ -220,16 +231,14 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
             break;
         case Entry::substitute_canonical_multirhs:
             Solver::template substitute_canonical_multirhs<WC, internal_rhs, internal_piv,
-                                                           internal_matrix, pass_width>(
-                A, sa, piv, sp, N - WC, x, sr, sc);
+                                                           internal_matrix>(A, sa, piv, sp, N - WC,
+                                                                            x, sr, sc);
             break;
         case Entry::two_stages:
             Solver::template forward_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                      internal_matrix, pass_width>(A, sa, piv, sp,
-                                                                                   x, sr, sc);
+                                                      internal_matrix>(A, sa, piv, sp, x, sr, sc);
             Solver::template backward_inplace_multirhs<W, internal_rhs, internal_piv,
-                                                       internal_matrix, pass_width>(A, sa, piv, sp,
-                                                                                    x, sr, sc);
+                                                       internal_matrix>(A, sa, piv, sp, x, sr, sc);
             break;
         default:
             break;
@@ -247,16 +256,14 @@ Outcome<T, N> run_static(const Entry entry, const T* const A0, const T* const b0
 
 /// \brief Calls the same entry point of the run-time solver, every
 /// operand contiguous.
-/// \tparam T          scalar type
-/// \tparam N          dimension
-/// \tparam Config     configuration
-/// \tparam pass_width columns per pass of the solves with several
-///         right-hand sides
+/// \tparam T      scalar type
+/// \tparam N      dimension
+/// \tparam Config configuration
 /// \param[in] entry entry point
 /// \param[in] A0    matrix
 /// \param[in] b0    W right-hand sides, column after column
 /// \return what the call leaves
-template<typename T, int N, tdls::TiledLUppConfig<T> Config, int pass_width>
+template<typename T, int N, tdls::TiledLUppConfig<T> Config>
 Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b0) {
     using Solver     = tdls::TiledLUppSolverDynamic<T, Config>;
     constexpr int WC = canonical_columns<N>;
@@ -277,11 +284,10 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
         out.ok = Solver::solve_inplace(N, A, 1, p, 1, x, 1, out.oot);
         break;
     case Entry::solve_multirhs:
-        out.ok = Solver::template solve_multirhs<pass_width>(N, W, A, 1, p, 1, b, x, 1, N, out.oot);
+        out.ok = Solver::solve_multirhs(N, W, A, 1, p, 1, b, x, 1, N, out.oot);
         break;
     case Entry::solve_inplace_multirhs:
-        out.ok =
-            Solver::template solve_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N, out.oot);
+        out.ok = Solver::solve_inplace_multirhs(N, W, A, 1, p, 1, x, 1, N, out.oot);
         break;
     case Entry::factorize_fused:
         out.ok = Solver::template factorize<true, true>(N, A, 1, p, 1, out.oot, x, 1);
@@ -299,21 +305,20 @@ Outcome<T, N> run_dynamic(const Entry entry, const T* const A0, const T* const b
             Solver::substitute_inplace(N, A, 1, p, 1, x, 1);
             break;
         case Entry::substitute_multirhs:
-            Solver::template substitute_multirhs<pass_width>(N, W, A, 1, p, 1, b, x, 1, N);
+            Solver::substitute_multirhs(N, W, A, 1, p, 1, b, x, 1, N);
             break;
         case Entry::substitute_inplace_multirhs:
-            Solver::template substitute_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
+            Solver::substitute_inplace_multirhs(N, W, A, 1, p, 1, x, 1, N);
             break;
         case Entry::substitute_canonical:
             Solver::substitute_canonical(N, A, 1, p, 1, N - 1, x, 1);
             break;
         case Entry::substitute_canonical_multirhs:
-            Solver::template substitute_canonical_multirhs<pass_width>(N, WC, A, 1, p, 1, N - WC, x,
-                                                                       1, N);
+            Solver::substitute_canonical_multirhs(N, WC, A, 1, p, 1, N - WC, x, 1, N);
             break;
         case Entry::two_stages:
-            Solver::template forward_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
-            Solver::template backward_inplace_multirhs<pass_width>(N, W, A, 1, p, 1, x, 1, N);
+            Solver::forward_inplace_multirhs(N, W, A, 1, p, 1, x, 1, N);
+            Solver::backward_inplace_multirhs(N, W, A, 1, p, 1, x, 1, N);
             break;
         default:
             break;

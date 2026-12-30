@@ -182,6 +182,25 @@ struct TiledLUppConfig {
     /// matrices at small scale.
     StructuralReal<T> singular_floor = std::numeric_limits<T>::min();
 
+    /// Right-hand sides solved together in one pass of a substitution. 0,
+    /// the default, solves them all in one pass, and so does a width of at
+    /// least their number. The last pass takes the remainder. With several
+    /// tiles, every L/U tile is loaded once per pass: a large width loads
+    /// the tiles fewer times, a small one works on fewer columns at once.
+    /// The solutions are bitwise the same under every width, under the same
+    /// contraction of multiply-adds (see TiledLUppSolverStatic). The solvers
+    /// reject a negative value at compile time.
+    ///
+    /// The _multirhs entry points of both solvers read it, and so do the
+    /// adaptors on a matrix-like right-hand side. The entry points with one
+    /// right-hand side ignore it, as the adaptors do on a vector. The
+    /// factors do not depend on it: configurations that differ by this knob
+    /// alone can share them. Two widths in one program are two solvers: the
+    /// factorization is compiled for each. Distinct from
+    /// ArrowheadLUppConfig::rhs_pass_width, which can also decide how the
+    /// pivots of a block are checked.
+    int pass_width = 0;
+
     /// Unroll policy, applied through a three-branch `if constexpr` (the
     /// pragma dialects themselves live in core/macros.hpp). The knob does
     /// not govern every loop on purpose: only the loops where offering the

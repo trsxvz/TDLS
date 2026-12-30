@@ -420,11 +420,10 @@ constexpr bool colmajor_certificate(const unsigned seed, const double tolerance)
 }
 
 /// \brief Certificate: the multi right-hand-side blocks hold their
-/// documented equivalences during constant evaluation, whatever the
-/// pass_width cutting: substitute_multirhs
-/// matches nrhs separate substitutes bitwise, substitute_inplace_multirhs
-/// matches the two-buffer block, and the runtime solver's blocks match
-/// the compile-time solver's.
+/// documented equivalences during constant evaluation, whatever
+/// TiledLUppConfig::pass_width: substitute_multirhs matches nrhs separate
+/// substitutes bitwise, substitute_inplace_multirhs matches the two-buffer
+/// block, and the runtime solver's blocks match the compile-time solver's.
 /// \tparam T         scalar type
 /// \tparam N         system dimension
 /// \tparam tile_size tile size
@@ -466,10 +465,17 @@ constexpr bool multirhs_certificate(const unsigned seed) {
     for (int e = 0; e < nrhs * N; ++e)
         if (X[e] != X_ref[e]) return false;
     // The pass cutting must not change a single bit, on either solver.
-    Static::template substitute_multirhs<nrhs, true, true, true, 2>(A, 1, piv, 1, B, X, 1, 0);
+    constexpr auto cut = tdls::TiledLUppConfig<T>{.tile_size = tile_size, .pass_width = 2};
+    using StaticCut    = tdls::TiledLUppSolverStatic<T, N, cut>;
+    using DynamicCut   = tdls::TiledLUppSolverDynamic<T, cut>;
+    for (int e = 0; e < nrhs * N; ++e)
+        X[e] = B[e];
+    StaticCut::template substitute_multirhs<nrhs, true, true, true>(A, 1, piv, 1, B, X, 1, 0);
     for (int e = 0; e < nrhs * N; ++e)
         if (X[e] != X_ref[e]) return false;
-    Dynamic::template substitute_multirhs<2>(N, nrhs, A, 1, piv, 1, B, X, 1, N);
+    for (int e = 0; e < nrhs * N; ++e)
+        X[e] = B[e];
+    DynamicCut::substitute_multirhs(N, nrhs, A, 1, piv, 1, B, X, 1, N);
     for (int e = 0; e < nrhs * N; ++e)
         if (X[e] != X_ref[e]) return false;
     return true;
@@ -740,7 +746,7 @@ static_assert(colmajor_certificate<double, 6, 3>(141, 1e-9));
 static_assert(colmajor_certificate<double, 6, 3, tdls::Schedule::LeftLooking>(142, 1e-9));
 // The multi right-hand-side blocks, on both solvers.
 static_assert(multirhs_certificate<double, 5, 3, 2>(130));
-static_assert(multirhs_certificate<double, 4, 2, 4>(131));
+static_assert(multirhs_certificate<double, 4, 2, 5>(131));
 // Physical row interchanges: tiles (a divisible grid, a trailing tile, the
 // column-major layout, float), then a single tile (tile_size = N and
 // tile_size > N).
@@ -800,7 +806,7 @@ TDLS_TEST_CASE("tiledlupp/constexpr/certificates-also-hold-at-run-time") {
     TDLS_CHECK((colmajor_certificate<double, 6, 3>(141, 1e-9)));
     TDLS_CHECK((colmajor_certificate<double, 6, 3, tdls::Schedule::LeftLooking>(142, 1e-9)));
     TDLS_CHECK((multirhs_certificate<double, 5, 3, 2>(130)));
-    TDLS_CHECK((multirhs_certificate<double, 4, 2, 4>(131)));
+    TDLS_CHECK((multirhs_certificate<double, 4, 2, 5>(131)));
     TDLS_CHECK((physical_certificate<double, 6, 3, RightLooking, RowMajor>(150, 1e-9)));
     TDLS_CHECK((physical_certificate<double, 5, 3, LeftLooking, RowMajor>(151, 1e-9)));
     TDLS_CHECK((physical_certificate<double, 5, 2, RightLooking, ColMajor>(152, 1e-9)));

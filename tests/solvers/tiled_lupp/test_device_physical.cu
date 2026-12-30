@@ -44,18 +44,20 @@ constexpr int nrhs = 3;
 /// Written member by member: in a template, the host pass of nvcc 12.0
 /// drops the designated initializers that follow a skipped member, and the
 /// host would then run another configuration than the device.
-/// \tparam R    row interchanges
-/// \tparam S    schedule
-/// \tparam L    layout of the matrix
-/// \tparam tile tile size
+/// \tparam R     row interchanges
+/// \tparam S     schedule
+/// \tparam L     layout of the matrix
+/// \tparam tile  tile size
+/// \tparam width pass width
 /// \return the configuration
-template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int tile>
+template<tdls::RowInterchange R, tdls::Schedule S, tdls::MatrixLayout L, int tile, int width = 0>
 TDLS_HOST_DEVICE constexpr tdls::TiledLUppConfig<double> case_config() {
     tdls::TiledLUppConfig<double> c;
     c.tile_size           = tile;
     c.schedule            = S;
     c.row_interchange     = R;
     c.oot_pivot_threshold = 0.25;
+    c.pass_width          = width;
     c.layout              = L;
     return c;
 }
@@ -196,17 +198,19 @@ TDLS_HOST_DEVICE void solve_case(double* out, [[maybe_unused]] double* work,
 
     // A block: out of place and in place in passes of 2, the two stages,
     // two canonical columns.
+    using StaCut = tdls::TiledLUppSolverStatic<double, n, case_config<R, S, L, tile, 2>()>;
+    using DynCut = tdls::TiledLUppSolverDynamic<double, case_config<R, S, L, tile, 2>()>;
     load(b, n, nrhs, st);
     if constexpr (runtime)
-        Dyn::template substitute_multirhs<2>(n, nrhs, F, st, piv, st, b, x, st, xs);
+        DynCut::substitute_multirhs(n, nrhs, F, st, piv, st, b, x, st, xs);
     else
-        Sta::template substitute_multirhs<nrhs, own, own, own, 2>(F, st, piv, st, b, x, st, xs);
+        StaCut::template substitute_multirhs<nrhs, own, own, own>(F, st, piv, st, b, x, st, xs);
     store(multi, x, n, nrhs, st);
     load(x, n, nrhs, st);
     if constexpr (runtime)
-        Dyn::template substitute_inplace_multirhs<2>(n, nrhs, F, st, piv, st, x, st, xs);
+        DynCut::substitute_inplace_multirhs(n, nrhs, F, st, piv, st, x, st, xs);
     else
-        Sta::template substitute_inplace_multirhs<nrhs, own, own, own, 2>(F, st, piv, st, x, st,
+        StaCut::template substitute_inplace_multirhs<nrhs, own, own, own>(F, st, piv, st, x, st,
                                                                           xs);
     store(multi + block, x, n, nrhs, st);
     load(x, n, nrhs, st);

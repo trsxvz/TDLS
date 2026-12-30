@@ -8,7 +8,7 @@
 ///
 /// The _multirhs entry points document one property: per-column
 /// results match the same columns solved one by one, bitwise, whatever
-/// the pass_width cutting. The suite checks it on identical inputs for
+/// TiledLUppConfig::pass_width. The suite checks it on identical inputs for
 /// both solvers: substitute_multirhs against nrhs separate substitute
 /// calls (the baseline, itself anchored by the oracle suites), the
 /// pass_width cuttings against the single pass, the in-place twins
@@ -28,6 +28,7 @@
 
 #include <tdls/tdls.hpp>
 
+#include "entry_runner.hpp"
 #include "generators.hpp"
 #include "harness.hpp"
 
@@ -52,6 +53,16 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
         .tile_size = tile_size, .schedule = Schedule, .unroll_loops = unroll, .layout = Layout};
     using Static  = tdls::TiledLUppSolverStatic<T, N, config>;
     using Dynamic = tdls::TiledLUppSolverDynamic<T, config>;
+    // The same solvers, the substitutions in passes of 2 columns. Their
+    // outputs start from zeros, so that a column left unwritten shows.
+    constexpr auto cut = tdls_tests::in_passes(config, 2);
+    using StaticCut    = tdls::TiledLUppSolverStatic<T, N, cut>;
+    using DynamicCut   = tdls::TiledLUppSolverDynamic<T, cut>;
+    // The results are the same under every width. The constants show the
+    // value that the solvers hold, no test shows that an entry point reads
+    // it.
+    static_assert(StaticCut::pass_width == 2 && DynamicCut::pass_width == 2);
+    static_assert(StaticCut::template pass_width_for<3> == 2);
 
     const auto batch = tdls_tests::make_batch<T>(N, count, seed, bound);
     tdls_tests::UniformGenerator extra(seed + 1, bound);
@@ -92,15 +103,15 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             // The pass cutting must not change a single bit: passes of 2
             // columns (plus a remainder when nrhs is odd) land on the
             // same solutions.
-            T Xc[nrhs * N];
-            Static::template substitute_multirhs<nrhs, true, true, false, 2>(
+            T Xc[nrhs * N] = {};
+            StaticCut::template substitute_multirhs<nrhs, true, true, false>(
                 A_split.data(), 1, piv_split, 1, B, Xc, 1, 0);
             TDLS_CHECK_BITWISE(X_ref, Xc, static_cast<std::size_t>(nrhs) * N);
 
             T Yc[nrhs * N];
             for (int e = 0; e < nrhs * N; ++e)
                 Yc[e] = B[e];
-            Static::template substitute_inplace_multirhs<nrhs, true, true, false, 2>(
+            StaticCut::template substitute_inplace_multirhs<nrhs, true, true, false>(
                 A_split.data(), 1, piv_split, 1, Yc, 1, 0);
             TDLS_CHECK_BITWISE(X_ref, Yc, static_cast<std::size_t>(nrhs) * N);
         }
@@ -120,17 +131,17 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             Static::template substitute_canonical_multirhs<NC, true, true, false>(
                 A_split.data(), 1, piv_split, 1, 0, Xc, 1, 0);
             TDLS_CHECK_BITWISE(Xc_ref, Xc, static_cast<std::size_t>(NC) * N);
-            T Xcc[NC * N];
-            Static::template substitute_canonical_multirhs<NC, true, true, false, 2>(
+            T Xcc[NC * N] = {};
+            StaticCut::template substitute_canonical_multirhs<NC, true, true, false>(
                 A_split.data(), 1, piv_split, 1, 0, Xcc, 1, 0);
             TDLS_CHECK_BITWISE(Xc_ref, Xcc, static_cast<std::size_t>(NC) * N);
             T Xd[NC * N];
             Dynamic::substitute_canonical_multirhs(N, NC, A_split.data(), 1, piv_split, 1, 0, Xd, 1,
                                                    N);
             TDLS_CHECK_BITWISE(Xc_ref, Xd, static_cast<std::size_t>(NC) * N);
-            T Xdc[NC * N];
-            Dynamic::template substitute_canonical_multirhs<2>(N, NC, A_split.data(), 1, piv_split,
-                                                               1, 0, Xdc, 1, N);
+            T Xdc[NC * N] = {};
+            DynamicCut::substitute_canonical_multirhs(N, NC, A_split.data(), 1, piv_split, 1, 0,
+                                                      Xdc, 1, N);
             TDLS_CHECK_BITWISE(Xc_ref, Xdc, static_cast<std::size_t>(NC) * N);
         }
 
@@ -172,18 +183,18 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             Static::template backward_inplace_multirhs<nrhs, true, true, false>(
                 A_split.data(), 1, piv_split, 1, Y, 1, 0);
             TDLS_CHECK_BITWISE(X_ref, Y, static_cast<std::size_t>(nrhs) * N);
-            Static::template forward_inplace_multirhs<nrhs, true, true, false, 2>(
+            StaticCut::template forward_inplace_multirhs<nrhs, true, true, false>(
                 A_split.data(), 1, piv_split, 1, Yc, 1, 0);
-            Static::template backward_inplace_multirhs<nrhs, true, true, false, 2>(
+            StaticCut::template backward_inplace_multirhs<nrhs, true, true, false>(
                 A_split.data(), 1, piv_split, 1, Yc, 1, 0);
             TDLS_CHECK_BITWISE(X_ref, Yc, static_cast<std::size_t>(nrhs) * N);
             Dynamic::forward_inplace_multirhs(N, nrhs, A_split.data(), 1, piv_split, 1, Yd, 1, N);
             Dynamic::backward_inplace_multirhs(N, nrhs, A_split.data(), 1, piv_split, 1, Yd, 1, N);
             TDLS_CHECK_BITWISE(X_ref, Yd, static_cast<std::size_t>(nrhs) * N);
-            Dynamic::template forward_inplace_multirhs<2>(N, nrhs, A_split.data(), 1, piv_split, 1,
-                                                          Ydc, 1, N);
-            Dynamic::template backward_inplace_multirhs<2>(N, nrhs, A_split.data(), 1, piv_split, 1,
-                                                           Ydc, 1, N);
+            DynamicCut::forward_inplace_multirhs(N, nrhs, A_split.data(), 1, piv_split, 1, Ydc, 1,
+                                                 N);
+            DynamicCut::backward_inplace_multirhs(N, nrhs, A_split.data(), 1, piv_split, 1, Ydc, 1,
+                                                  N);
             TDLS_CHECK_BITWISE(X_ref, Ydc, static_cast<std::size_t>(nrhs) * N);
 
             // External residency, interleaved columns (element stride
@@ -192,9 +203,9 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             for (int w = 0; w < nrhs; ++w)
                 for (int i = 0; i < N; ++i)
                     Yx[static_cast<std::size_t>(i) * nrhs + w] = B[w * N + i];
-            Static::template forward_inplace_multirhs<nrhs, false, true, false, 2>(
+            StaticCut::template forward_inplace_multirhs<nrhs, false, true, false>(
                 A_split.data(), 1, piv_split, 1, Yx.data(), nrhs, 1);
-            Static::template backward_inplace_multirhs<nrhs, false, true, false, 2>(
+            StaticCut::template backward_inplace_multirhs<nrhs, false, true, false>(
                 A_split.data(), 1, piv_split, 1, Yx.data(), nrhs, 1);
             for (int w = 0; w < nrhs; ++w)
                 for (int i = 0; i < N; ++i)
@@ -236,9 +247,8 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             T X[nrhs * N];
             const bool ok_dyn =
                 Dynamic::solve_multirhs(N, nrhs, A_other.data(), 1, piv, 1, B, X, 1, N, oot);
-            T Xc[nrhs * N];
-            Dynamic::template substitute_multirhs<2>(N, nrhs, A_other.data(), 1, piv, 1, B, Xc, 1,
-                                                     N);
+            T Xc[nrhs * N] = {};
+            DynamicCut::substitute_multirhs(N, nrhs, A_other.data(), 1, piv, 1, B, Xc, 1, N);
             TDLS_CHECK_BITWISE(X_ref, Xc, static_cast<std::size_t>(nrhs) * N);
             TDLS_CHECK(ok_dyn);
             TDLS_CHECK_BITWISE(A_split.data(), A_other.data(), static_cast<std::size_t>(N) * N);
@@ -250,6 +260,10 @@ void multirhs_case(const int count, const double bound, const std::uint64_t seed
             for (int e = 0; e < nrhs * N; ++e)
                 Y[e] = B[e];
             Dynamic::substitute_inplace_multirhs(N, nrhs, A_other.data(), 1, piv, 1, Y, 1, N);
+            TDLS_CHECK_BITWISE(X_ref, Y, static_cast<std::size_t>(nrhs) * N);
+            for (int e = 0; e < nrhs * N; ++e)
+                Y[e] = B[e];
+            DynamicCut::substitute_inplace_multirhs(N, nrhs, A_other.data(), 1, piv, 1, Y, 1, N);
             TDLS_CHECK_BITWISE(X_ref, Y, static_cast<std::size_t>(nrhs) * N);
 
             std::copy(A0, A0 + N * N, A_other.begin());
