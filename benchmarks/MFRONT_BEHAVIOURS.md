@@ -263,8 +263,9 @@ each column. Nothing was built nor run for them.
   first (`pivot_search = InColumnDeferred`), and
   `relative_pivot_threshold` is 1, no longer 0.1. Other settings were
   tried on samples (sections 5.3, 6.3 and 7.3). `Physical` and the code
-  generation knobs are not options of the keyword: the constant of the
-  generated code was edited.
+  generation knobs were not options of the keyword then: the constant
+  of the generated code was edited. Since 2026-12-31 TFEL `master` has
+  an option for every knob but `layout`.
 - **Machine.** One Ryzen 7 9800X3D and one RTX 5080. One version of
   each compiler: GCC 15.3, Clang 22 (with the standard library of
   GCC 13), nvcc 13.0, hipcc of ROCm 10.1.

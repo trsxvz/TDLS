@@ -38,7 +38,7 @@ Two sources, merged here:
 - The first design of the author, `benchmarks/deprecated_DESIGN.md` in
   the repository. Its needs are numbered N1 to N98. It is deprecated:
   this document replaces it.
-- His decisions, D1 to D56 of 2026-12-27 and D57 to D61 of 2026-12-30
+- His decisions, D1 to D56 of 2026-12-27 and D57 to D66 of 2026-12-30
   and 2026-12-31, in a register that he keeps outside the repository
   and that is handed with this document. Each one has his words where
   he wrote some, its evidence and the need that it changes.
@@ -53,7 +53,8 @@ Order of authority:
    document: tell the author.
 3. Nothing else is a rule. The measurement notes that section 18 names
    are evidence, not rules. They are handed with this document and are
-   not in the repository.
+   not in the repository. So is `WORKSTATION.md`, the notes on the
+   machine of the author: its toolchains and its devices.
 
 You can work from this document and the register alone. One part of
 the deprecated design is not copied here and stays good reading: its
@@ -71,8 +72,9 @@ section 4, the idioms taken from other projects.
 A rule without a mark is a choice of the writer, as [W].
 
 A rule with two marks, such as [N75, D9], is a need that a decision
-changed. The text is the rule in force. A mark [D, W] is a decision
-that the writer completed: the register says what the author decided.
+changed. The text is the rule in force. A mark [D, W] or [N, W] is a
+decision or a need that the writer completed: the register, or the
+deprecated design for a need, says what the author decided.
 
 ### 0.3 When something is unclear or wrong
 
@@ -81,8 +83,9 @@ that the writer completed: the register says what the author decided.
 - Section 15 sorts the values in four tables. A locked value is a
   rule. A value of the declaration of the space is a part of the
   identity of the cells: ask before you change one. In the two other
-  tables a default marked N or D is the author's, and a default
-  without such a mark is yours to change. Record the value used.
+  tables a default marked N or D is the author's. A default without
+  such a mark is yours to change, and so is the part that a row gives
+  to W. Record the value used.
 - If two rules of this document contradict each other, stop on that
   point, report it, and go on elsewhere.
 - If a measurement contradicts a fact of section 18, the measurement
@@ -127,10 +130,10 @@ that the writer completed: the register says what the author decided.
 - **[D1]** The harness makes the measurements that the autotuner (issue
   #7) needs. An AI asks for cells, alone or in groups, has them built
   and measured, reads the records and picks again. It explores a small
-  part of a space of millions of cells. The harness can also measure a
-  whole space, when that is wanted.
-- **[D3]** A selection goes from one cell to the whole space. The
-  harness forbids no size and never needs a complete space.
+  part of a default sweep of billions of cells (4.1). The harness can
+  also measure it whole, when that is wanted.
+- **[D3]** A selection goes from one cell to the whole default sweep.
+  The harness forbids no size and never needs a complete space.
 - **[D7]** The harness measures and records. It does not choose, does
   not judge and gives no verdict. The tools that read the records
   conclude. What can be optional is optional: the harness is flexible
@@ -168,9 +171,10 @@ that the writer completed: the register says what the author decided.
   (decided by the author on 2026-12-20).
 - The first target is TiledLUpp, the only family used in production.
 - **[D59]** Numerical stability and robustness are in the scope of the
-  harness, beside the performance, as issue #8 asks. The stability
-  knobs are swept (4.1), some sets are difficult on purpose (7.1), and
-  the check gives the figures (section 8).
+  harness, beside the performance, as issue #8 asks. The pivot search
+  and its relative threshold are swept, the other stability knobs are
+  on request (4.1), some sets are difficult on purpose (7.1), and the
+  check gives the figures (section 8).
 
 ## 2. Vocabulary
 
@@ -183,7 +187,9 @@ One word, one meaning.
 | backend | how the systems are launched: `openmp`, `cuda`, `hip` |
 | target | a backend with its number of threads on CPU: `cpu_one_thread`, `cpu_every_core`, `cuda`, `hip`. Never an architecture. A request that gives a number of threads keeps `cpu_every_core`: a reader splits by the threads too |
 | axis | one dimension of the space |
-| compile-time axis | an axis whose value is fixed when the cell is built: dimension, precision, knobs, placement, batch layout, case. Nearly every value is another code; the dimension of the Dynamic solver is the exception (section 4.6) |
+| compile-time axis | an axis whose value is fixed when the cell is built: the rows of 4.1 marked "compile time". Nearly every value is another code; the dimension and the number of right-hand sides of the Dynamic solver are the exceptions (section 4.6) |
+| default sweep | on each axis, what is swept by default in the performance tests: a selection of values (section 4.1) |
+| on request | said of a cell or of a value that the harness can generate and that the default sweep leaves out: a request names it |
 | run-time value | what one executable sweeps: system set, batch size, threads, block size |
 | knob | a field of the configuration of a solver |
 | operand | the matrix, the right-hand side or the pivots of one system. The solution takes the place and the stride of the right-hand side |
@@ -205,7 +211,7 @@ One word, one meaning.
 | part | one product of values inside a request (section 14) |
 | job | one of the pieces that a run is cut into for a scheduler: a list of cells, with its own driver and its own pair of record files (section 5.7). A run that is not cut has one job |
 | build tree | one directory of generated files and executables, for one host compiler and its GPU compilers |
-| build of a cell | the code of one cell as it was compiled. Its name is a digest of every file that its compilations read, of their command lines, of the compilers and of the core (section 5.4). Another commit of the library, another flag or another compiler is another build |
+| build of a cell | the code of one cell as it was compiled. Its name is a digest of every file that its compilations read, of their command lines, of the compilers and of the core (section 5.4). Another flag or another compiler is another build, and so is another commit of the library when it changes a file that these compilations read |
 | system set | a named population of systems, synthetic or captured |
 | table | the systems of one sample when a transfer is masked: few enough to stay in the cache |
 | window | the part of a table that a CPU thread copies to its own buffer before its clock starts |
@@ -251,19 +257,19 @@ Read the headers: they are the authority. This page only orients.
     `runtime_indices`, `layout`. Their types are in
     `solvers/options.hpp`: `Schedule`, `RowInterchange`,
     `CodegenPolicy`, `MatrixLayout`. Their defaults are in
-    `config.hpp`, and nowhere in this document.
+    `config.hpp`, the one authority on them.
   - Stability knobs: `pivot_search`, of type `PivotSearchPolicy`,
     `relative_pivot_threshold`, `oot_pivot_threshold`,
     `oot_first_acceptable`, `singular_floor`.
   - `pivot_search` says where the pivot of a column is searched.
     `InColumnDeferred` and `InColumnImmediate` search the whole column,
     and no multiplier exceeds the inverse of
-    `relative_pivot_threshold`. They run the same operations in the
-    same order, and can differ by rounding. `InTile` searches the tile
-    first, and goes below it only when no entry of the tile reaches
-    `oot_pivot_threshold`: the multipliers below the tile are not
-    bounded. `oot_pivot_threshold` and `oot_first_acceptable` are read
-    under `InTile` only.
+    `relative_pivot_threshold`, under the conditions below. They run
+    the same operations in the same order, and can differ by rounding.
+    `InTile` searches the tile first, and goes below it only when no
+    entry of the tile reaches `oot_pivot_threshold`: the multipliers
+    below the tile are not bounded. `oot_pivot_threshold` and
+    `oot_first_acceptable` are read under `InTile` only.
   - 14 entry points: `factorize`, `factorize_forward_inplace`, `solve`,
     `solve_inplace`, `substitute`, `substitute_inplace`,
     `substitute_canonical`, `solve_multirhs`, `solve_inplace_multirhs`,
@@ -286,6 +292,9 @@ Read the headers: they are the authority. This page only orients.
     finite.
   - The refusal, and the bound of the multipliers under
     `InColumnDeferred`, need IEEE arithmetic: `-ffast-math` voids both.
+    Where the target is not known to have a fused multiply-add, that
+    bound also falls when the compiler fuses at one place only
+    (`config.hpp`).
   - What the counter counts depends on `pivot_search`. Under the two
     `InColumn` values it counts the pivots taken from a row below the
     tile. Under `InTile` it counts the weak pivots. It counts them also
@@ -296,8 +305,9 @@ Read the headers: they are the authority. This page only orients.
     only. No substitution reads them.
   - A substitution can take another configuration than the
     factorization that it follows. `row_interchange` alone fixes the
-    format of the factors, and `tdls::same_factor_format` says whether
-    two configurations share it.
+    format of the factors, in both solvers, and
+    `tdls::same_factor_format` says whether two configurations share
+    it.
   - In the Static solver the template flags `internal_matrix`,
     `internal_rhs` and `internal_piv` say whether an operand is an
     array local to the caller or is reached through a pointer and a
@@ -329,24 +339,25 @@ Read the headers: they are the authority. This page only orients.
 
 | Axis | Values | Kind |
 |---|---|---|
-| dimension N | every value from 1 to 32; optional list, off by default: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128 | compile time; a cell of the Dynamic solver hands it to the solver at run time (4.6) |
-| precision | `float`, `double` | compile time |
+| dimension N | every value from 1 to 32; optional list, off by default: 36, 40, 44, 48, 52, 56, 60, 64, 96, 128; any other on request | compile time; a cell of the Dynamic solver hands it to the solver at run time (4.6) |
+| precision | `float`, `double`; `long double` on request, on CPU only | compile time |
 | solver | Static, Dynamic | compile time |
 | `tile_size` | 3, 4, 5, 6; and one single tile, `tile_size = N`, where none of them reaches N, up to N = 20 | compile time |
 | `schedule` | `RightLooking`, `LeftLooking` | compile time |
 | `row_interchange` | `Logical`, `Physical` | compile time |
 | `pivot_search` | `InColumnDeferred`, `InColumnImmediate`, `InTile` | compile time |
 | `relative_pivot_threshold` | 1, 0.1, 0.01; any other value of (0, 1] on request | compile time |
+| `oot_pivot_threshold`, `oot_first_acceptable`, `singular_floor` | their defaults; any other value on request | compile time |
 | `unroll_loops` | `Forced`, `CompilerChoice` | compile time |
 | `inline_functions` | `Forced`, `CompilerChoice` | compile time |
 | `runtime_indices` | `Tested`, `Indexed` | compile time |
 | `layout` | `RowMajor`, `ColMajor` | compile time |
-| placement of the matrix, of the right-hand side, of the pivots | `local`, `shared` (GPU only), `batch` | compile time |
-| batch layout | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU; on GPU AoSoA of the warp size read on the device, or of a width that a request gives, a power of two up to 256 | compile time |
-| case | each entry point, and two sequences (4.4) | compile time |
-| second configuration of a sequence | another `tile_size`, `unroll_loops`, `inline_functions` or `runtime_indices` for its substitutions (4.4) | compile time |
-| number of right-hand sides | 2 to 6, for the entry points with several right-hand sides and for the two sequences; also 1 for the two stages `forward_inplace_multirhs` and `backward_inplace_multirhs`; N at most for the canonical cases | compile time; run time in the Dynamic solver (4.6) |
-| `pass_width` | 0 to 6, for the same entry points | compile time |
+| placement of the matrix, of the right-hand side, of the pivots | `local`, `shared` (GPU only), `batch`, in the forms of 4.2; the other combinations on request | compile time |
+| batch layout | AoS; SoA; AoSoA of width 4, 8, 16 or 32 on CPU, another width on request; on GPU AoSoA of the warp size read on the device, or of a width that a request gives, a power of two up to 256 | compile time |
+| case | each entry point, and three sequences (4.4) | compile time |
+| second configuration of a sequence | another `tile_size`, `unroll_loops`, `inline_functions` or `runtime_indices` for its substitutions (4.4); the other solver on request | compile time |
+| number of right-hand sides | 2 to 6, for the entry points with several right-hand sides and for the two sequences of the tangent operator; also 1 for the two stages `forward_inplace_multirhs` and `backward_inplace_multirhs`; another number on request; N at most for the canonical cases and for these two sequences | compile time; run time in the Dynamic solver (4.6) |
+| `pass_width` | 0 to 6, another width on request, for the `_multirhs` entry points and for the sequences that call one | compile time |
 | launch bound | `(256, 1)`; another bound or none on request (11.6) | compile time, GPU |
 | system set | section 7 | run time |
 | batch size | number of systems | run time |
@@ -362,11 +373,19 @@ Read the headers: they are the authority. This page only orients.
   `Forced` and `CompilerChoice`. Their third value, `Forbidden`, is a
   convenience for tests and is not swept. `runtime_indices` is swept
   over `Tested` and `Indexed`.
-- **[N9, D57, D59]** The stability knobs are swept too. `pivot_search`
-  takes its three values, on every factorization. Whether
-  `oot_pivot_threshold`, `oot_first_acceptable` and `singular_floor`
-  leave their defaults is open (section 17). A record states the
-  values of all of them, since they decide how often rows move.
+- **[N9, D57, D59]** Two stability knobs are swept too: `pivot_search`,
+  over its three values, and `relative_pivot_threshold`, on every
+  factorization. A record states the values of all the stability
+  knobs, since they decide how often rows move.
+- **[D62]** The three others, `oot_pivot_threshold`,
+  `oot_first_acceptable` and `singular_floor`, keep their defaults in
+  the default sweep, and a request can give them any value. The library
+  refuses a `singular_floor` that is not positive or that exceeds
+  `oot_pivot_threshold`, under every value of `pivot_search`: a request
+  that breaks this rule is not a cell. **[W]** The two `InColumn` values
+  do not read `oot_pivot_threshold`: a request gives the floor alone
+  there, and the generated file raises the other knob to it where the
+  rule asks for it.
 - **[D60]** `relative_pivot_threshold` takes 1, 0.1 and 0.01. 1 takes
   the largest candidate, and the solver compiles no test. 0.1 is the
   default of CooperativeLUpp. 0.01 lets a multiplier reach 100. The
@@ -374,11 +393,12 @@ Read the headers: they are the authority. This page only orients.
   between these teaches nothing more. A request can give any other
   value of the range.
 - **[N10]** Every axis is swept, the placement and the block size
-  included. The space is the full product of the axes. A request
-  selects a part of it and never redefines it. The selection is free:
-  any combination can be measured and any combination left out, down
-  to one cell. Only the selected cells are generated and compiled. No
-  compile-time axis becomes a run-time parameter to save cells.
+  included. The space is the full product of the axes, with the values
+  on request. A request selects a part of it and never redefines it.
+  The selection is free: any combination can be measured and any
+  combination left out, down to one cell. Only the selected cells are
+  generated and compiled. No compile-time axis becomes a run-time
+  parameter to save cells.
 - **[N97, D20]** The tile sizes 3 to 6 are swept on every dimension.
   Where none of them reaches N, a single tile is one more value of the
   axis, `tile_size = N`, up to N = 20 in `float` and in `double`. The
@@ -389,12 +409,27 @@ Read the headers: they are the authority. This page only orients.
   cell is detected and not silently absent.
 - The declaration holds two things for each axis: the values that
   `"*"` stands for in a request (section 14.1), and the rule that says
-  whether another value is valid. A value outside the first list is
-  written in the request: a dimension of the optional list, a single
-  tile above N = 20, another relative threshold, another AoSoA width,
-  another launch bound.
+  whether another value is valid. **[D62]** They answer two different
+  questions:
+  - what is swept by default in the performance tests: the default
+    sweep, a selection, which leaves out what has no interest;
+  - what the harness can generate: any cell that the library allows,
+    with any value of any knob. A value that the library refuses, such
+    as `RowInterchange::Auto`, gives no cell.
+
+  What the default sweep leaves out is written in the request: another
+  dimension, another tile size, `Forbidden`, another relative
+  threshold, another number of right-hand sides, another pass width,
+  another AoSoA width, another launch bound, another placement (4.2),
+  `long double`. On a device `long double` is `double`: it is a
+  precision on CPU only.
 - The declaration also holds the default of each knob, copied from
-  `config.hpp`. A self-test compares the two.
+  `config.hpp`. A self-test compares the two. The defaults of
+  `oot_pivot_threshold` and of `singular_floor` depend on the
+  precision: the declaration holds one for each precision. **[W]** In
+  `long double` the default of `singular_floor` is too small for a
+  `float` of Python: the declaration holds the expression of
+  `config.hpp` for it.
 - **[N17]** The space grows without touching what exists: a new value
   adds cells and changes none. **[W]** An axis added later states the
   value that the older cells had, so that old records are still read.
@@ -402,23 +437,39 @@ Read the headers: they are the authority. This page only orients.
   13.5). The design asked it of every cell of the space; for a cell
   that no request names, the declaration answers instead: valid or
   not, and which cell stands for it.
-- The space holds about half a billion cells on CPU and four billion
-  on a GPU (computed). The second configuration of the sequences makes
-  most of them. The space is declared whole and never needs to be built
-  whole. The driver prints the number of cells of a request before it
-  builds anything (section 14).
+- The default sweep holds about 0.44 billion cells on CPU and 3.1
+  billion on a GPU (computed). What is on request only is not counted.
+  The second configuration of the sequences makes most of them. The
+  space is declared whole and never needs to be built whole. The driver
+  prints the number of cells of a request before it builds anything
+  (section 14).
 
 ### 4.2 Placements
 
-- **[N11]** On GPU, each operand is `local` to the thread or remote.
-  The remote memory of a cell is the shared memory or the batch in
-  global memory, never both: 15 placements. The remote operands take
-  one of three batch layouts, AoS, SoA and AoSoA: 43 forms per backend.
-  `factorize` has no right-hand side, so it has fewer forms.
+- **[N11]** On GPU, each operand is `local` to the thread or remote. In
+  the default sweep the remote memory of a cell is the shared memory or
+  the batch in global memory, never both: 15 placements. The remote
+  operands take one of three batch layouts, AoS, SoA and AoSoA: 43
+  forms per backend. `factorize` has no right-hand side, and two stages
+  can leave the pivots unread (4.4): these cases have fewer forms.
 - **[N11]** On CPU there is one memory. The operands are solved in
   place in the batch, in one of six batch layouts (AoS, SoA, AoSoA of
   4, 8, 16 and 32), or all three are copied into arrays local to the
   thread: 7 forms.
+- **[D62]** These 43 and 7 forms are the default sweep. The other
+  combinations of places are cells on request:
+  - on a GPU, shared memory and the batch in one cell. It follows the
+    rules of a batch mixed with a masked operand (7.3, 11.3). **[W]**
+    The two places take the one batch layout of the name;
+  - on CPU, operands in the batch beside local ones. With the matrix
+    and the right-hand side in the batch and local pivots, an entry
+    point that factorizes and solves is on a batch (7.3). A snippet of
+    the documentation of the library has this form
+    (`docs/snippets/tiled_lupp/batch_openmp.cpp`);
+  - **[W]** defined at the step that first builds one (section 16): a
+    CPU cell that mixes the batch with a masked operand (7.3), since no
+    rule says how a thread follows the table and the batch together;
+    and a GPU cell with two batch layouts, since a name holds one.
 - **[N11]** A form in the batch keeps its memory traffic in the
   measure. A local operand has its transfers masked (section 7.3).
 - **[N11, D22, D52]** The widths of AoSoA are a list in the declaration
@@ -429,6 +480,8 @@ Read the headers: they are the authority. This page only orients.
   given by the preset of the machine when the build host has no
   device. A request can give another width. **[W]** That width is a
   power of two, 256 at most, so that a table holds whole packs (7.3).
+  **[D62]** On CPU a request can give another width too, under the same
+  rule.
   **[D52]** The width is always written as a number in the name of
   the cell and in its rows. A request may write `aosoa_warp`: the
   driver resolves it to the number of the device.
@@ -439,10 +492,10 @@ Read the headers: they are the authority. This page only orients.
 - **[D13]** In AoS and AoSoA the stride is a compile-time value, given
   to the Static solver as a template argument. In SoA the stride is a
   run-time value, given as a function argument: the number of systems
-  of the batch, or the number of threads of the block in shared
-  memory. The number of systems, so the number of AoSoA packs, is a
-  run-time value in every layout. A last pack that is not full holds
-  room that is not used.
+  of the batch, or a little more (10.2), or the number of threads of
+  the block in shared memory. The number of systems, so the number of
+  AoSoA packs, is a run-time value in every layout. A last pack that is
+  not full holds room that is not used.
 - **[D13, W]** The Dynamic solver has no template stride. One of its
   cells passes the same stride as a function argument, written as a
   literal; the compiler keeps it where it inlines. For this solver
@@ -454,7 +507,8 @@ Read the headers: they are the authority. This page only orients.
 - **[D23]** Whatever the batch layout and the `layout` of the matrix,
   every cell solves the same system A x = b, never the transposed one.
   A set gives the entry A(i, j); each cell stores it in its own layout.
-  One exception, from the writer: a prescribed set (section 7.1).
+  One exception, from the writer and widened by D61: a prescribed set
+  (section 7.1).
 
 ### 4.3 Why these axes are swept
 
@@ -479,34 +533,50 @@ One line each. The figures are in section 18.
   first ones are those of a behaviour generated by MFront, for its
   tangent operator:
   - `factorize_then_substitute_inplace`: `factorize`, then
-    `substitute_inplace` once per column;
+    `substitute_inplace` once per column. The columns are the first
+    canonical ones, from 0, as in the code that MFront generates.
+    **[W]** The timed code writes each one, zeros and a 1, just before
+    its call, as that code does;
   - `factorize_then_substitute_canonical_multirhs`: `factorize`, then
     the canonical substitution of all its columns in one call. TFEL
     has this form after its release 5.2.0. Both sequences stay.
-- In a sequence the substitutions are skipped for a system that
-  `factorize` refused, as `solve_inplace` does inside the library.
+- In a sequence the substitutions are skipped for a system that the
+  factorization refused, as `solve_inplace` does inside the library.
 - **[D43]** There is no separate case for "`solve_inplace` at each
   Newton iteration": it is the case `solve_inplace`.
+- **[D64]** A third sequence,
+  `factorize_forward_inplace_then_backward_inplace_multirhs`, is
+  `solve_inplace` cut in its two halves, on one column. It is the solve
+  of a Newton iteration, not a sequence of the tangent operator. It
+  exists so that each half can have its own configuration. With one
+  configuration it gives the solution of `solve_inplace`, with the same
+  bits where the compiler fuses the two codes alike.
 - **[N13]** A sequence with several columns takes their number from the
   axis of the right-hand sides.
 - **[D58]** A sequence has one configuration for all its calls, as in
-  the code that MFront generates, or two: one for `factorize` and one
-  for its substitutions. A pair is a cell only when
+  the code that MFront generates, or two: one for the call that
+  factorizes and one for its substitutions. A pair is a cell only when
   `tdls::same_factor_format` is true for it: both have the same
   `row_interchange`. **[W]** The timed unit holds this test in a
   `static_assert`, since no entry point can make it. Both also have the
-  same `layout`: otherwise the substitutions solve the transposed
-  system, against D23. The second configuration then differs from the
-  first by `tile_size`, `unroll_loops`, `inline_functions` and
-  `runtime_indices` only: the substitutions read neither `schedule` nor
-  the stability knobs, and `factorize` does not read `pass_width`.
-- A canonical case has N columns at most: a canonical cell with more
-  columns than N is not valid in the space. `substitute_canonical`
-  takes the index of its column: a cell gives it the rank of the
-  system modulo N, a run-time value, so that every column is measured.
-  The form with several columns takes the index of the first one: a
-  cell writes the literal 0 there, as the code that MFront generates
-  does, alone or in a sequence.
+  same `layout`: `factorize` does not read it, so that two layouts
+  would give no other cell, and the two halves of `solve_inplace` need
+  the same one. The second configuration then differs from the first by
+  `tile_size`, `unroll_loops`, `inline_functions` and `runtime_indices`
+  only: the substitutions read neither `schedule` nor the stability
+  knobs, and the call that factorizes does not read `pass_width`.
+- **[D65]** The substitutions of a sequence can also take the other
+  solver, Static or Dynamic: each reads the factors of the other. Such
+  a cell is on request only: the default sweep holds none, since it has
+  no interest. The rules of 4.6 hold for the calls of the Dynamic
+  solver.
+- A canonical case has N columns at most, and so has each sequence of
+  the tangent operator: a cell with more columns than N is not valid in
+  the space. `substitute_canonical` takes the index of its column: a
+  cell gives it the rank of the system modulo N, a run-time value, so
+  that every column is measured. The form with several columns takes
+  the index of the first one: a cell writes the literal 0 there, as the
+  code that MFront generates does, alone or in a sequence.
 - **[N13]** Each case is measured apart. A consumer weighs the cases by
   its own workload.
 - **[N14, W]** A case states what it needs before the timed region,
@@ -530,14 +600,18 @@ What each entry point reads, writes and returns, from its signature:
 | `substitute_inplace` | the factors, the pivots, b | x in place of b | nothing |
 | `substitute_canonical` | the factors, the pivots, a column index | x | nothing |
 | `substitute_multirhs`, `substitute_inplace_multirhs`, `substitute_canonical_multirhs` | as the three above, with several columns | as the three above | nothing |
-| `forward_inplace_multirhs`, `backward_inplace_multirhs` | the factors, the pivots, the columns | the columns, in place | nothing |
+| `forward_inplace_multirhs`, `backward_inplace_multirhs` | the factors, the pivots except below, the columns | the columns, in place | nothing |
+
+Under `Physical`, `backward_inplace_multirhs` in `RowMajor` and
+`forward_inplace_multirhs` in `ColMajor` do not read the pivots, in both
+solvers.
 
 What a cell keeps of it, so that the compiler removes no work:
 
 - The result of a case is what its user keeps:
   - `factorize`: the N x N factors and the N pivots;
   - `factorize_forward_inplace`: the same, and the half-solved column;
-  - every other entry point and the two sequences: the columns of the
+  - every other entry point and the three sequences: the columns of the
     solution, or for `forward_inplace_multirhs` the columns that it
     leaves.
 - The result is always stored where the check can read it (section
@@ -548,17 +622,16 @@ What a cell keeps of it, so that the compiler removes no work:
   user who keeps the solution alone gets the same code.
 - The returned value of the six entry points that factorize is stored
   in an array of flags of its own, one per system or per slot, as the
-  snippets of the library do. A sequence stores the flag of its
-  `factorize`. The eight others have no flag: every system that the
+  snippets of the library do. A sequence stores the flag of its call
+  that factorizes. The eight others have no flag: every system that the
   preparation accepted counts as solved.
 - The time is per system launched. A system that the solver refuses
   costs less: on several tiles the factorization stops at the bad
-  pivot, on a single tile of the Static solver the elimination goes to
-  its end. The row gives their number (section 8).
+  pivot, on a single tile the elimination goes to its end, in both
+  solvers. The row gives their number (section 8).
 - A substitution runs on every system, also on those that the
   preparation refused, so that its work does not depend on the set.
-  The Static solver leaves a valid pivot array after a refusal; read
-  it in the Dynamic solver before its cells are built. These systems
+  Both solvers leave a valid pivot array after a refusal. These systems
   are counted as refused and have no error.
 
 ### 4.5 Equal cells
@@ -577,28 +650,50 @@ What a cell keeps of it, so that the compiler removes no work:
   equal. Two cells that one compiler happens to build as one code are
   not equal either.
 - **[N15]** The rule is written once, in the declaration of the space.
-  Known equalities, read in the library and checked on the code of
-  four compilers:
+  Known equalities, all read in the library. Each one says what was
+  compiled with GCC, Clang, nvcc and hipcc: "census", many pairs of
+  cells on 2026-12-25, over the 13 entry points of that day
+  (`10-dossier/equivalence-census.md`,
+  `10-dossier/equivalence-census-gpu.md`); "sample", one or two cells
+  on 2026-12-31; "read", none.
   - In the Static solver, a pass width at or above the number of
     right-hand sides, and the pass width 0, are one pass: one cell,
     named with the width 0. In the Dynamic solver every width is
-    another code (4.6).
+    another code (4.6). (Census.)
   - The Dynamic solver ignores `unroll_loops` and `runtime_indices`.
+    (Census.)
   - Only the six entry points that factorize read `schedule` and the
     stability knobs. The eight others are one cell under all their
-    values, in both solvers.
-  - A sequence reads a knob when one of its calls reads it. Both
-    sequences read `schedule` and the stability knobs. The sequence
-    with the canonical substitution of several columns has the pass
-    width of that call. With two configurations, each call reads its
-    own.
+    values, in both solvers. (Census; sample for `pivot_search`, and
+    for every stability knob in the Dynamic solver.)
+  - `oot_pivot_threshold` and `oot_first_acceptable` are read under
+    `InTile` only. A single tile of the Static solver does not read
+    `oot_first_acceptable`. (Sample.)
+  - A sequence reads a knob when one of its calls reads it. Every
+    sequence reads `schedule` and the stability knobs. A sequence that
+    calls a `_multirhs` entry point has the pass width of that call,
+    and `factorize_then_substitute_inplace` has none. With two
+    configurations, each call reads its own: a knob that one call alone
+    reads has one value, that of this call, and gives one cell **[W]**.
+    (Read.)
+  - A stage that does not read the pivots (4.4) is one cell whatever
+    their place. (Census on GPU; on CPU read, and run with a null
+    pointer.)
   - A tile size at or above N is a single tile. In the Static solver a
     single tile ignores `tile_size` and `schedule`, under both row
     interchanges and in every entry point: one cell stands for all of
-    them. It reads `pivot_search`: the three values stay three cells.
+    them. (Census.) It reads `pivot_search`: the three values stay three
+    cells. With a relative threshold of 1, `InTile` and
+    `InColumnImmediate` differ there by the counter alone, which the
+    timed code drops. Their code is then the same under
+    `inline_functions = Forced` and differs under `CompilerChoice`, with
+    GCC 15.3 and with Clang 22 (sample, 16 cells each, one cell a unit).
+    They are not declared equal: their counters differ in the rows, and
+    the hash shows where they are one code [N45].
   - In the Static solver `runtime_indices` governs arrays local to the
     thread, and not all of them. Where the table below says "no", the
-    two values are one cell.
+    two values are one cell. (Census; sample for
+    `factorize_forward_inplace`.)
 - `factorize` does not read `layout`. Its two cells are still not
   equal: by D23 they receive A and its transpose, so they do not have
   the same run-time values.
@@ -659,14 +754,17 @@ The place of the pivots never decides.
   tile size and the schedule are compiled in. At N = 4 the tile sizes
   4, 5 and 6 are three cells, each named by its number.
 - **[D40]** In the Dynamic solver each pass width from 0 to 6 is
-  another code. All seven are in the space. 0 is the default of the
-  library.
-- The local arrays of a Dynamic cell have a size that is a constant of
-  the declaration of the space: 32 elements per side for the
-  dimensions up to 32, 128 for the optional list. It never depends on
-  the request, so that a cell name always means the same code. Sized
-  by the dimension of the cell, the arrays would let the compiler see
-  it. The size is recorded. On a GPU, local arrays of 128 per side
+  another code. All seven are in the default sweep. 0 is the default of
+  the library.
+- The local arrays of a Dynamic cell have sizes that are constants of
+  the declaration of the space: 32 elements per side for the dimensions
+  up to 32, 128 for those up to 128, then the next power of two
+  **[W]**. In a case that has the axis of the right-hand sides, their
+  local array has that side too, and 6 columns, then the next power of
+  two beyond 6 **[W]**. They never depend on the request, so that a cell
+  name always means the same code. Sized by the dimension or by the
+  number of columns of the cell, the arrays would let the compiler see
+  them. The sizes are recorded. On a GPU, local arrays of 128 per side
   rarely fit the stacks: the visits of such a cell are not launched,
   with that reason (section 13.5).
 - **[N83]** The Dynamic solver gives a cheap first coverage: with
@@ -709,6 +807,8 @@ The tree of the design, with the driver and one executable per cell:
 benchmarks/
   DESIGN.md            the rules: this document
   deprecated_DESIGN.md the first design, kept for a while
+  MFRONT_BEHAVIOURS.md the inventory of the behaviours of MFront, for the law harness (17)
+  mfront_behaviours.tsv its table, one row per behaviour
   README.md            the guide of the AI or of the person who drives
   CMakeLists.txt       the options, the backends found, the core, the toolchain file
   core/                the harness core, compiled once per build tree and backend
@@ -740,9 +840,9 @@ The names `solvers/tiled_lupp` and the like mirror `include/tdls`,
 `tests`, `examples` and `docs/snippets`. What is below these
 directories is **[free]**.
 
-Outside `benchmarks/` the harness touches three things: the option in
-the top `CMakeLists.txt`, a line of `.gitignore` for the results, and a
-job of the CI for the tests that need no quiet machine.
+Outside `benchmarks/` the harness touches two things: the option in the
+top `CMakeLists.txt`, and a job of the CI for the tests that need no
+quiet machine. `.gitignore` already names the results.
 
 ### 5.3 The build tree
 
@@ -764,11 +864,14 @@ job of the CI for the tests that need no quiet machine.
   `TDLS_BENCHMARKS_BACKENDS` (a list among `openmp`, `cuda`, `hip`) and
   `TDLS_BENCHMARKS_FAMILIES` (a list of families). A fourth one names
   the directory of the library to measure, so that two versions of the
-  library can be compared (N85); the declaration of the space says
-  from which version each knob exists. The core takes `hash01.hpp`
-  and what it includes from the repository that holds the harness,
-  never from that directory: a set does not change with the version
-  that is measured.
+  library can be compared (N85); the declaration of the space says from
+  which version each knob exists. **[W]** It serves the versions that
+  have the entry points, the types of the knobs and the static strides
+  that the timed units use: from commit `a6d0ffc` of `main` on, the
+  library that this document describes. The release 0.3.0 is too old.
+  The core takes `hash01.hpp` and what it includes from the repository
+  that holds the harness, never from that directory: a set does not
+  change with the version that is measured.
 - CMake does not know the cells. A new request never reconfigures
   CMake.
 - **[N44]** The cells are compiled at `-O3`, the only level measured.
@@ -859,10 +962,10 @@ The toolchain file that CMake writes, as an illustration:
     symbols and the functions of the C++ library are not concerned;
   - a helper of a header of the harness that both units include has
     internal linkage, so that each unit has its own copy.
-- **[N76, D14]** A timed unit includes the header of its solver, the
-  header of its case, the header of its backend and `core/cell.hpp`.
-  Nothing else, and not the whole library. A change of another file of
-  the core never recompiles a cell.
+- **[N76, D14]** A timed unit includes the header of its solver, or of
+  its two solvers [D65], the header of its case, the header of its
+  backend and `core/cell.hpp`. Nothing else, and not the whole library.
+  A change of another file of the core never recompiles a cell.
 - **[N77]** The core is compiled once per build tree and backend. It
   instantiates no template of the library.
 - **[N81]** The generated sources are stable: the same cell gives the
@@ -898,7 +1001,10 @@ The toolchain file that CMake writes, as an illustration:
 - **[N43]** The build of each cell is recorded: the whole command
   lines, the compile time, the peak memory of the compilation, the size
   of the code, and on GPU the registers per thread, the stack frame and
-  the spills that the compiler reports.
+  the spills that the compiler reports. **[W]** The size of the code is
+  that of the sections that the hash covers (5.6), in bytes: the timed
+  code and its constants, on a GPU those of the device code. The size
+  of the executable would mostly count the harness.
 - **[N43]** The record also holds the number of functions of the
   library that are left out of line in the timed unit, read in its
   object file.
@@ -955,8 +1061,9 @@ The toolchain file that CMake writes, as an illustration:
   - the tokens of the configuration follow each other, so that a
     configuration has a name of its own, a part of the name of its
     cells;
-  - a name is also a valid relative path, and the generated files of a
-    cell live under it in the build tree.
+  - a name is also a valid relative path: the files of a cell live
+    under it in the build tree, but for its support unit, which other
+    cells share and which lives under the path of its own values (6.5).
 - Order of the tokens: family, solver, case, dimension, precision,
   right-hand sides, then the configuration (`pass_width`, `tile_size`,
   `schedule`, `row_interchange`, `pivot_search`,
@@ -980,15 +1087,25 @@ The toolchain file that CMake writes, as an illustration:
     Dynamic solver the tile size is always its number. A request may
     write `single` for both: for the Dynamic solver the driver writes
     the dimension in its place.
-  - **[W]** `relative_pivot_threshold` carries its value as a decimal
-    number: `relative_pivot_threshold_0.1`.
+  - **[W]** A floating-point knob carries its value as `repr` of Python
+    writes the `float`, without a final `.0`:
+    `relative_pivot_threshold_1`, `relative_pivot_threshold_0.1`,
+    `oot_pivot_threshold_1e-06`.
+  - **[D62, W]** `oot_pivot_threshold_1e-06`,
+    `oot_first_acceptable_false` and `singular_floor_1e-30` come after
+    `relative_pivot_threshold`, in this order, each only when the cell
+    reads the knob with another value than its default, that of the
+    precision of the cell.
   - **[D52]** AoSoA carries its width as a number, on every backend:
     `batch_layout_aosoa_32`.
   - A cell with no operand in the batch and none in shared memory has
     `batch_layout_any`.
   - `factorize` has `right_hand_sides_0` and `right_hand_side_any`.
-  - An entry point that has no pass width has `pass_width_any`, and so
-    has every baseline. An entry point that has one writes it as a
+  - **[W]** A stage that does not read the pivots (4.4) has
+    `pivots_any`. Its cell has no pivots among its operands, loads none,
+    and passes a null pointer for them, as a local array.
+  - A case that calls no `_multirhs` entry point has `pass_width_any`,
+    and so has every baseline. A case that calls one writes it as a
     number, also with one column. In the Static solver the one cell
     that stands for the widths at or above the number of columns is
     `pass_width_0`.
@@ -996,22 +1113,31 @@ The toolchain file that CMake writes, as an illustration:
     a substitution, `unroll_loops_any` in the Dynamic solver. The
     generated file gives such an axis the default of the library.
 - Other tokens can follow, in this order, each only when it applies:
+  - **[D65, W]** `substitution_solver_dynamic` or
+    `substitution_solver_static`, for a second solver;
   - **[D58, W]** `substitution_tile_size_5`,
     `substitution_unroll_loops_compiler_choice` and the like, one for
-    each knob on which the second configuration of a sequence differs
-    from the first, in the order of the configuration;
+    each knob that both calls of a sequence read, with two different
+    values, in the order of the configuration. A knob that one call
+    alone reads has its ordinary token only, with the value that this
+    call reads. **[W]** With a second solver, the tile size of the first
+    call is read by the rule of the second one: `single` is N for the
+    Dynamic solver, and N or more is `single` for the Static one. The
+    token is there when the second tile size differs from that value,
+    and a tile size left out takes it;
   - **[D47]** `launch_bound_none`, `launch_bound_128_1` or
     `launch_bound_128` and the like, for a cell built with another
     launch bound than the default;
   - `baseline`, for a baseline cell. It has the name of its cell with
-    `any` for every knob and for the pass width, and no token of a
-    second configuration;
+    `any` for every knob and for the pass width, no token of the three
+    knobs on request and no `substitution_` token;
   - `twin_1`, `twin_2`, for a twin.
 - The name is refused before any path is made from it when the
   declaration of the space does not know it.
 - **[N31, W]** The name holds no backend. A point that exists on two
   backends has one name on both, so that it is compared across them.
-  Some points exist on one side only: shared memory is on GPU only.
+  Some points exist on one side only: shared memory is on GPU only,
+  `long double` on CPU only.
 - The name alone is not the key of a measurement. The key is: the cell
   name, the target, the build of the cell, the run-time values, the
   run, its job and the round (section 13).
@@ -1151,8 +1277,9 @@ families in one descriptor, whose members were close to these.
 - There is one baseline per case, solver, dimension, precision, number
   of right-hand sides, placement, batch layout and, on a GPU, launch
   bound. It ignores every knob.
-- **[D21]** A baseline has one form per backend. Compilers remove what
-  is not used: with no care, one compiler kept 4 loads of 20.
+- **[D21]** A baseline has one form per backend, which the backend
+  provides (6.2). Compilers remove what is not used: with no care, one
+  compiler kept 4 loads of 20.
 - **[D56]** A baseline is checked by its result. Every value that it
   loads reaches a value that it stores: for instance each stored
   element is the sum of a few loaded ones, and each loaded element
@@ -1186,11 +1313,13 @@ families in one descriptor, whose members were close to these.
   needs and what the check needs. It has the values of its cell that
   change the arithmetic: the tile size, the schedule, the row
   interchange, the layout and the stability knobs. In a cell with two
-  configurations they are those of `factorize`. It always has the
-  defaults of the library for `pass_width`, `unroll_loops`,
-  `inline_functions` and `runtime_indices`: these four change the code
-  and not the arithmetic, and with their defaults no wrong code of a
-  compiler is known (section 18.3). It does three things:
+  configurations or two solvers, it follows the call that factorizes.
+  It always has the defaults of the library for `pass_width`,
+  `unroll_loops`, `inline_functions` and `runtime_indices`: these four
+  change the code and not the arithmetic, and with their defaults no
+  wrong code of a compiler is known. That was searched under `InTile`
+  with a relative threshold of 0.1 (section 18.3). It does three
+  things:
   - it makes the factors that a substitution needs, and the half-solved
     columns that `backward_inplace_multirhs` needs;
   - it ends the solve of a case that gives no solution, such as
@@ -1207,12 +1336,12 @@ families in one descriptor, whose members were close to these.
   instruction, which the architecture flags decide. The factors that a
   substitution receives should then have the same bits on every
   backend, and with every host compiler that announces it alike: a
-  self-test compares them (section 7.1). From a machine that has the
-  instruction to one that has not, the bits can differ: whether that is
-  accepted is open (section 17). No kernel of the library other than
-  the timed one runs on the device in the process of a cell: a second
-  kernel could change the stacks of the device (section 11.5) and what
-  the timed kernel finds.
+  self-test compares them (section 7.1). **[D66]** From a machine that
+  has the instruction to one that has not, their last bits can differ:
+  this is accepted. No kernel of the library other than the timed one
+  runs on the device in the process of a cell: a second kernel could
+  change the stacks of the device (section 11.5) and what the timed
+  kernel finds.
 - A support unit depends on the case, the solver, the dimension, the
   precision, the number of right-hand sides and the values named
   above. It does not depend on the four other knobs, on the placement
@@ -1275,8 +1404,9 @@ families in one descriptor, whose members were close to these.
   a compiler to fuse inside the solve.
 - A self-test compares the bits of a set between the compilers of two
   build trees. It compares the factors that the support units make in
-  the same way (6.5). A generator on a device, if one comes, passes
-  the same test against the host before it serves a visit.
+  the same way, between the compilers of one machine only [D66] (6.5).
+  A generator on a device, if one comes, passes the same test against
+  the host before it serves a visit.
 - In the first kinds the right-hand side of a system is drawn as the
   matrix is. It is not computed from a planted solution.
 - How a `float` set is made from the generator is **[free]**, under two
@@ -1303,27 +1433,34 @@ The first kinds **[D55, D61]**:
   Both shares at zero give the still set, where no row moves. Both
   above zero give a set where rows come from both places.
 
-Rules of the prescribed family, from the writer:
+Rules of the prescribed family, from the writer where no mark says
+otherwise:
 
 - Both shares are over the N steps of one system, as a mean over the
   set. The first counts the steps whose exchange takes a row of the
   same tile. The second counts the steps whose exchange takes a row
-  from below the tile. One step does one or the other: the two shares
-  sum to 1 at most.
+  from below the tile, under every value of `pivot_search` **[D61]**.
+  One step does one or the other: the two shares sum to 1 at most.
 - "Inside the tile" depends on the tile size. And the solver factors
   A under `RowMajor` and its transpose under `ColMajor`: moves that
   are designed for A are not those of its transpose. The pivot chosen
   also depends on `pivot_search` and on `relative_pivot_threshold`. So
   a prescribed set is built for the tile size, the `layout`, the
   `pivot_search` and the `relative_pivot_threshold` of its cell, those
-  of `factorize` in a cell with two configurations: the matrix that the
-  solver factors has the moves asked. The four values are parameters of
+  of the call that factorizes in a sequence: the matrix that the solver
+  factors has the moves asked. For the last two values this is a
+  decision of the author **[D61]**. The four values are parameters of
   the set, written in the rows. The driver adds them from the name of
   the cell, with the default of the library where the name says `any`:
   a request writes the four parameters above only. From one value of
   these knobs to another the behaviour is the same and the systems are
   not. This is the one exception to D23, and the reader does not join
   such cells table by table (section 14.4).
+- **[W]** A prescribed set is not built for the three knobs on request
+  (4.1). The shares counted can then leave those asked: with another
+  `oot_pivot_threshold` or `oot_first_acceptable` under `InTile`, and
+  with a higher `singular_floor` under the `InColumn` values when the
+  relative threshold is below 1.
 - A tile size bounds each share: the last row of a tile has no row of
   its tile to exchange with, and the last tile has no row below it. A
   single tile has no row below it at all. A set with a share that a
@@ -1337,8 +1474,16 @@ Kinds that come with the step that needs them **[N20]**:
 
 - uniform entries with a given share set to zero at random. On request
   only [D55];
-- a given condition number;
-- pathological systems, for the stability and the robustness [D59].
+- **[D63]** the difficult sets, for the stability and the robustness
+  [D59]. Each is a kind of its own, and the default values of their
+  parameters are open (section 17):
+  - a given condition number, which is the parameter;
+  - named pathological matrices: the parameter is the name;
+  - rows of very different scales: the parameter is the ratio of the
+    largest scale to the smallest;
+  - matrices that hold a NaN or an infinite, to test the refusal: the
+    parameter says which. The solver must refuse them all (section 3),
+    and the count of refused systems shows it.
 
 **[D55]** No set imitates the Jacobians of a behaviour of MFront. The
 pure LU harness stands for no use; the solve inside a real behaviour is
@@ -1426,15 +1571,16 @@ Captured and stored sets come later (section 17):
   the launch. The check reads the first K slots of the batch.
 - A visit is on a batch when no operand is masked. The local pivots of
   an entry point that factorizes and solves are neither read nor given
-  back (4.4): they do not put a cell on tables. With the matrix and
-  the right-hand side in the batch, such a cell is on a batch, with
-  different systems.
-- Placements that mix the batch with a masked operand exist on GPU
-  only. Their visits on tables are dear: the launch is sized by the
-  operands that live in the batch alone (11.3), so that these stay out
-  of the caches, and it can last seconds where the pivots alone live
-  there. The estimate shows these cells apart, and a request can
-  shorten their launch (11.4). A first request leaves them out.
+  back (4.4): they do not put a cell on tables, nor do the pivots that
+  a stage does not read. With the matrix and the right-hand side in the
+  batch, such a cell is on a batch, with different systems.
+- Placements that mix the batch with a masked operand are in the
+  default sweep on GPU only (4.2). Their visits on tables are dear: the
+  launch is sized by the operands that live in the batch alone (11.3),
+  so that these stay out of the caches, and it can last seconds where
+  the pivots alone live there. The estimate shows these cells apart,
+  and a request can shorten their launch (11.4). A first request leaves
+  them out.
 - **[N93]** On GPU the table is stored in packs of the warp size read
   by the probe, so that the threads of a warp read neighbouring
   addresses.
@@ -1483,6 +1629,8 @@ and 11.4.
   error of the harness. It is computed in `double`, without the
   library and without fused operations. A null system has a null
   error. With several right-hand sides, each column is one solution.
+  For a `long double` cell [D62] it shows nothing under the rounding of
+  `double`, about 1e-16.
 - Before each sample the outputs that have a place of their own are
   filled: with NaN, or with -1 for the pivots (section 9.1). A cell
   that stores nothing then shows: in a trial, cells made to store
@@ -1504,9 +1652,11 @@ and 11.4.
   array holds the interchanges: step j exchanges when its entry is not
   j. Under `Logical` it holds the permutation: the support unit replays
   it as interchanges, then counts the same way.
-- The two counts of solved systems can differ on singular systems
-  when the compiler fuses operations in the timed code: it is not a
-  fault of the harness (section 18.3).
+- The two counts of solved systems can differ on singular systems when
+  the timed code and the support unit do not fuse the same operations.
+  The compiler fuses some by itself in the timed code, and the library
+  writes some under `InColumnDeferred` (6.5). It is not a fault of the
+  harness (section 18.3).
 - When a case gives no solution, the support unit ends the solve before
   the check (6.5).
 - **[D56]** A baseline cell is checked too, bit for bit (6.4). Its row
@@ -1653,15 +1803,15 @@ that only some cells have (section 18.7).
     copy. The same machine code runs at another speed from another
     place in memory, and a new process of the same file keeps its
     place (section 18.6);
-  - on GPU, a helper process that holds another amount of device
-    memory beside each round. The amounts are a list (section 15):
-    nothing in the first round, then two amounts far apart. A run with
-    more rounds takes the list again from its start. Where a device
-    accepts one process only, nothing is held and the row says so. The
-    size of the batch is computed as if the largest amount were held,
-    so that it is the same in every round: the driver gives the cell
-    process the amount held and the largest one, and the plan takes
-    the free memory read, plus the first, minus the second.
+  - on GPU, a helper process that holds another amount of device memory
+    beside each round. The amounts are a list (section 15): nothing in
+    the first round, then two amounts far apart. A run with more rounds
+    takes the list again from its start. Where a device accepts one
+    process only, nothing is held and the row says so. The size of the
+    batch is computed as if the largest amount were held, so that it is
+    the same in every round: the driver gives the cell process the
+    amount held and the largest one, and the plan of the memory (10.2,
+    11.3) takes the free memory read, plus the first, minus the second.
 - **[D46]** The rounds solve the same systems: the same tables and the
   same batch.
 - **[D46]** The records keep one row per visit and per round. The
@@ -1797,10 +1947,10 @@ that only some cells have (section 18.7).
 - A local array of a cell is a plain local array of its function or of
   its kernel, never a member of a structure: in a structure it loses
   the alignment that the compiler gives it (section 18.5).
-- The strides of the library are `int`: with SoA, where the stride is
-  the number of systems, a batch holds fewer than 2^31 systems. An
-  array may hold more elements: the library computes its offsets in 64
-  bits.
+- The strides of the library between two elements are `int`: with SoA,
+  where the stride is the number of systems or a little more, a batch
+  holds fewer than 2^31 systems. An array may hold more elements: the
+  library computes its offsets in 64 bits.
 
 ### 10.3 The table and the window
 
@@ -2071,7 +2221,9 @@ section 13 cites it.
 - **[N70, W]** Beside them, in the folder of the run: the context,
   written once by each job (the machine, the software, the request
   and every setting, section 12), and one row per cell for what its
-  build gave.
+  build gave. That row is first written by the command `build`, in the
+  build tree, beside the files of the cell, also when the build failed.
+  `run` copies the rows of its cells into its folder.
 - The driver is the only writer of these files. A cell process hands
   its rows to the driver, which appends them. Each job of a run (5.7)
   has its own driver and its own pair of files, so no file has two
@@ -2162,9 +2314,10 @@ this pass (section 8).
 - A cell process that `resume` starts again still allocates for the
   largest visit of its cell (9.1), then runs the visits that are
   missing.
-- **[D30]** A run never mixes two builds: `resume` goes on only
-  with the builds that the run recorded. A cell whose build changed is
-  refused there, with its reason.
+- **[D30]** A run never mixes two builds: `resume` goes on only with
+  the builds that the run recorded. A cell whose build changed is
+  refused there, with its reason. **[W]** Its missing visits get no
+  row: a later `resume` with the recorded build does them.
 - A cell process that ends abnormally is started once more, for the
   visits that have no row. After a second failure the visit in
   progress gets that status, with the signal or the exit code, and a
@@ -2182,7 +2335,8 @@ this pass (section 8).
 - The statuses and the marks are closed lists, written in one place. A
   new value is added to the list, never invented in the code.
 - Status of a cell: built; over the compile limit; failed to compile;
-  refused by the check of the link (5.4); not valid in the space;
+  refused by the check of the link (5.4); refused by `resume`, since
+  its build changed **[W]**; not valid in the space;
   stood for by another cell, which it names.
 - Status of a visit: measured; cut by the time limit, with the samples
   kept; not launched, with its reason (the block size cannot be
@@ -2190,13 +2344,14 @@ this pass (section 8).
   threads asked were not obtained); not served, with its reason (a set
   that does not serve this cell); the process ended abnormally;
   the process was stopped by the safety stop [D53]; not run after a
-  safety stop of its cell; not run, since the cell was not built.
+  safety stop of its cell; not run, since the cell was not built; not
+  run, since another cell of its hash was measured, which it names
+  **[D18, W]**.
 - Marks, several can apply: batch reduced; warm-up ended on its cap;
   table above a quarter of the cache; fixed addresses refused; display
   active on the device [D50]; no helper process could hold memory; the
   result of a baseline differs [D56]; the results of the threads
-  differ; measured for its hash, with the name of the cell that was
-  measured.
+  differ.
 - **[D26]** There is no status for a result of the check: the check
   gives figures, not a verdict.
 
@@ -2214,7 +2369,8 @@ this pass (section 8).
   for that. An option of the build tree names
   the directory of the library to measure (5.3). A knob that one
   version does not have takes there the value that the declaration
-  states for older versions.
+  states for older versions. Section 5.3 says which versions can be
+  measured.
 - **[N86]** The autotuner reads the measurements with their noise, so
   that the cost of a choice against the best one is computed.
 
@@ -2222,8 +2378,8 @@ this pass (section 8).
 
 ### 14.1 A request
 
-- **[D32]** A request can be a plain list of cell names. This is the
-  form that an AI writes when it explores.
+- **[D32]** The cells of a request can be a plain list of names. This
+  is the form that an AI writes when it explores.
 - A request is a JSON file. It holds:
   - its target: `cpu_one_thread`, `cpu_every_core`, `cuda` or `hip`
     [D4]. A request has one target. One that gives a number of threads
@@ -2231,10 +2387,11 @@ this pass (section 8).
     `default`;
   - the cells: a list of names, or parts. A part lists values for each
     axis and stands for their product; `"*"` stands for every value of
-    an axis; an `exclude` list removes from the product the cells that
-    match all its values. The cells of a request are the union of its
-    names and of its parts. This is the matrix of Spack environments
-    and of GitHub Actions, the form that the design recommends;
+    the default sweep of an axis (4.1); an `exclude` list removes from
+    the product the cells that match all its values. The cells of a
+    request are the union of its names and of its parts. This is the
+    matrix of Spack environments and of GitHub Actions, the form that
+    the design recommends;
   - the run-time values: sets, threads, block sizes, batch. Each one
     is a value or a list, and the visits of a cell are the product of
     the lists;
@@ -2242,17 +2399,18 @@ this pass (section 8).
     (section 15).
 - In a part, a knob left out takes the default of the library, which
   the declaration holds (4.1), and a launch bound left out is the
-  default of 11.6. A knob of the second configuration of a sequence,
-  left out, takes the value of the first **[W]**. Any other axis left
-  out is an error, unless the other values fix it: the number of
-  right-hand sides of `solve_inplace`, the batch layout of local
-  operands.
-- A product can hold points that are not cells: shared memory on CPU,
-  a canonical case with more columns than N. They are dropped, and the
-  driver says how many. A name given alone that is not a cell gets the
-  status "not valid in the space" (13.5): the driver says so before it
-  builds, goes on with the other cells, and ends with an exit code of
-  its own.
+  default of 11.6. The second solver of a sequence and a knob of its
+  second configuration, left out, take the value of the first **[W]**.
+  Any other axis left out is an error, unless the other values fix it:
+  the number of right-hand sides of `solve_inplace`, the batch layout
+  of local operands.
+- A product can hold points that are not cells: shared memory on CPU, a
+  canonical case with more columns than N. They are dropped, and the
+  driver says how many. **[W]** Where the place of an operand is `"*"`,
+  the product keeps the forms of the default sweep only (4.2). A name
+  given alone that is not a cell gets the status "not valid in the
+  space" (13.5): the driver says so before it builds, goes on with the
+  other cells, and ends with an exit code of its own.
 - **[D55]** A request that names no set gets `uniform`.
 - **[D52]** `aosoa_warp` in a request is resolved by the driver to the
   width of the device, a number.
@@ -2271,7 +2429,7 @@ An example, one cell with its default protocol:
 }
 ```
 
-The same with a part, two sets and five rounds:
+Another request, with a part, two sets and five rounds:
 
 ```json
 {
@@ -2302,8 +2460,9 @@ The spelling of the keys is **[free]**; the content is not.
   - which cell stands for it (4.5);
   - which cells does this request name, and how many;
   - which of them are built, and which are measured, in a given tree.
-- The declaration also gives, for a cell, the C++ spelling of its
-  solver and of its configuration, so that a reader can paste it.
+- The declaration also gives, for a cell, the C++ spelling of each
+  solver and of each configuration that it uses, so that a reader can
+  paste it.
 
 ### 14.3 Commands, estimate and guards
 
@@ -2379,8 +2538,10 @@ Every value is recorded with each run, the defaults too. Four kinds:
   configuration;
 - of a request.
 
-The defaults without a mark N or D are the writer's: change them when a
-measurement says so, and say so in your report.
+In the tables 15.3 and 15.4, the defaults without a mark N or D are the
+writer's, and so is the part that a row gives to W beside such a mark:
+change them when a measurement says so, and say so in your report. Ask
+before you change a value of the first two tables (0.3).
 
 ### 15.1 Locked
 
@@ -2405,23 +2566,25 @@ measurement says so, and say so in your report.
 | right-hand sides | 2 to 6; also 1 for the two stages | N13 |
 | pass widths | 0 to 6 | D40 |
 | relative thresholds of the pivots | 1, 0.1, 0.01 | D60 |
-| AoSoA widths on CPU | 4, 8, 16, 32 | N11 |
+| the three other stability knobs | their defaults | D62 |
+| solver of the substitutions of a sequence | that of the factorization | D65 |
+| AoSoA widths on CPU | 4, 8, 16, 32; on request another power of two up to 256 | N11, D62; the rule of the other widths W |
 | AoSoA width on GPU | the warp size of the device, or a power of two up to 256 that the request gives | D22, D52, W |
-| local arrays of a Dynamic cell | 32 per side up to N = 32, 128 for the optional list | W |
+| local arrays of a Dynamic cell | 32 per side up to N = 32, 128 up to N = 128, then the next power of two; 6 columns for several right-hand sides, then the next power of two | W |
 
 ### 15.3 A machine or a build tree
 
 | What | Default | From |
 |---|---|---|
 | host compiler, GPU backends | those of the preset | N30, D16 |
-| families | `tiled_lupp`; the build command can give another list | D11, W |
+| families | `tiled_lupp`; the build command can give another list | D11; the default W |
 | architecture flags | those of the preset; a build needs one | N51 |
 | directory of the library | the repository that holds the harness | N85 |
-| compile limit of a unit | 180 s of processor time, 4 GiB | N80, W |
-| compilations at once in a build | the allowed cores, fewer when the memory asks | N49, W |
+| compile limit of a unit | 180 s of processor time, 4 GiB; a request can give others (5.5) | N80; the two values W |
+| compilations at once in a build | the allowed cores, fewer when the memory asks | N49 |
 | lock file of the timings | `/var/tmp/tdls_benchmarks.lock`, a fixed path that does not follow `TMPDIR`: one path for the machine, on a disk of the node | W |
 | sizes that cannot be read | none; a preset gives them | N51 |
-| helper process on GPU | a list of amounts, one per round, taken again from its start when the rounds outnumber it: 0, 1 GiB, 3 GiB. A request can give another list. To be set from a first run | D46, W |
+| helper process on GPU | a list of amounts, one per round, taken again from its start when the rounds outnumber it: 0, 1 GiB, 3 GiB. A request can give another list. To be set from a first run | D46: nothing first, then two amounts far apart; the amounts and their repetition W |
 
 ### 15.4 A request
 
@@ -2430,21 +2593,21 @@ measurement says so, and say so in your report.
 | target | none: a request names it | D4 |
 | sets | `uniform` | D55 |
 | seed of a set | 1 | W |
-| seed of the shuffle | drawn by the driver for each job of a run, and recorded | N40, W |
+| seed of the shuffle | drawn by the driver for each job of a run, and recorded | N40: the shuffle; its seed W |
 | rounds | 3 | D46 |
 | samples of a visit on tables, per round | 32 | N95, D48 |
 | passes of a visit on a batch, per round | 5 | D48 |
 | time limit of a visit | none | D42 |
 | safety stop of a cell process | 1 hour; can be turned off | D53 |
 | estimate above which the author is asked | 1 hour of machine time | D53 |
-| end of the CPU warm-up | 9.2; cap 3 s | N36, W |
-| end of the GPU warm-up | 9.2, with 300 ms of load at least; cap 3 s, tried after the rule of the end, two launches at least | N36, W |
-| baselines | on: the baseline of each cell, each one once; can be turned off | D51, W |
+| end of the CPU warm-up | 9.2; cap 3 s | N36: a stable control time; how it is read and the cap W |
+| end of the GPU warm-up | 9.2, with 300 ms of load at least; cap 3 s, tried after the rule of the end, two launches at least | N36: a stable control time; how it is read, the load and the cap W |
+| baselines | on: the baseline of each cell, each one once; can be turned off | D51: beside the cell; on by default W |
 | twins | none | D7 |
 | one measurement per hash | off | D18 |
-| systems checked | a table at each sample, a batch once, every system | D26, W |
+| systems checked | a table at each sample, a batch once, every system | D26; a batch once W |
 | threads on CPU | 1, or every allowed physical core, by the target | D4 |
-| kind of cores | the one of highest capacity | N57, W |
+| kind of cores | the one of highest capacity | N57: one kind; which one W |
 | batch of a CPU thread | 16 times its reach; 256 MiB when unread | N34 |
 | huge pages asked for the batch | on | W |
 | window of a CPU thread | a quarter of its share of the second-level cache; 256 KiB when unread | N94 |
@@ -2452,7 +2615,7 @@ measurement says so, and say so in your report.
 | block size on GPU | the smallest that maximises O + W | N35 |
 | launch of a cell on tables, GPU | the size of the batch | D34, D49 |
 | launch bound | `(256, 1)` | D36, D47 |
-| device | the first of the visible set | N60, W |
+| device | the first of the visible set | N60: the visible set; the first W |
 | cap on the cells of a request | 10 000 | W |
 
 ## 16. Order of work
@@ -2493,7 +2656,8 @@ equalities and the smoke subset start small and are extended at steps
   - an estimate that counts the cells and says `unknown` where it has
     no record, and a reader that gives the statistic of 14.4 for one
     cell;
-  - the sizes of the table and of the window, from the probe.
+  - the size of the window, from the probe. The table has the fixed
+    size of 7.3.
 - The chain, in order, for this cell:
   1. CMake configures the tree, builds the core and writes the
      toolchain file.
@@ -2533,9 +2697,10 @@ equalities and the smoke subset start small and are extended at steps
 - On CPU, about fifteen cells, one of each hard kind: a substitution
   that needs factors made in advance, `factorize`,
   `forward_inplace_multirhs`, `backward_inplace_multirhs`,
-  `substitute_canonical`, `substitute_canonical_multirhs`, a
-  sequence, several right-hand sides, a batch placement and the local
-  one, AoS, SoA and AoSoA, a Dynamic cell, a baseline cell, a twin.
+  `substitute_canonical`, `substitute_canonical_multirhs`, a sequence
+  with one configuration and one with two, several right-hand sides, a
+  batch placement and the local one, AoS, SoA and AoSoA, a Dynamic
+  cell, a baseline cell, a twin.
 - On each GPU backend, two cells: one on tables, with an operand in
   shared memory and one local; one with every operand in the batch.
   With them comes what is specific to a device: the fresh process, the
@@ -2545,9 +2710,13 @@ equalities and the smoke subset start small and are extended at steps
   probe alone.
 - From this step the baselines are on, on CPU and on each GPU
   backend.
-- The notes of the machine say which toolchains and which devices it
-  has. If a backend has no device there, tell the author before this
-  step.
+- `WORKSTATION.md` (0.1) says which toolchains and which devices the
+  machine has. If a backend has no device there, tell the author before
+  this step.
+- The declaration names and checks, before the names are frozen, the
+  forms of 6.1 that are built later: the third sequence, a second
+  solver, the three stability knobs on request, the placements on
+  request (4.2), `long double`.
 - One mock cell of each other family, compiled against
   `core/cell.hpp` and not measured: a group of threads on one system,
   and a system with a shape of four integers.
@@ -2593,7 +2762,11 @@ equalities and the smoke subset start small and are extended at steps
 
 ### Step 5. Every case and both solvers
 
-- The 14 entry points and the two sequences, with their preparation.
+- The 14 entry points and the three sequences, with their preparation.
+  The sequences come under one configuration and under two.
+- The three stability knobs, the placements (4.2) and `long double`,
+  on request, and a second solver in a sequence once the Dynamic solver
+  is there.
 - The Dynamic solver.
 - The other synthetic kinds.
 
@@ -2649,7 +2822,8 @@ Later, each on the word of the author:
 - **Warning for the law harness: the slowest states drag the time.**
   The time of a law over a set of states follows its slowest states,
   those where Newton iterates the most. On a GPU, a launch lasts as
-  long as its slowest threads. Seen on one law of the inventory, on the
+  long as its slowest threads. Seen on one law of the inventory
+  (`C1095`; `agents/pivot-study/compare/c1095/out/show.txt`), on the
   RTX 5080 in `float`, over 365 states and 12 settings of the solver:
   the median state takes 2.3 to 3.6 ms alone and the slowest 34 to
   137 ms. One state makes up to half of the time of the set, and ten
@@ -2676,8 +2850,6 @@ Later, each on the word of the author:
   cell interface. Their spaces are declared when their turn comes. The
   streamed entry points of ArrowheadLUpp have no form without the
   counter [D12].
-- **A mixed form on CPU**: the matrix and the right-hand side in the
-  batch with local pivots, which an OpenMP example of the library uses.
 - **The autotuner, issue #7 [N86].** Which axes it takes as given and
   which it chooses is decided with it. The harness measures on any set
   that it is given; which set decides for the autotuner is left to #7.
@@ -2687,25 +2859,12 @@ Later, each on the word of the author:
   solve in a thread that keeps its operands. It was tried and set
   aside (section 18.6).
 
-Open, for the author to decide:
+Open on purpose: the author leaves it to the session that builds the
+harness (2026-12-31).
 
-- **The three other stability knobs [N9].** Whether
-  `oot_pivot_threshold`, `oot_first_acceptable` and `singular_floor`
-  are swept, and over which values. The first two act under `InTile`
-  only.
-- **The difficult sets [D59].** Which condition numbers and which
-  pathological systems, and whether some matrices hold a NaN or an
-  infinite, to test the refusal (7.1).
-- **`solve_inplace` in two halves [D58].** Whether
-  `factorize_forward_inplace` then `backward_inplace_multirhs` is a
-  third sequence of 4.4. With one configuration it gives the bits of
-  `solve_inplace`. With two, it gives each half its own tile size.
-- **Two solvers in one sequence [D58].** Whether the factors of the
-  Static solver can be given to the substitutions of the Dynamic one,
-  and the reverse. The library allows it: both write one format.
-- **The factors made by the support unit (6.5).** Whether their bits
-  may differ between a machine that has the fused multiply-add and one
-  that has not.
+- **The default values of the difficult sets [D63].** Which condition
+  numbers, which pathological matrices, which ratios of the scales
+  (7.1).
 
 Open on the side of the writer, with no decision asked:
 
@@ -2716,9 +2875,12 @@ Open on the side of the writer, with no decision asked:
   another padding.
 - With one compiler, fresh copies of one executable differed more
   than with the other (section 18.6). Three rounds may be few there.
+- The search for wrong code of the compilers (section 18.3) was made
+  under `InTile` with a relative threshold of 0.1. It is to be repeated
+  with the present defaults of these two knobs.
 
 Not harness work: ideas for the library itself, such as an exchange of
-rows by selects or tiles above 6.
+rows by selects.
 
 Never, by the rules above:
 
@@ -2822,7 +2984,9 @@ replaces them.
   with a margin (`10-dossier/campaign-cost-model.md`).
 - Computed: the build of one case of the Static solver, N = 1 to 32,
   is 12.5 core-hours with GCC, 5.7 with Clang and 263 with nvcc (same
-  note).
+  note). It was counted before `pivot_search` and
+  `relative_pivot_threshold` were swept: a case that factorizes now has
+  nine times these cells.
 - A first harness was written in August 2026, for CUDA and
   `solve_inplace` only. It had 5832 units, with a median compile time
   of 2.5 s under nvcc. 72 cells exceeded a limit of 300 s. A change in
@@ -2856,8 +3020,9 @@ replaces them.
   `inline_functions` and `unroll_loops` both `Forced` (21.1.8 is wrong
   there too), and a single tile of 5 unknowns under `Indexed` with the
   matrix in memory (21.1.8 is right there). Clang 15 to 20 and GCC
-  15.3 are right. With the default knobs no wrong code was found. The
-  flag `-fno-slp-vectorize` gave right results in every case run, and
+  15.3 are right. With the default knobs no wrong code was found,
+  under `InTile` and a relative threshold of 0.1. The flag
+  `-fno-slp-vectorize` gave right results in every case run, and
   times that were faster or equal in every case timed: it is a choice
   for a Clang build tree, to be recorded as any flag. LLVM fixed the
   defect on its main branch on 2026-12-23
@@ -3113,9 +3278,9 @@ Baselines and the rest of a masked transfer:
 - One process for all the visits of a cell
   (`20-measurements/process-per-visit-trial.md`): 0.07 % in median and
   1.3 % at most against one process per visit, on 7 cells and 720
-  visits per arm, under the two conditions of 9.1. CUDA only, 15
-  visits at most, no Dynamic cell. A buffer that grows between two
-  visits moves, and the later visits with it.
+  visits per arm, under the two rules of D45 (steps 2 and 3 of 9.1).
+  CUDA only, 15 visits at most, no Dynamic cell. A buffer that grows
+  between two visits moves, and the later visits with it.
 - The place of the stacks. The same machine code ran from 14 % faster
   to 31 % slower in another process or an hour later, while all the
   launches of one process agree. The runtime keeps one pool of stacks
@@ -3190,8 +3355,10 @@ Baselines and the rest of a masked transfer:
   the placements that mix the batch with a masked operand, 52 h if
   every operand counted in the size of the batch, and about 670 h
   under the rule of 11.3, where the operands in the batch count alone
-  (`10-dossier/campaign-cost-model.md`). The whole space is out of
-  reach; the estimate of the driver (14.3) replaces these figures.
+  (`10-dossier/campaign-cost-model.md`). As in 18.3, a case that
+  factorizes now has nine times these cells. The whole default sweep is
+  out of reach; the estimate of the driver (14.3) replaces these
+  figures.
 
 ### 18.8 Systems and their generation
 
@@ -3212,7 +3379,7 @@ Baselines and the rest of a masked transfer:
   systems per kind, N = 4 to 32 (design, 3.3):
   - uniform entries: no system searches below the tile in `double`,
     0.02 to 0.05 % in `float`; 5.3 to 6.2 % of the steps choose another
-    row;
+    row with tiles of 4 (`10-dossier/data-sets.md`);
   - with 10, 25, 50 and 75 % of zero entries: 0.07, 3.5, 44 and 98 % of
     the systems search below the tile, and many are singular at small
     dimensions: 6.7 % at N = 8 with half of the entries zero;
@@ -3240,9 +3407,11 @@ Baselines and the rest of a masked transfer:
   tile size (`10-dossier/data-sets.md`).
 - The Jacobians of real MFront behaviours do move rows, on a single
   tile under `RowMajor`: in 37 % of the systems for `Norton` and for
-  `Chaboche`, in 89 % for `UO2`, in every system for `BetaRule`, which
-  also searches below the tile. They belong to the law harness
-  (`10-dossier/design-change-log.md`, C13).
+  `Chaboche`, in 89 % for `UO2`, in every system for `BetaRule`
+  (`10-dossier/design-change-log.md`, C13). With tiles of 3 to 6,
+  `BetaRule` also searches below the tile, 6 times per system
+  (`10-dossier/constitutive-law-harness.md`). They belong to the law
+  harness.
 - Right cells with several tiles reach large errors on `uniform` at
   N = 12: near 1e-8 in `double` (`10-dossier/data-sets.md`), and
   1.5e-3 in `float` by growth alone. For the Clang defect of 18.3, in
