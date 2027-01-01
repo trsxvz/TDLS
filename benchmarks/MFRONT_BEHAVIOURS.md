@@ -1,6 +1,7 @@
 # MFront behaviours: the inventory
 
-Author: Tristan Chenaille. State of 2026-12-29.
+Author: Tristan Chenaille. State of 2026-12-29 for the facts and the
+measures, of 2027-01-01 for the list of texts.
 
 This document lists the ready-made behaviours (constitutive laws)
 written for MFront, the code generator of TFEL, and what was read and
@@ -42,17 +43,52 @@ Contents:
   their differences and followed the forks and the homonyms. 61 places
   hold at least one behaviour. All are public. Section 14 names them
   with the commit that was read.
+- **The search of 2027-01-01.** The first four did not use the code
+  search of GitHub, and missed texts. A fifth one went through:
+  - the code search and the repository search of GitHub, and every
+    branch of the 18 295 repositories that they led to;
+  - the forks, the pull requests, and the repositories of the people
+    and organisations met: 26 590 repositories;
+  - 336 other hosts of repositories and the Software Heritage
+    archive: 141 724 repositories;
+  - 5565 data records, packages, container images, forum topics and
+    tickets.
+  It met 1093 texts that the table did not hold.
+- **What enters the table.** A text that a public place holds today:
+  on its default branch or on another one, in a pull request, in a
+  release, in a version of a record or of a package. 896 of the 1093
+  are in that case. The 197 others exist only in repositories closed
+  since, which the Software Heritage archive keeps: they are left
+  out. So are 824 texts that exist only in past commits. Two of the
+  896 are not rows: a picture from which a row was already made, and
+  a madnex file, which is a binary container. One text comes from
+  the archive of AMITEX_FFTP, which its site gives against a name and
+  an e-mail address. That makes 895 rows.
 - **A row is a text.** Two files are the same text when they are equal
-  once comments and layout are removed. There are 1222 texts, with the
-  ids `C0001` to `C1222`. An id is a key of this table and nothing
-  more.
+  once comments and layout are removed. There are 2117 texts, with the
+  ids `C0001` to `C2117`: 1222 from the first four searches, 895 from
+  the fifth. An id is a key of this table and nothing more.
+- **Rows to fill.** The 895 rows of the fifth search, `C1223` to
+  `C2117`, hold a name and a provenance. Every other column holds
+  `to_do`: nothing was generated, read or measured on them. Every
+  count and every figure of this document is on the 1222 other rows.
+  A comparison of tokens alone, which is the rule of the near copies
+  without the facts, was made on 894 of them: 206 have the code of
+  one of the 1222 rows but for the name and the numerical values, 360
+  bear the name of one and 80 % of its tokens, and the 328 others
+  make 258 groups under the same rule. These are candidates: the
+  facts are needed to decide.
+- **Provenance.** The column `provenance` names, for every row, the
+  places where its text was read: address, what was read, path.
+  Section 13 gives its form.
 - **Near copies.** Many texts differ from another by a name, a
   numerical value or one option. The column `same_as` gives the id
   that a text copies, under one rule: the facts of section 3 are equal
   and the code is equal but for name, comments, layout and numerical
   values; or the names and the facts are equal and 80 % of the tokens
-  are common, in order. Under that rule the 1222 texts are 1044
-  behaviours. With 70 % or 90 % they would be 1032 or 1058.
+  are common, in order. Under that rule the 1222 texts of the first
+  four searches are 1044 behaviours. With 70 % or 90 % they would be
+  1032 or 1058.
 - **Categories.** The column `category` says what a text is for:
   - `law`: a law meant to be used;
   - `law_in_tests`: a law that works but lives only in folders of
@@ -67,20 +103,29 @@ Contents:
 - **The 900 laws.** The behaviours of the first three categories are
   900: 263 `law`, 584 `law_in_tests`, 53 `documentation_listing`. The
   counts of this document are on these 900 unless one says otherwise.
-  The other rows of the table are 118 generator tests, 21 editor
-  tests, 5 fragments, and the near copies.
+  The other rows of the first four searches are 118 generator tests,
+  21 editor tests, 5 fragments, and the near copies.
 - **Not listed.** Files of MFront that are not behaviours: 86 models
   and 107 material properties were met. So were 29 fragments quoted in
   pages, and 213 pages, notebooks and patches that quote a law listed
   here.
-- **Not read.** Two data records could not be opened
-  (`doi:10.57745/IUXPA3`, `doi:10.57745/KAFO01`), nor three records of
-  Zenodo (24130720, 17623419, 16778695), nor 24 of the 130 forks and
-  homonyms that were tried. The code search of GitHub was not used.
-- **A recount.** Every file of every clone was searched again for the
-  keyword afterwards: 5547 files hold it, and no `.mfront` text is
-  missing from the table but two files of one fork, which copy rows
-  of the table.
+- **Not read.** One data record could not be opened
+  (`doi:10.57745/KAFO01`, one file). On GitHub: the tags, the files
+  of releases, the `.7z` and `.rar` archives. Elsewhere: the hosts
+  that turn programs away or did not answer (codeberg.org, gitee.com,
+  git.rwth-aachen.de, gitlab.ethz.ch, codebase.helmholtz.cloud,
+  gricad-gitlab, plmlab, and the GitLab hosts of BRGM, CEMEF, LRZ,
+  DLR, CEA and ASNR), the code of gitlab.com, which has no search
+  without an account, three repositories that ask for an account, 44
+  Dataverse sites, seven archives over 500 MB and 36 image layers
+  over 400 MB. Of the projects listed on whole GitLab hosts, 36 219
+  were not tried and 14 956 refused. Madnex files were not searched.
+  So the table holds every text that the searches found, not every
+  text that exists.
+- **A recount.** Every file of every clone of the first four searches
+  was searched again for the keyword afterwards: 5547 files hold it,
+  and no `.mfront` text of those clones is missing from the table but
+  two files of one fork, which copy rows of the table.
 
 ## 2. Vocabulary
 
@@ -2003,8 +2048,27 @@ error of each solve was computed.
   6.6).
 - **The compile-time figures.** Sections 7.4 and 8.3.
 
+- **The search of 2027-01-01.** Each text that it adds has its file
+  kept, and was compared again with the tables. A list of 120 public
+  texts that another reading of GitHub had found was not given to
+  the search: it found the 120 again. Every repository of GitHub
+  that the column `provenance` names answers a request made without
+  account. 120 entries of that column drawn at random were fetched
+  again at their commit and path: the 120 give the text of their
+  row. The 2090 copies that the rows of the first four searches
+  named were checked one by one. The fifth search met 1963 of them
+  again, at the same address and path, with the same text. 97 were
+  checked on the clones, 28 of them pages or pictures that quote the
+  law. 30 are the files of MGIS that the prototype patches. That
+  check corrected 25 cells: the path of 19 listings, which was the
+  name given by their extraction and not their page, and one copy
+  attached to the wrong row of two near copies (`C0259`, `C0262`).
+
 ## 12. Limits
 
+- **The rows to fill.** 895 of the 2117 rows hold a name and a
+  provenance only (section 1). They are in no count, share or time of
+  this document.
 - One machine, one processor, one card, one version of each compiler.
   Section 5.2 shows what one compiler changes. The CPU times are
   taken with `-march=x86-64-v3`, not with the `-march=native` of
@@ -2089,13 +2153,35 @@ error of each solve was computed.
 ## 13. The table
 
 `mfront_behaviours.tsv`: tab-separated, one header line, one row for
-each of the 1222 texts, 175 columns. `unknown`: the value is not
-known. `not_applicable`: it has no meaning for that row. The rows of
-near copies carry their own figures when they were measured.
+each of the 2117 texts, 176 columns. `unknown`: the value is not
+known. `not_applicable`: it has no meaning for that row. `to_do`: the
+value was not looked for yet; the rows `C1223` to `C2117` hold it in
+every column but `id`, `behaviour` and `provenance` (section 1). The
+rows of near copies carry their own figures when they were measured.
 
 - **Identity.** `id`, `behaviour`, `same_as`, `category`, `places`,
   `copies` (number of files with that text), `paths` (one path for
-  each place, as `place:path`).
+  each place, as `place:path`), `provenance`.
+- **Provenance.** `provenance` names the places where the text was
+  read, separated by ` | `, each as `address @ what was read : path`.
+  - For the rows `C0001` to `C1222`: first the places of the column
+    `places`, with the commit of section 14; then the other places
+    where the search of 2027-01-01 met the same text.
+  - What that search read is a branch, a pull or merge request, a
+    release or a version, followed by the commit when the place has
+    commits. When a place holds the text on several of them, one is
+    named: the default branch if it is among them, else a branch
+    before a request, the shortest name first.
+  - Every repository that is not a fork is named. A fork, a record,
+    a package or an image is named only for a text that no
+    repository other than a fork holds. A fork is a repository that
+    its host declares so.
+  - A path that ends with `.md` or `.cxx` is a page or a picture
+    that quotes the law. A path with `!/` is a file inside an
+    archive.
+  - In `MMM-GPU-Proto`, a path under `mgis/` is not a file of the
+    repository: it is the file of MGIS with the patches of the
+    prototype, folder `patches/mgis`, applied.
 - **Facts** (section 3). `dsl`, `bricks`, `integration`, `algorithm`,
   `jacobian`, `newton_size_3d`, `newton_size_by_hypothesis`,
   `tangent_system`, `tangent_right_hand_sides_3d`, `other_systems`,
@@ -2259,7 +2345,7 @@ paths are in the repository.
 | `mfem-mgis` | https://github.com/thelfer/mfem-mgis | c495fbd 2026-12-27 | 10 | 2 |
 | `code_aster_phase_field_models` | https://github.com/giuseppeabbiati1984/code_aster_phase_field_models | c8d3812 2026-08-05 | 10 | 0 |
 | `zenodo-21503467` | https://zenodo.org/records/21503467 | record | 10 | 0 |
-| `mofem` | https://bitbucket.org/mofem/mofem-cephas | cdc184a 2026-09-18 | 9 | 7 |
+| `mofem` | https://bitbucket.org/mofem/mofem-cephas | cdc184a 2026-09-18 | 9 | 8 |
 | `morphoGen` | https://github.com/jdirr/morphoGen | 5ca2c21 2026-12-27 | 8 | 8 |
 | `dolly` | https://github.com/fparisio/dolly, https://github.com/mcacace/dolly | 5734971 2021-10-14, d67a430 2021-10-12 | 7 | 6 |
 | `alouette` | https://github.com/tbarani/alouette | bdbc1f8 2026-12-24 | 6 | 6 |
@@ -2299,3 +2385,27 @@ paths are in the repository.
 | `arcanefem` | https://github.com/arcaneframework/arcanefem | 84eb151 2026-12-23 | 1 | 1 |
 | `envinf-MFrontGenericInterfaceSupport` | https://github.com/envinf/MFrontGenericInterfaceSupport | 273d02f 2022-06-17 | 1 | 1 |
 | `IvanYashchuk-MFrontGenericInterfaceSupport` | https://github.com/IvanYashchuk/MFrontGenericInterfaceSupport | 8b5989f 2020-01-28 | 1 | 1 |
+
+The rows `C1223` to `C2117` have no key of place. Their places are in
+the column `provenance`, with those that the search of 2027-01-01
+added to the other rows. That column names 205 addresses:
+115 for the rows `C0001` to `C1222`, and 90 more for
+the rows to fill. The rows to fill, by host:
+
+| Host | Places | Rows |
+|---|---|---|
+| github.com | 73 | 788 |
+| gitlab.com | 14 | 100 |
+| gitlab.opengeosys.org | 6 | 30 |
+| src.koda.cnrs.fr | 5 | 22 |
+| hub.docker.com | 5 | 20 |
+| code-aster.org | 11 | 17 |
+| sourceforge.net | 11 | 14 |
+| search-data.ubfc.fr | 1 | 11 |
+| bitbucket.org | 4 | 5 |
+| gitlab.enpc.fr | 2 | 5 |
+| anaconda.org | 1 | 2 |
+| gitlab.cs.man.ac.uk | 1 | 2 |
+| old.mdls.fr | 1 | 2 |
+| quay.io | 1 | 2 |
+| zenodo.org | 1 | 1 |
